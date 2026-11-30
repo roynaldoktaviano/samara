@@ -438,7 +438,7 @@ export default function PurchaseOrderPayments({ deepLinkId, onDeepLinkHandled }:
         <p className="text-muted-foreground text-sm mt-0.5">Review payment requests from the purchasing team and confirm transfers.</p>
       </div>
 
-      <div className="flex gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         {([
           ['PENDING', `Waiting for Payment${pendingCount ? ` (${pendingCount})` : ''}`],
           ['PAID', 'Paid'],

@@ -4,6 +4,7 @@ import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { rebuildGoogleAdsConversionsSheet } from '@/lib/google-sheets'
+import { logSheetSyncRun } from '@/lib/sheet-sync-log'
 
 // Cron-only endpoint — rebuilds each tenant's Google Ads offline-conversion sheet (see
 // src/lib/google-sheets.ts) so Google Ads' own "Google Sheets" conversion import source
@@ -22,11 +23,19 @@ export async function GET(req: NextRequest) {
   for (const t of tenants) {
     const client = t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl)
     const sheetId = await getTenantSecret(t.id, 'googleAdsConversionsSheetId')
+    const startedAt = new Date()
     try {
       const result = await rebuildGoogleAdsConversionsSheet(client, sheetId ?? null)
       results.push(result.ok ? { tenant: t.slug, ok: true, rows: result.rows } : { tenant: t.slug, ok: false, reason: result.reason })
+      // Not configured (no sheet ID / service account) is the normal state for most tenants — not logged,
+      // or every 3 h would add a row. Full rewrite of the same 90-day window → run only, no row snapshot.
+      if (result.ok) {
+        await logSheetSyncRun(client, { job: 'GOOGLE_ADS_CONVERSIONS', status: 'SUCCESS', startedAt, rowsWritten: result.rows, message: `Sheet rewritten with ${result.rows} conversions (last 90 days)` })
+      }
     } catch (err) {
-      results.push({ tenant: t.slug, ok: false, reason: err instanceof Error ? err.message : 'Sync failed' })
+      const reason = err instanceof Error ? err.message : 'Sync failed'
+      results.push({ tenant: t.slug, ok: false, reason })
+      await logSheetSyncRun(client, { job: 'GOOGLE_ADS_CONVERSIONS', status: 'FAILED', startedAt, message: reason })
     }
   }
 

@@ -6071,3 +6071,45 @@ model AdUploadChange {
   @@index([ledgerId, status])
   @@index([status])
 }
+
+// Run log of the scheduled attribution → Google Sheet jobs (instrumentation-node.ts), shown and
+// downloadable in Marketing › Sheet Sync Log. One run per job (+ brand for the per-brand sheets);
+// rows = what that run put in the sheet. src/lib/sheet-sync-log.ts
+//   OFFLINE_SHEETS         daily 00:00 WITA, append-only Stages + Booking — rows = the exact rows appended
+//   OFFLINE_FEED           daily 05:45 + 06:15 WITA, full rewrite — rows = ledger rows new in this run
+//   GOOGLE_ADS_CONVERSIONS every 3 h, full rewrite (90-day window) — run only, no rows (same data every run)
+model SheetSyncRun {
+  id               String         @id @default(cuid())
+  job              String // OFFLINE_SHEETS | OFFLINE_FEED | GOOGLE_ADS_CONVERSIONS
+  brand            String? // SAMARA | MISCHIEF | OTIUM (OFFLINE_SHEETS only)
+  status           String // SUCCESS | FAILED | SKIPPED
+  dryRun           Boolean        @default(false)
+  startedAt        DateTime
+  finishedAt       DateTime       @default(now())
+  rowsWritten      Int            @default(0)
+  rowsAlreadyThere Int            @default(0)
+  rowsSkipped      Int            @default(0)
+  message          String?
+  detail           Json? // job-specific: skipped reasons, Meta CAPI result, queued changes, …
+  rows             SheetSyncRow[]
+
+  @@index([startedAt])
+  @@index([job, startedAt])
+}
+
+model SheetSyncRow {
+  id             String       @id @default(cuid())
+  runId          String
+  run            SheetSyncRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  tab            String // sheet tab the row went to: Stages | Booking | brand tab of the feed
+  orderId        String
+  conversionName String?
+  stage          String? // AC_PC | AC_OT | INV_PC | INV_OT | BOOKING
+  conversionTime String? // as written in the sheet
+  value          Float?
+  currency       String?
+  row            Json // the exact row, column → value
+
+  @@index([runId])
+  @@index([orderId])
+}

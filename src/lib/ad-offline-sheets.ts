@@ -261,7 +261,12 @@ export async function syncOfflineConversionSheets(db: PrismaClient, ids: Offline
   const built = await buildOfflineSheetRows(db, new Date(), opts.brand ?? 'SAMARA')
   const res = await appendOfflineSheetRows(ids, built, opts)
   if (!res.ok) return { ...res, skipped: built.skipped.length }
-  return { ok: true as const, stagesAppended: res.stages.appended, bookingAppended: res.booking.appended, alreadyThere: res.stages.alreadyThere + res.booking.alreadyThere, skipped: built.skipped }
+  return {
+    ok: true as const, stagesAppended: res.stages.appended, bookingAppended: res.booking.appended,
+    alreadyThere: res.stages.alreadyThere + res.booking.alreadyThere, skipped: built.skipped,
+    // The rows actually appended (or, on a dry run, that would be) — for the Sheet Sync Log.
+    appendedRows: { stages: res.stages.rows, booking: res.booking.rows },
+  }
 }
 
 /** Deletes every row whose Order ID starts with "test-" (format-check rows). */

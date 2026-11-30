@@ -101,6 +101,7 @@ import BoatDocumentsPage from '@/components/hr/BoatDocumentsPage'
 import SeparationPage from '@/components/hr/SeparationPage'
 import EmailInboxPage from '@/components/email-inbox/EmailInboxPage'
 import UnifiedInbox from '@/components/chat/UnifiedInbox'
+import ResponsiveTables from '@/components/ResponsiveTables'
 import WhatsappDistributionSettings from '@/components/whatsapp/WhatsappDistributionSettings'
 import WhatsappTemplateSettings from '@/components/whatsapp/WhatsappTemplateSettings'
 import SalesPipeline from '@/components/leads/SalesPipeline'
@@ -122,6 +123,7 @@ import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
 import CollaborationBooksReport from '@/components/marketing/reports/CollaborationBooksReport'
+import SheetSyncLog from '@/components/marketing/reports/SheetSyncLog'
 import MediaKit from '@/components/marketing/MediaKit'
 import ContentStudioPage from '@/components/marketing/content/ContentStudioPage'
 import CampaignHubPage from '@/components/marketing/campaign/CampaignHubPage'
@@ -940,6 +942,7 @@ export default function Home() {
       case 'marketing-assets': return <MediaKit />
       case 'marketing-performance': return <PerformancePage />
       case 'marketing-reports': return <CollaborationBooksReport />
+      case 'marketing-sheet-sync-log': return <SheetSyncLog />
       case 'marketing-settings': return <MarketingBrands />
       case 'my-works':       return <MyWorksPage />
       case 'my-approvals':   return <MyApprovalsPage />
@@ -1545,7 +1548,9 @@ export default function Home() {
               silently kills `position: sticky` on anything inside (e.g. the Create PR request
               sidebar). `clip` cuts horizontal overflow without creating a scroll container, so
               sticky resolves against `main.overflow-auto` above. */}
-          <div className="p-3 sm:p-4 xl:p-6 overflow-x-clip">
+          <div data-erp-main className="p-3 sm:p-4 xl:p-6 overflow-x-clip">
+            {/* Phones: every data table in here turns into a card list (globals.css) */}
+            <ResponsiveTables />
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeView}
