@@ -81,6 +81,7 @@ const PUBLIC_PATHS = [
   '/api/marketing/google-ads-conversions/sync',
   '/api/marketing/offline-feed/sync',
   '/api/marketing/offline-sheets/sync',
+  '/api/marketing/meta-capi/live',
   // PWA manifest + service worker — must be fetchable pre-login (browsers request these
   // to decide installability before the user necessarily has a session)
   '/manifest.webmanifest',

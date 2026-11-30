@@ -85,18 +85,18 @@ export async function pickNextSalesUserId(db: PrismaClient, brand: WhatsappBrand
   return participants[(pointer - 1) % participants.length].userId
 }
 
-// A SALES rep can open/reply to a chat that's assigned to them, or one nobody holds yet
-// (no pool configured for that brand when it came in, or an admin released it) — the
-// latter gets claimed by whoever acts on it first, see claimWhatsappConversation.
+// A SALES rep can open/reply only to chats assigned to them. Unassigned chats (no pool for
+// that brand when it came in, or an admin released it) stay with ADMIN until assigned —
+// Roy 2026-11-30: "ga usah ditampilkan ke sales".
 export function salesCanAccessConversation(conversation: { assignedToId: string | null }, userId: string): boolean {
-  return conversation.assignedToId === null || conversation.assignedToId === userId
+  return conversation.assignedToId === userId
 }
 
-// Instagram list filter: ADMIN sees every DM, SALES their own + unassigned ones (same rule as
-// salesCanAccessConversation).
-export function instagramConversationScope(role: string, userId: string) {
-  return role === 'SALES' ? { OR: [{ assignedToId: userId }, { assignedToId: null }] } : {}
+/** List filter for WhatsApp/Instagram/Messenger chats: ADMIN sees all, SALES only their own. */
+export function salesConversationScope(role: string, userId: string) {
+  return role === 'SALES' ? { assignedToId: userId } : {}
 }
+export const instagramConversationScope = salesConversationScope
 
 // Atomically takes an unassigned conversation for `userId` — the `assignedToId: null`
 // guard means two reps clicking at once can't both win. Returns true if `userId` holds

@@ -238,12 +238,15 @@ export async function rebuildGoogleAdsConversionsSheet(db: PrismaClient, sheetId
 /**
  * Rewrites the offline-feed spreadsheet: one tab per brand with the Data Manager columns, then
  * Stage unknown / Excluded / Pending changes / Meta (draft). Runs the ledger (persist) first, so
- * prepared rows stay frozen, and sends Meta events when META_CAPI_ENABLED=1.
+ * prepared rows stay frozen. "Meta (draft)" = a preview of the Conversions API events (sent by the daily
+ * meta-capi/live tick + daily offline-sheets sync, src/lib/meta-capi.ts).
  */
 export async function rebuildOfflineFeedSheet(db: PrismaClient, sheetId: string | null) {
-  const { buildGoogleFeed, sendMetaEvents, FEED_COLUMNS, META_COLUMNS, metaRow } = await import('@/lib/ad-offline-feed')
+  const { buildGoogleFeed, FEED_COLUMNS } = await import('@/lib/ad-offline-feed')
+  const { buildMetaCapiEvents, META_CAPI_COLUMNS, metaCapiRow } = await import('@/lib/meta-capi')
   const feed = await buildGoogleFeed(db, { persist: true })
-  const metaResult = await sendMetaEvents(db, feed.meta).catch(e => ({ sent: 0, skipped: String(e) }))
+  const metaEvents = (await buildMetaCapiEvents(db).catch(() => ({ events: [] }))).events
+  const metaResult = { preview: metaEvents.length }
   const sheetsClient = getSheetsClient()
   if (!sheetId || !sheetsClient) return { ok: false as const, reason: 'not_configured', added: feed.added, queued: feed.queued, meta: metaResult }
 
@@ -258,7 +261,7 @@ export async function rebuildOfflineFeedSheet(db: PrismaClient, sheetId: string 
         const o = p.oldRow as Record<string, string | number>, n = p.newRow as Record<string, string | number>
         return [p.id, p.ledger.brand, p.ledger.action, p.ledger.orderId, p.reason, o.Conversion_Time, n.Conversion_Time, `${o.Conversion_Value} ${o.Conversion_Currency}`, `${n.Conversion_Value} ${n.Conversion_Currency}`, p.createdAt.toISOString()]
       })]],
-    ['Meta (draft)', toRows(feed.meta.map(metaRow), META_COLUMNS)],
+    ['Meta (draft)', toRows(metaEvents.map(metaCapiRow), META_CAPI_COLUMNS)],
   ]
   const meta = await sheetsClient.spreadsheets.get({ spreadsheetId: sheetId })
   const existingTabs = new Map<string, number>((meta.data.sheets ?? []).map(s => [s.properties!.title!, s.properties!.sheetId!]))

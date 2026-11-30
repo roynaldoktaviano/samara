@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
-import { instagramConversationScope } from '@/lib/whatsapp-distribution'
+import { instagramConversationScope, salesConversationScope } from '@/lib/whatsapp-distribution'
 import { emailConversationScope } from '@/lib/email-inbox'
 import { chatDisplayName } from '@/lib/chat-display-name'
 import type { MetaDmPlatform } from '@prisma/client'
@@ -77,8 +77,8 @@ export async function GET(request: NextRequest) {
     whatsappChannel ? db.whatsappConversation.findMany({
       where: {
         AND: [
-          // SALES: their own chats plus unassigned ones they can claim (see salesCanAccessConversation).
-          role === 'SALES' ? { OR: [{ assignedToId: session.user.id }, { assignedToId: null }] } : {},
+          // SALES: only their own chats (unassigned ones stay with ADMIN).
+          salesConversationScope(role, session.user.id),
           brand ? { brand } : {},
           assigneeWhere,
           unreadWhere,

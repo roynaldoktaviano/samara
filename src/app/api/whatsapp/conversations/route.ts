@@ -6,7 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { normalizeWhatsappPhone, sendWhatsappTemplateMessage } from '@/lib/whatsapp'
 import { findWhatsappTemplate, missingTemplateParams, renderWhatsappTemplateBody } from '@/lib/whatsapp-templates'
 import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
-import { claimWhatsappConversation, pickNextSalesUserId } from '@/lib/whatsapp-distribution'
+import { claimWhatsappConversation, pickNextSalesUserId, salesConversationScope } from '@/lib/whatsapp-distribution'
 import { autoLinkNewConversation, recordStaffReply, syncLeadOwner } from '@/lib/whatsapp-lead'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
@@ -16,8 +16,8 @@ export async function GET(req: NextRequest) {
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const db = await getDb(session)
-  // A SALES rep sees chats assigned to them plus unassigned ones they can claim; ADMIN sees everything.
-  const scope = role === 'SALES' ? { OR: [{ assignedToId: session.user.id }, { assignedToId: null }] } : {}
+  // A SALES rep sees only chats assigned to them; ADMIN sees everything.
+  const scope = salesConversationScope(role, session.user.id)
   // `?unread=1` — just the unread rows' counts, for the sidebar badge (refetched on every
   // realtime 'chat' event, so it shouldn't drag the whole list along).
   if (req.nextUrl.searchParams.get('unread')) {

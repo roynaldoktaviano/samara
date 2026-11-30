@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { buildGoogleFeed, FEED_COLUMNS, META_COLUMNS, metaRow } from '@/lib/ad-offline-feed'
+import { buildGoogleFeed, FEED_COLUMNS } from '@/lib/ad-offline-feed'
+import { buildMetaCapiEvents, META_CAPI_COLUMNS, metaCapiRow } from '@/lib/meta-capi'
 
 const ROLES = ['ADMIN', 'SUPER_ADMIN', 'MARKETING', 'MARKETING_DIRECTOR']
 
@@ -15,9 +16,10 @@ export async function GET(req: NextRequest) {
   const db = await getDb(session)
   const feed = await buildGoogleFeed(db, { persist: false })
   const tab = req.nextUrl.searchParams.get('tab')
+  const metaEvents = !tab || tab === 'Meta' ? (await buildMetaCapiEvents(db)).events : []
   if (!tab) {
     return NextResponse.json({
-      counts: { ...Object.fromEntries(Object.entries(feed.tabs).map(([k, v]) => [k, v.length])), stageUnknown: feed.stageUnknown.length, excluded: feed.excluded.length, pending: feed.pending.length, meta: feed.meta.length, newSinceLastRun: feed.added },
+      counts: { ...Object.fromEntries(Object.entries(feed.tabs).map(([k, v]) => [k, v.length])), stageUnknown: feed.stageUnknown.length, excluded: feed.excluded.length, pending: feed.pending.length, meta: metaEvents.length, newSinceLastRun: feed.added },
       pending: feed.pending,
     })
   }
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
   if (feed.tabs[tab]) rows = feed.tabs[tab]
   else if (tab === 'Stage unknown') rows = feed.stageUnknown
   else if (tab === 'Excluded') { header = ['orderId', 'stage', 'brand', 'conversionTime', 'reason']; rows = feed.excluded as unknown as Record<string, unknown>[] }
-  else if (tab === 'Meta') { header = META_COLUMNS; rows = feed.meta.map(metaRow) }
+  else if (tab === 'Meta') { header = META_CAPI_COLUMNS; rows = metaEvents.map(metaCapiRow) }
   else return NextResponse.json({ error: 'Unknown tab' }, { status: 400 })
   if (req.nextUrl.searchParams.get('format') !== 'csv') return NextResponse.json({ header, rows })
   const esc = (v: unknown) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }

@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
-import { getDb } from '@/lib/get-db'
+import { requireModuleAccess } from '@/lib/module-access'
 
 /** Distinct nationalities seen across all leads, for the Leads Statistics "Country" filter. */
 export async function GET() {
-  const session = await getServerSession(authOptions)
-  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const db = await getDb(session)
+  // Leads Stats is not for every Sales rep (2026-11-30): ADMIN/MARKETING, or a role an admin
+  // ticked 'leads-stats' for in Roles & Permissions.
+  const auth = await requireModuleAccess(['leads-stats'], ['ADMIN', 'MARKETING'])
+  if ('error' in auth) return auth.error
+  const { db } = auth
   try {
     const rows = await db.lead.findMany({
       where: { deletedAt: null, nationality: { not: null } },

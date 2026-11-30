@@ -6,13 +6,15 @@ import type { FeedRow } from '@/lib/ad-offline-feed'
 // read by Marketing › Sheet Sync Log. Logging never breaks a sync: a failed write (e.g. the tables
 // are not pushed to this tenant's DB yet) is only console-logged.
 
-export type SheetSyncJob = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS'
+export type SheetSyncJob = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS' | 'META_CAPI'
 export type SheetSyncStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED'
 
 export const SHEET_SYNC_JOBS: Record<SheetSyncJob, { label: string; schedule: string }> = {
   OFFLINE_SHEETS: { label: 'Offline Conversion Sheets (Stages + Booking)', schedule: 'Daily 00:00 WITA' },
   OFFLINE_FEED: { label: 'Offline Feed (ledger + feed sheet)', schedule: 'Daily 05:45 + 06:15 WITA' },
   GOOGLE_ADS_CONVERSIONS: { label: 'Google Ads Conversions', schedule: 'Every 3 hours' },
+  // Not a sheet: direct to Meta (src/lib/meta-capi.ts) — one row per event, see Marketing › Meta CAPI Log
+  META_CAPI: { label: 'Meta Conversions API (AC / Invoice / Purchase)', schedule: 'Live (every minute) + daily 00:00 WITA' },
 }
 
 export interface SheetSyncRowInput {

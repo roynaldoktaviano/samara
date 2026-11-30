@@ -146,7 +146,7 @@ export async function GET(req: NextRequest) {
       where: {
         category: 'UNSORTED',
         ...(brand ? { brand } : {}),
-        ...(!isAdmin ? { OR: [{ assignedToId: session.user.id }, { assignedToId: null }] } : {}),
+        ...(!isAdmin ? { assignedToId: session.user.id } : {}),
       },
       select: {
         id: true, phone: true, contactName: true, brand: true, lastMessageAt: true, lastMessagePreview: true,

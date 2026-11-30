@@ -16,7 +16,7 @@ import { PageHeader, KpiCard } from '@/components/marketing/shared/MarketingUI'
 // (instrumentation-node.ts → /api/marketing/{offline-sheets,offline-feed,google-ads-conversions}/sync),
 // with the rows each run wrote, downloadable as xlsx. API: /api/marketing/sheet-sync-log
 
-type Job = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS'
+type Job = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS' | 'META_CAPI'
 type Status = 'SUCCESS' | 'FAILED' | 'SKIPPED'
 
 interface Run {
@@ -51,7 +51,7 @@ interface LogRow {
 type JobMeta = Record<Job, { label: string; schedule: string }>
 
 const STATUS_TONE: Record<Status, StatusTone> = { SUCCESS: 'success', FAILED: 'destructive', SKIPPED: 'neutral' }
-const SHORT_JOB: Record<Job, string> = { OFFLINE_SHEETS: 'Offline Sheets', OFFLINE_FEED: 'Offline Feed', GOOGLE_ADS_CONVERSIONS: 'Google Ads Conv.' }
+const SHORT_JOB: Record<Job, string> = { OFFLINE_SHEETS: 'Offline Sheets', OFFLINE_FEED: 'Offline Feed', GOOGLE_ADS_CONVERSIONS: 'Google Ads Conv.', META_CAPI: 'Meta CAPI' }
 const titleCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
 /** "30 Nov 2026, 00:00" in WITA — the schedule is defined in WITA, so the log is too. */

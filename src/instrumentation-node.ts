@@ -241,8 +241,24 @@ export async function startNodeInstrumentation() {
     }
   }, googleAdsSyncIntervalMs)
 
-  // Go-live offline feed (parity D, src/lib/ad-offline-feed.ts): ledger + feed sheet + Meta CAPI
-  // (when enabled). Only tenants with googleOfflineFeedSheetId set take part. Same schedule as the
+  // Meta Conversions API, live: every minute, AC / Invoice / Purchase of the deals whose stage just
+  // changed go straight to the brand's Meta dataset (src/app/api/marketing/meta-capi/live). Only when
+  // META_CAPI_ENABLED=1; a tick never overlaps the previous one.
+  if (process.env.META_CAPI_ENABLED === '1') {
+    let metaCapiBusy = false
+    setInterval(async () => {
+      if (metaCapiBusy) return
+      metaCapiBusy = true
+      try {
+        await fetch(`http://127.0.0.1:${port}/api/marketing/meta-capi/live`, { headers: cronHeaders })
+      } catch (err) {
+        console.error('[scheduler] meta-capi live tick failed:', err)
+      } finally { metaCapiBusy = false }
+    }, 60_000)
+  }
+
+  // Go-live offline feed (parity D, src/lib/ad-offline-feed.ts): ledger + feed sheet (+ a preview
+  // of the Meta CAPI events, which the meta-capi/live tick and the 00:00 offline-sheets sync send). Only tenants with googleOfflineFeedSheetId set take part. Same schedule as the
   // box runners it replaces (handover §6): booking writer ~05:45 and stage writer ~06:15 WITA, daily —
   // ahead of the Data Manager imports (06:53 / 06:57 / 17:20, set in Data Manager). One run writes
   // every tab, so both slots rewrite the whole sheet.

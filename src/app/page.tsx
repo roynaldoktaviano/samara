@@ -126,6 +126,7 @@ import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPag
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
 import CollaborationBooksReport from '@/components/marketing/reports/CollaborationBooksReport'
 import SheetSyncLog from '@/components/marketing/reports/SheetSyncLog'
+import MetaCapiLog from '@/components/marketing/reports/MetaCapiLog'
 import MediaKit from '@/components/marketing/MediaKit'
 import ContentStudioPage from '@/components/marketing/content/ContentStudioPage'
 import CampaignHubPage from '@/components/marketing/campaign/CampaignHubPage'
@@ -946,6 +947,7 @@ export default function Home() {
       case 'marketing-performance': return <PerformancePage />
       case 'marketing-reports': return <CollaborationBooksReport />
       case 'marketing-sheet-sync-log': return <SheetSyncLog />
+      case 'marketing-meta-capi-log': return <MetaCapiLog />
       case 'marketing-settings': return <MarketingBrands />
       case 'my-works':       return <MyWorksPage />
       case 'my-approvals':   return <MyApprovalsPage />

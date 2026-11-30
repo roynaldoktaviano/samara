@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
-import { instagramConversationScope } from '@/lib/whatsapp-distribution'
+import { instagramConversationScope, salesConversationScope } from '@/lib/whatsapp-distribution'
 import type { ChatPlatform } from '../route'
 
 export type UnreadByBrand = Record<WhatsappBrand, number>
@@ -19,7 +19,7 @@ export async function GET() {
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
 
-  const waScope = role === 'SALES' ? { OR: [{ assignedToId: session.user.id }, { assignedToId: null }] } : {}
+  const waScope = salesConversationScope(role, session.user.id)
   const [wa, meta] = await Promise.all([
     db.whatsappConversation.groupBy({
       by: ['brand'],

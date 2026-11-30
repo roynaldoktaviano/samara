@@ -40,7 +40,7 @@ export function PushNotificationSettings() {
     setBusy(true)
     // Re-sync first so a test from this device always targets this device too.
     await subscribeToPush().catch(() => null)
-    const res = await fetch('/api/push/test', { method: 'POST' })
+    const res = await fetch('/api/push/send-test', { method: 'POST' })
     const data = await res.json().catch(() => ({}))
     setBusy(false)
     if (!res.ok) { toast.error(data.error ?? 'Failed to send test notification'); return }

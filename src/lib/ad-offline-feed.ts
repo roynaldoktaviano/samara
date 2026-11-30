@@ -86,14 +86,32 @@ export interface FeedCandidate {
   tripSuffix: 'PC' | 'OT' | null
   conversionTime: Date
   row: FeedRow
+  /** Meta identifiers for the Meta Conversions API (src/lib/meta-capi.ts). */
+  meta: MetaIds
+}
+export interface MetaIds {
+  /** Raw Facebook click ID (from the ?fbclid= of the ad click) — empty when none */
+  fbclid: string
+  /** Meta's fbc value: the _fbc cookie, else built from the fbclid ("fb.1.<click ms>.<fbclid>") */
+  fbc: string
+  fbp: string
+  /** Meta Lead Ads leadgen ID, when the deal came from an instant form */
+  leadId: string
+  /** SHA-256 of the email (same as Google's) */
+  em: string
+  /** SHA-256 of the phone in Meta's format: digits only with country code, no "+" (Google's has the "+") */
+  ph: string
+  /** EU / EEA / UK / CH guest — Meta gets no such guest at all until consent is decided (handover §7) */
+  eea: boolean
 }
 export interface FeedExclusion { orderId: string; stage: string; brand: string; conversionTime: string; reason: string }
-export interface MetaEvent {
-  brand: WhatsappBrand; dealId: string; orderId: string; eventName: 'QualifiedLead' | 'Purchase'; eventTime: Date
-  em: string; ph: string; fbc: string; fbp: string; value: number | null; currency: string | null; userAgent: string
-}
 
-type InqLite = { brand: WhatsappBrand | null; dealId: string | null; leadId: string | null; customerId: string | null; createdAt: Date; adConsent: string | null; consentRegion: string | null; matchConfidence: string | null; matchConfidenceById: string | null; gclid: string | null; lastGclid: string | null; gbraid: string | null; lastGbraid: string | null; wbraid: string | null; lastWbraid: string | null; fbc: string | null; fbp: string | null; userAgent: string | null; sessionAttributes: string | null; ipAddress: string | null }
+type InqLite = { source: string; reference: string | null; fbclid: string | null; lastFbclid: string | null; brand: WhatsappBrand | null; dealId: string | null; leadId: string | null; customerId: string | null; createdAt: Date; adConsent: string | null; consentRegion: string | null; matchConfidence: string | null; matchConfidenceById: string | null; gclid: string | null; lastGclid: string | null; gbraid: string | null; lastGbraid: string | null; wbraid: string | null; lastWbraid: string | null; fbc: string | null; fbp: string | null; userAgent: string | null; sessionAttributes: string | null; ipAddress: string | null }
+
+/** Meta phone hash: E.164 digits without the "+" (Meta's normalisation), else '' — never guesses a country code. */
+export const hashPhoneMeta = (p: string | null | undefined) => { const t = (p ?? '').replace(/[^\d+]/g, '').replace(/^00/, '+'); return /^\+[1-9]\d{6,14}$/.test(t) ? sha256(t.slice(1)) : '' }
+/** A usable _fbc value ("fb.1.<ms>.<fbclid>") — a lower-cased one (Freshsales visit URLs) can't match. */
+const fbcValue = (v: string | null | undefined) => { const t = v?.trim(); return t && /^fb\.\d\.\d+\.\S+$/.test(t) && /[A-Z]/.test(t.split('.').slice(3).join('.')) ? t : null }
 
 const firstOf = <T,>(xs: T[], f: (x: T) => string | null | undefined) => { for (const x of xs) { const v = f(x)?.trim(); if (v) return v } return '' }
 /**
@@ -107,10 +125,14 @@ const clickId = (v: string | null | undefined) => (v && /[A-Z]/.test(v) ? v : nu
  * Every row the feed would write now (before the ledger), plus exclusions and the Meta draft events.
  * Looks at deals with a stage change in the last 90 days.
  */
-export async function computeOfflineFeed(db: PrismaClient, now = new Date()) {
+export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opts: { dealIds?: string[] } = {}) {
   const since = new Date(now.getTime() - FEED_WINDOW_MS)
   const deals = await db.deal.findMany({
-    where: { OR: [{ stageChanges: { some: { changedAt: { gte: since } } } }, { stageUpdatedAt: { gte: since } }] },
+    where: {
+      OR: [{ stageChanges: { some: { changedAt: { gte: since } } } }, { stageUpdatedAt: { gte: since } }],
+      // Only these deals (live Meta send right after a stage change — meta-capi.ts)
+      ...(opts.dealIds && { id: { in: opts.dealIds } }),
+    },
     select: {
       id: true, orderId: true, freshsalesDealId: true, brand: true, tripType: true, stage: true, stageUpdatedAt: true,
       amount: true, currency: true, neverUpload: true, isTest: true, bookingType: true, deletedAt: true, leadId: true, customerId: true,
@@ -125,14 +147,14 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date()) {
   const custIds = [...new Set(deals.map(d => d.customerId).filter((x): x is string => !!x))]
   const inquiries: InqLite[] = leadIds.length || custIds.length ? await db.inquiry.findMany({
     where: { OR: [...(leadIds.length ? [{ leadId: { in: leadIds } }] : []), ...(custIds.length ? [{ customerId: { in: custIds } }] : [])] },
-    select: { brand: true, dealId: true, leadId: true, customerId: true, createdAt: true, adConsent: true, consentRegion: true, matchConfidence: true, matchConfidenceById: true, gclid: true, lastGclid: true, gbraid: true, lastGbraid: true, wbraid: true, lastWbraid: true, fbc: true, fbp: true, userAgent: true, sessionAttributes: true, ipAddress: true },
+    select: { source: true, reference: true, fbclid: true, lastFbclid: true, brand: true, dealId: true, leadId: true, customerId: true, createdAt: true, adConsent: true, consentRegion: true, matchConfidence: true, matchConfidenceById: true, gclid: true, lastGclid: true, gbraid: true, lastGbraid: true, wbraid: true, lastWbraid: true, fbc: true, fbp: true, userAgent: true, sessionAttributes: true, ipAddress: true },
     orderBy: { createdAt: 'asc' },
   }) : []
   // Each deal's own last paid ad click (DealAttribution — also gclids picked up from page views while
   // the deal was open; src/lib/deal-attribution.ts)
   const dealAttr = new Map((await db.dealAttribution.findMany({
     where: { dealId: { in: deals.map(d => d.id) } },
-    select: { dealId: true, lastPaidGclid: true, lastPaidGbraid: true, lastPaidWbraid: true, lastPaidBrand: true },
+    select: { dealId: true, lastPaidGclid: true, lastPaidGbraid: true, lastPaidWbraid: true, lastPaidFbclid: true, lastPaidBrand: true, lastPaidAt: true },
   })).map(a => [a.dealId, a]))
   const inqByLead = new Map<string, InqLite[]>(), inqByCust = new Map<string, InqLite[]>()
   for (const q of inquiries) {
@@ -157,7 +179,6 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date()) {
   const candidates: FeedCandidate[] = []
   const stageUnknown: FeedRow[] = []
   const excluded: FeedExclusion[] = []
-  const meta: MetaEvent[] = []
   // Deals that fail a consent / confidence gate on THIS run (handover §6 gates 1, 2, 3, 5 — checked
   // every run, "uploads read the current value at run time"): rows prepared for them earlier stop
   // being re-emitted (buildGoogleFeed), but nothing is retracted from Google (gate 6).
@@ -208,6 +229,20 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date()) {
     const gbraid = firstOf(clickIds, q => clickId(q.gbraid) ?? clickId(q.lastGbraid)) || firstOf(paid, a => clickId(a.lastPaidGbraid)) || clickId(fsd?.gbraid?.trim()) || ''
     const wbraid = firstOf(clickIds, q => clickId(q.wbraid) ?? clickId(q.lastWbraid)) || firstOf(paid, a => clickId(a.lastPaidWbraid)) || clickId(fsd?.wbraid?.trim()) || ''
     const em = hashEmail(email), ph = hashPhone(phoneE164)
+    // Meta: same brand rule for click IDs; fbc = the _fbc cookie, else built from the newest fbclid
+    // with the time it was seen (Meta's own fbc format). Lead Ads leads carry their leadgen ID.
+    const recent = [...clickIds].reverse()
+    const fbInq = recent.find(q => clickId(q.lastFbclid) || clickId(q.fbclid))
+    const fbAttr = paid.find(a => clickId(a.lastPaidFbclid))
+    const fbclid = (fbInq && (clickId(fbInq.lastFbclid) || clickId(fbInq.fbclid))) || (fbAttr && clickId(fbAttr.lastPaidFbclid)) || ''
+    const fbclidAt = fbInq ? fbInq.createdAt : fbAttr?.lastPaidAt ?? null
+    const metaIds: MetaIds = {
+      fbclid,
+      fbc: firstOf(recent, q => fbcValue(q.fbc)) || fbcValue(fsd?.fbc) || (fbclid && fbclidAt ? `fb.1.${fbclidAt.getTime()}.${fbclid}` : ''),
+      fbp: firstOf(recent, q => q.fbp) || fsd?.fbp?.trim() || '',
+      leadId: firstOf(recent, q => (q.source === 'META_LEAD_AD' ? q.reference : null)),
+      em, ph: hashPhoneMeta(phoneE164), eea,
+    }
     const consentCol = granted && !denied ? 'GRANTED' : ''
     const base = {
       Google_Click_ID: gclid, GBRAID: gbraid, WBRAID: wbraid, Email: em, Phone_Number: ph,
@@ -243,19 +278,12 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date()) {
       if (exclusion) { excluded.push({ orderId, stage: ev.stageLabel, brand: brandTab, conversionTime: row.Conversion_Time as string, reason: exclusion }); continue }
       if (!ev.action) { stageUnknown.push(row); continue }
       if (ev.value == null || !ev.currency) { excluded.push({ orderId, stage: ev.stageLabel, brand: brandTab, conversionTime: row.Conversion_Time as string, reason: '7 · No deal amount' }); continue }
-      candidates.push({ platform: 'GOOGLE', action: ev.action, brand: d.brand, dealId: d.id, orderId, tripSuffix: suffix, conversionTime: ev.at, row })
+      candidates.push({ platform: 'GOOGLE', action: ev.action, brand: d.brand, dealId: d.id, orderId, tripSuffix: suffix, conversionTime: ev.at, row, meta: metaIds })
     }
 
     // Meta CRM draft (handover §7): no EU / UK guest data at all until consent is decided.
-    if (!exclusion && !eea && (em || ph)) {
-      const fbc = firstOf([...ids].reverse(), q => q.fbc) || fsd?.fbc?.trim() || ''
-      const fbp = firstOf([...ids].reverse(), q => q.fbp) || fsd?.fbp?.trim() || ''
-      if (acAt && acAt >= since) meta.push({ brand: d.brand, dealId: d.id, orderId, eventName: 'QualifiedLead', eventTime: acAt, em, ph, fbc, fbp, value: tt ? AC_DEFAULT_VALUE[tt] : null, currency: tt ? 'IDR' : null, userAgent: base.User_Agent })
-      const bv = d.booking?.totalPrice ?? d.amount
-      if (bookAt && bookAt >= since && bv != null) meta.push({ brand: d.brand, dealId: d.id, orderId, eventName: 'Purchase', eventTime: bookAt, em, ph, fbc, fbp, value: bv, currency: d.booking?.currency ?? d.currency ?? 'USD', userAgent: base.User_Agent })
-    }
   }
-  return { candidates, stageUnknown, excluded, meta, held }
+  return { candidates, stageUnknown, excluded, held }
 }
 
 // ── ledger ──────────────────────────────────────────────────────────────────────
@@ -270,7 +298,7 @@ const CHANGE_KEYS = ['Conversion_Time', 'Conversion_Value', 'Conversion_Currency
 export async function buildGoogleFeed(db: PrismaClient, opts: { persist: boolean; now?: Date }) {
   const now = opts.now ?? new Date()
   const since = new Date(now.getTime() - FEED_WINDOW_MS)
-  const { candidates, stageUnknown, excluded, meta, held } = await computeOfflineFeed(db, now)
+  const { candidates, stageUnknown, excluded, held } = await computeOfflineFeed(db, now)
   const ledger = await db.adUploadLedger.findMany({ where: { platform: 'GOOGLE' }, include: { changes: { select: { newRow: true, status: true } } } })
   const byKey = new Map(ledger.map(l => [`${l.action}|${l.orderId}`, l]))
   let added = 0, queued = 0
@@ -322,7 +350,7 @@ export async function buildGoogleFeed(db: PrismaClient, opts: { persist: boolean
   }
   for (const t of Object.values(tabs)) t.sort((a, b) => String(b.Conversion_Time).localeCompare(String(a.Conversion_Time)))
   const pending = await db.adUploadChange.findMany({ where: { status: 'PENDING' }, include: { ledger: { select: { action: true, orderId: true, brand: true } } }, orderBy: { createdAt: 'desc' } })
-  return { tabs, stageUnknown, excluded, meta, pending, added, queued }
+  return { tabs, stageUnknown, excluded, pending, added, queued }
 }
 
 /** Approve / reject a queued change. Approve = the ledger row becomes the new values (next feed run re-emits it). */
@@ -341,45 +369,4 @@ export async function decideAdUploadChange(db: PrismaClient, changeId: string, a
 
 const parseFeedTime = (s: string) => new Date(s)
 
-// ── Meta Conversions API ─────────────────────────────────────────────────────────
-
-export const META_COLUMNS = ['event_name', 'event_time', 'event_id', 'order_id', 'brand', 'action_source', 'em', 'ph', 'fbc', 'fbp', 'value', 'currency', 'client_user_agent'] as const
-export function metaRow(e: MetaEvent): Record<(typeof META_COLUMNS)[number], string | number> {
-  return {
-    event_name: e.eventName, event_time: Math.floor(e.eventTime.getTime() / 1000), event_id: `${e.orderId}-${e.eventName}`, order_id: e.orderId,
-    brand: BRAND_TAB[e.brand] ?? e.brand, action_source: 'system_generated', em: e.em, ph: e.ph, fbc: e.fbc, fbp: e.fbp,
-    value: e.value ?? '', currency: e.currency ?? '', client_user_agent: e.userAgent,
-  }
-}
-
-/**
- * Sends Meta CRM events once each (ledger platform META). OFF unless META_CAPI_ENABLED=1 — Marc has
- * to approve the event set first, and each brand needs META_CAPI_PIXEL_<BRAND> + META_CAPI_TOKEN_<BRAND>.
- * META_CAPI_TEST_CODE routes events to Events Manager › Test Events instead of the live pixel.
- */
-export async function sendMetaEvents(db: PrismaClient, events: MetaEvent[]): Promise<{ sent: number; skipped: string }> {
-  if (process.env.META_CAPI_ENABLED !== '1') return { sent: 0, skipped: 'META_CAPI_ENABLED is not 1' }
-  const done = new Set((await db.adUploadLedger.findMany({ where: { platform: 'META' }, select: { action: true, orderId: true } })).map(l => `${l.action}|${l.orderId}`))
-  let sent = 0
-  for (const brand of ['SAMARA', 'OTIUM', 'MISCHIEF', 'SILOINA'] as WhatsappBrand[]) {
-    const pixel = process.env[`META_CAPI_PIXEL_${brand}`], token = process.env[`META_CAPI_TOKEN_${brand}`]
-    if (!pixel || !token) continue
-    const todo = events.filter(e => e.brand === brand && !done.has(`${e.eventName}|${e.orderId}`)).slice(0, 500)
-    if (!todo.length) continue
-    const data = todo.map(e => ({
-      event_name: e.eventName, event_time: Math.floor(e.eventTime.getTime() / 1000), event_id: `${e.orderId}-${e.eventName}`, action_source: 'system_generated',
-      user_data: { ...(e.em && { em: [e.em] }), ...(e.ph && { ph: [e.ph] }), ...(e.fbc && { fbc: e.fbc }), ...(e.fbp && { fbp: e.fbp }), ...(e.userAgent && { client_user_agent: e.userAgent }) },
-      custom_data: { order_id: e.orderId, ...(e.value != null && { value: e.value, currency: e.currency ?? 'USD' }) },
-    }))
-    const res = await fetch(`https://graph.facebook.com/v21.0/${pixel}/events?access_token=${encodeURIComponent(token)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data, ...(process.env.META_CAPI_TEST_CODE && { test_event_code: process.env.META_CAPI_TEST_CODE }) }),
-    })
-    if (!res.ok) { console.error('[meta-capi]', brand, res.status, (await res.text()).slice(0, 300)); continue }
-    for (const e of todo) {
-      await db.adUploadLedger.create({ data: { platform: 'META', action: e.eventName, brand, orderId: e.orderId, dealId: e.dealId, row: metaRow(e) as Prisma.InputJsonValue, conversionTime: e.eventTime } }).catch(() => {})
-    }
-    sent += todo.length
-  }
-  return { sent, skipped: '' }
-}
+// Meta Conversions API: src/lib/meta-capi.ts (built from the same candidates).
