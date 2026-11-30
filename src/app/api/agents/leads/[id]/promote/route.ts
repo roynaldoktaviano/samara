@@ -5,7 +5,9 @@ import { getDb } from '@/lib/get-db'
 
 import { roleMatches } from '@/lib/role-utils'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES']
+// Hidden from plain SALES; SALES_MARKETING keeps access (needs the agents' email / phone).
+// Listed by name, not via 'SALES', so the SALES alias doesn't reopen it for Sales.
+const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES_MARKETING']
 
 // Promotes a reviewed AgentLead into a real Agent. If an Agent with the same name
 // already exists (case-insensitive), reuses it instead of creating a duplicate —

@@ -83,7 +83,7 @@ export const navigationItems: NavItem[] = [
   { id: 'leads-stats',   label: 'Leads Stats',     icon: TrendingUp, roles: ['ADMIN', 'MARKETING'],                     group: 'statistics' },
   { id: 'won-attribution', label: 'Won Attribution', icon: Trophy,   roles: ['ADMIN', 'SUPER_ADMIN', 'MARKETING'],      group: 'statistics' },
   { id: 'agents',        label: 'Agents',          icon: Briefcase,  roles: ['ADMIN', 'SALES'],                         group: 'operations' },
-  { id: 'agent-leads',   label: 'Agent Leads',     icon: Users,      roles: ['ADMIN', 'SALES'],                         group: 'operations' },
+  { id: 'agent-leads',   label: 'Agent Leads',     icon: Users,      roles: ['ADMIN', 'SALES_MARKETING'],               group: 'operations' }, // hidden from plain Sales
   { id: 'vouchers',      label: 'Vouchers',        icon: Tag,        roles: ['ADMIN'],                                  group: 'marketing'  },
   { id: 'marketing-dashboard',      label: 'Command Center',   icon: LayoutDashboard, roles: ['ADMIN', 'MARKETING'],    group: 'marketing', feature: 'marketing' },
   { id: 'marketing-campaign-hub',   label: 'Campaigns',        icon: Target,          roles: ['ADMIN', 'MARKETING'],    group: 'marketing', feature: 'marketing' },

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import crypto from 'crypto'
+import { canAccessCustomer } from '@/lib/customer-access'
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -10,6 +11,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
 
   const { id } = await params
+  if (!(await canAccessCustomer(db, (session.user as { role?: string }).role, session.user.id, id))) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
 
   const customer = await db.customer.findUnique({ where: { id } })
   if (!customer) return NextResponse.json({ error: 'Not found' }, { status: 404 })

@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
+import { customerAccessScope, isOwnGuestsOnly } from '@/lib/customer-access'
+import type { Prisma } from '@prisma/client'
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -14,7 +16,10 @@ export async function GET(request: NextRequest) {
     const limit  = Math.min(parseInt(searchParams.get('limit') ?? '500') || 500, 2000)
     const page   = Math.max(1, parseInt(searchParams.get('page') ?? '1') || 1)
 
-    const where: Record<string, unknown> = { deletedAt: null }
+    // SALES only ever gets their own guests (src/lib/customer-access.ts) — here and in every
+    // picker that reads this list (Booking wizard, Calendar, Waiting List).
+    const role = (session.user as { role?: string }).role
+    const where: Prisma.CustomerWhereInput = { deletedAt: null, AND: [customerAccessScope(role, session.user.id)] }
     if (search) {
       where.OR = [
         { name:     { contains: search, mode: 'insensitive' } },
@@ -99,6 +104,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 })
     }
 
+    // A guest a SALES rep adds is theirs — otherwise it would vanish from their own (scoped) list.
+    const ownGuestsOnly = isOwnGuestsOnly((session.user as { role?: string }).role)
+    const effectiveOwnerId = ownGuestsOnly ? session.user.id : ownerId
+
     const customer = await db.customer.create({
       data: {
         name, firstName, lastName, gender, email, phone,
@@ -114,7 +123,7 @@ export async function POST(request: NextRequest) {
         ...(divingData    !== undefined && { divingData }),
         ...(surfingData   !== undefined && { surfingData }),
         ...(passportImage !== undefined && { passportImage: passportImage || null }),
-        ...(ownerId ? { ownerId } : {}),
+        ...(effectiveOwnerId ? { ownerId: effectiveOwnerId } : {}),
       },
     })
 

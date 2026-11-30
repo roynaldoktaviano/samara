@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/get-db'
 import { requireRole } from '@/lib/auth-guard'
+import { customerAccessScope } from '@/lib/customer-access'
 
 export async function GET() {
   const auth = await requireRole(['ADMIN', 'SUPER_ADMIN', 'SALES'])
@@ -8,6 +9,7 @@ export async function GET() {
   const db = await getDb(auth.session)
   try {
     const guests = await db.bookingGuest.findMany({
+      where: { customer: customerAccessScope((auth.session.user as { role?: string }).role, auth.session.user.id) },
       include: { customer: { select: { id: true, name: true, phone: true, email: true } } },
     })
     return NextResponse.json(guests)

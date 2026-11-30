@@ -5,7 +5,9 @@ import { getDb } from '@/lib/get-db'
 
 import { roleMatches } from '@/lib/role-utils'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES']
+// Hidden from plain SALES; SALES_MARKETING keeps access (needs the agents' email / phone).
+// Listed by name, not via 'SALES', so the SALES alias doesn't reopen it for Sales.
+const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES_MARKETING']
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

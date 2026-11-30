@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activity'
 import { withRetry } from '@/lib/db'
 import type { Prisma } from '@prisma/client'
 import { bookingDealName, leadDealName } from '@/lib/deal-name'
+import { canAccessCustomer, isOwnGuestsOnly } from '@/lib/customer-access'
 
 // Booking-history rows carry the deal name (src/lib/deal-name.ts) and the Sales Pipeline lead the
 // booking closed, so Guest ↔ Booking ↔ Lead read as one deal.
@@ -37,6 +38,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
   try {
     const { id } = await params
+    const role = (session.user as { role?: string }).role
+    if (!(await canAccessCustomer(db, role, session.user.id, id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     // withRetry: a serverless Postgres compute (Neon) that's been idle can take a moment to
     // wake up on the next query, transiently failing the first attempt — retry once instead
     // of surfacing that as a false "customer not found"/500 to the person viewing this page.
@@ -218,6 +221,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   const db = await getDb(session)
   try {
     const { id } = await params
+    const role = (session.user as { role?: string }).role
+    if (!(await canAccessCustomer(db, role, session.user.id, id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     const body = await request.json()
     const {
       firstName, lastName, gender, email, phone,
@@ -252,7 +257,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         ...(divingData    !== undefined && { divingData }),
         ...(surfingData   !== undefined && { surfingData }),
         ...(passportImage !== undefined && { passportImage: passportImage || null }),
-        ...(ownerId       !== undefined && { ownerId: ownerId || null }),
+        // Only roles that see every guest may reassign the owner (SALES can't hand a guest over).
+        ...(ownerId !== undefined && !isOwnGuestsOnly(role) && { ownerId: ownerId || null }),
       },
       include: { owner: { select: { id: true, name: true } } },
     })

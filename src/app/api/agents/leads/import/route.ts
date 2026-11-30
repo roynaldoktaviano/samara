@@ -6,7 +6,9 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 
 import { roleMatches } from '@/lib/role-utils'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES']
+// Hidden from plain SALES; SALES_MARKETING keeps access (needs the agents' email / phone).
+// Listed by name, not via 'SALES', so the SALES alias doesn't reopen it for Sales.
+const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'SALES_MARKETING']
 const DEFAULT_VIEW_ID = '113000008394' // "Agents" view in Freshsales
 
 interface FreshsalesUser { id: number; display_name?: string }
