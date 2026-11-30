@@ -6,7 +6,7 @@ import { logActivity } from '@/lib/activity'
 import { leadWebsiteWhere } from '@/lib/lead-website'
 import { leadOwnerScope } from '@/lib/lead-access'
 import { classifyLeadOrigin, LEAD_ORIGINS, LEAD_ORIGIN_SELECT, sourceLabel, type LeadOrigin } from '@/lib/lead-origin'
-import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRANDS, clampTenantBrand, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { isLeadEntrySource, refreshLeadEntrySources } from '@/lib/lead-entry-source'
 import { runDealMakerLocked } from '@/lib/deal-maker'
 
@@ -202,7 +202,7 @@ export async function POST(request: NextRequest) {
       }
       const made = await runDealMakerLocked(db, {
         leadId: lead.id,
-        brand: /otium/i.test(productInterest ?? '') ? 'OTIUM' : /mischief/i.test(productInterest ?? '') ? 'MISCHIEF' : 'SAMARA',
+        brand: clampTenantBrand(session.user.tenantSlug, /siloina/i.test(productInterest ?? '') ? 'SILOINA' : /otium/i.test(productInterest ?? '') ? 'OTIUM' : /mischief/i.test(productInterest ?? '') ? 'MISCHIEF' : 'SAMARA'),
         tripType: tripType === 'PRIVATE_CHARTER' || tripType === 'OPEN_TRIP' ? tripType : null,
         channel: 'MANUAL', enquiry: false, actingUserId: session.user.id,
         travelStartDate: travelStartDate ? new Date(travelStartDate) : null,

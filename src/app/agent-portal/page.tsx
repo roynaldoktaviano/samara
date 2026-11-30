@@ -2093,6 +2093,7 @@ function CalendarPanel({ yacht }: { yacht: YachtOption }) {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
               <div className="flex items-center gap-x-5 gap-y-2 flex-wrap text-[12px] text-(--ap-muted)">
                 <span className="flex items-center gap-1.5"><span className="w-3 h-3 inline-block bg-white border border-(--ap-line-strong)" /> Available cabin</span>
+                <span className="flex items-center gap-1.5"><span className="w-3 h-3 inline-block bg-warning" /> Pending payment</span>
                 <span className="flex items-center gap-1.5"><span className="w-3 h-3 inline-block bg-destructive" /> Booked cabin</span>
               </div>
               <button className="ap-chip self-start" data-active={onlyAvailable} onClick={() => setOnlyAvailable(v => !v)}>
@@ -2125,12 +2126,16 @@ function CalendarPanel({ yacht }: { yacht: YachtOption }) {
                                 key={cabin.id}
                                 className={cn(
                                   'flex items-center justify-between gap-2 px-3 py-2.5 text-[12px] font-medium',
-                                  cabin.bookingStatus ? 'bg-destructive text-destructive-foreground' : 'bg-white border border-(--ap-line) text-(--ap-ink)'
+                                  !cabin.bookingStatus
+                                    ? 'bg-white border border-(--ap-line) text-(--ap-ink)'
+                                    : cabin.bookingStatus === 'pending'
+                                      ? 'bg-warning text-warning-foreground'
+                                      : 'bg-destructive text-destructive-foreground'
                                 )}
                               >
                                 <span className="truncate">{cabin.name}</span>
                                 <span className="text-[10px] uppercase tracking-wide opacity-80 shrink-0">
-                                  {cabin.bookingStatus ? 'Booked' : 'Available'}
+                                  {!cabin.bookingStatus ? 'Available' : cabin.bookingStatus === 'pending' ? 'Pending' : 'Booked'}
                                 </span>
                               </div>
                             ))}

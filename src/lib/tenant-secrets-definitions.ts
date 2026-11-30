@@ -19,6 +19,8 @@ export type TenantSecretKey =
   | 'googleOfflineMischiefBookingSheetId'
   | 'googleOfflineOtiumStagesSheetId'
   | 'googleOfflineOtiumBookingSheetId'
+  | 'googleOfflineSiloinaStagesSheetId'
+  | 'googleOfflineSiloinaBookingSheetId'
   | 'whatsappSamaraPhoneNumberId'
   | 'whatsappSamaraApiToken'
   | 'whatsappMischiefPhoneNumberId'
@@ -29,6 +31,9 @@ export type TenantSecretKey =
   | 'whatsappSamaraReceiveOnlyPhoneNumberIds'
   | 'whatsappMischiefWabaId'
   | 'whatsappOtiumWabaId'
+  | 'whatsappSiloinaPhoneNumberId'
+  | 'whatsappSiloinaApiToken'
+  | 'whatsappSiloinaWabaId'
   | 'whatsappWebhookSecret'
   | 'whatsappAppSecret'
   | 'whatsappMischiefWebhookSecret'
@@ -56,11 +61,15 @@ export type TenantSecretKey =
   | 'metaDmOtiumPageId'
   | 'metaDmOtiumIgAccountId'
   | 'metaDmOtiumPageToken'
+  | 'metaDmSiloinaPageId'
+  | 'metaDmSiloinaIgAccountId'
+  | 'metaDmSiloinaPageToken'
   | 'metaDmAppId'
   | 'metaDmLoginConfigId'
   | 'metaDmSamaraPageName'
   | 'metaDmMischiefPageName'
   | 'metaDmOtiumPageName'
+  | 'metaDmSiloinaPageName'
   | 'igLoginAppId'
   | 'igLoginAppSecret'
   | 'igLoginMischiefAppId'
@@ -76,6 +85,9 @@ export type TenantSecretKey =
   | 'igLoginOtiumToken'
   | 'igLoginOtiumTokenExpiresAt'
   | 'igLoginOtiumUsername'
+  | 'igLoginSiloinaToken'
+  | 'igLoginSiloinaTokenExpiresAt'
+  | 'igLoginSiloinaUsername'
 
 export interface TenantSecrets {
   freshsalesApiKey?: string
@@ -94,6 +106,8 @@ export interface TenantSecrets {
   googleOfflineMischiefBookingSheetId?: string
   googleOfflineOtiumStagesSheetId?: string
   googleOfflineOtiumBookingSheetId?: string
+  googleOfflineSiloinaStagesSheetId?: string
+  googleOfflineSiloinaBookingSheetId?: string
   whatsappSamaraPhoneNumberId?: string
   whatsappSamaraApiToken?: string
   whatsappMischiefPhoneNumberId?: string
@@ -104,6 +118,9 @@ export interface TenantSecrets {
   whatsappSamaraReceiveOnlyPhoneNumberIds?: string
   whatsappMischiefWabaId?: string
   whatsappOtiumWabaId?: string
+  whatsappSiloinaPhoneNumberId?: string
+  whatsappSiloinaApiToken?: string
+  whatsappSiloinaWabaId?: string
   whatsappWebhookSecret?: string
   whatsappAppSecret?: string
   whatsappMischiefWebhookSecret?: string
@@ -131,11 +148,15 @@ export interface TenantSecrets {
   metaDmOtiumPageId?: string
   metaDmOtiumIgAccountId?: string
   metaDmOtiumPageToken?: string
+  metaDmSiloinaPageId?: string
+  metaDmSiloinaIgAccountId?: string
+  metaDmSiloinaPageToken?: string
   metaDmAppId?: string
   metaDmLoginConfigId?: string
   metaDmSamaraPageName?: string
   metaDmMischiefPageName?: string
   metaDmOtiumPageName?: string
+  metaDmSiloinaPageName?: string
   igLoginAppId?: string
   igLoginAppSecret?: string
   igLoginMischiefAppId?: string
@@ -151,6 +172,9 @@ export interface TenantSecrets {
   igLoginOtiumToken?: string
   igLoginOtiumTokenExpiresAt?: string
   igLoginOtiumUsername?: string
+  igLoginSiloinaToken?: string
+  igLoginSiloinaTokenExpiresAt?: string
+  igLoginSiloinaUsername?: string
 }
 
 export const TENANT_SECRET_DEFINITIONS: {
@@ -177,6 +201,8 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'googleOfflineMischiefBookingSheetId', label: 'Offline Conversions — Mischief Booking Sheet ID', description: 'Like the Booking sheet, for Mischief-brand deals only ("Mischief - CRM - Booking won"). Same service account / switch', envFallback: 'GOOGLE_OFFLINE_MISCHIEF_BOOKING_SHEET_ID' },
   { key: 'googleOfflineOtiumStagesSheetId', label: 'Offline Conversions — Otium Stages Sheet ID', description: 'Like the Stages sheet, for Otium-brand deals only (AC / INV PC + OT, Order IDs otium-…). Same service account / switch', envFallback: 'GOOGLE_OFFLINE_OTIUM_STAGES_SHEET_ID' },
   { key: 'googleOfflineOtiumBookingSheetId', label: 'Offline Conversions — Otium Booking Sheet ID', description: 'Like the Booking sheet, for Otium-brand deals only ("Otium - CRM - Booking won"). Same service account / switch', envFallback: 'GOOGLE_OFFLINE_OTIUM_BOOKING_SHEET_ID' },
+  { key: 'googleOfflineSiloinaStagesSheetId', label: 'Offline Conversions — Siloina Stages Sheet ID', description: 'Like the Stages sheet, for Siloina-brand deals only (AC / INV, Order IDs siloina-…). Set it on the Siloina tenant. Same service account / switch', envFallback: 'GOOGLE_OFFLINE_SILOINA_STAGES_SHEET_ID' },
+  { key: 'googleOfflineSiloinaBookingSheetId', label: 'Offline Conversions — Siloina Booking Sheet ID', description: 'Like the Booking sheet, for Siloina-brand deals only ("Siloina - CRM - Booking won"). Set it on the Siloina tenant. Same service account / switch', envFallback: 'GOOGLE_OFFLINE_SILOINA_BOOKING_SHEET_ID' },
   { key: 'whatsappSamaraPhoneNumberId', label: 'WhatsApp Phone Number ID — Samara', description: "Meta phone number ID for the Samara brand's WhatsApp Business number", envFallback: 'WHATSAPP_SAMARA_PHONE_NUMBER_ID' },
   { key: 'whatsappSamaraApiToken', label: 'WhatsApp API Token — Samara', description: 'System User (permanent) or temporary access token for the Samara number', envFallback: 'WHATSAPP_SAMARA_API_TOKEN' },
   { key: 'whatsappMischiefPhoneNumberId', label: 'WhatsApp Phone Number ID — Mischief', description: "Meta phone number ID for the Mischief brand's WhatsApp Business number", envFallback: 'WHATSAPP_MISCHIEF_PHONE_NUMBER_ID' },
@@ -187,6 +213,9 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'whatsappSamaraReceiveOnlyPhoneNumberIds', label: 'WhatsApp Receive-only Phone Number IDs — Samara', description: "Comma-separated phone number IDs of other Samara numbers (e.g. the old one) whose incoming chats should still land in Samara's inbox. The ERP never sends from them — replies go out from the main Samara number, and Meta's 24h window doesn't carry over, so such a customer needs a Message Template first", envFallback: 'WHATSAPP_SAMARA_RECEIVE_ONLY_PHONE_NUMBER_IDS' },
   { key: 'whatsappMischiefWabaId', label: 'WhatsApp Business Account ID — Mischief', description: 'WABA ID that owns the Mischief number — lets Chat > WhatsApp Templates sync approved templates from Meta (token needs whatsapp_business_management)', envFallback: 'WHATSAPP_MISCHIEF_WABA_ID' },
   { key: 'whatsappOtiumWabaId', label: 'WhatsApp Business Account ID — Otium', description: 'WABA ID that owns the Otium number — lets Chat > WhatsApp Templates sync approved templates from Meta (token needs whatsapp_business_management)', envFallback: 'WHATSAPP_OTIUM_WABA_ID' },
+  { key: 'whatsappSiloinaPhoneNumberId', label: 'WhatsApp Phone Number ID — Siloina', description: "Meta phone number ID for the Siloina brand's WhatsApp Business number", envFallback: 'WHATSAPP_SILOINA_PHONE_NUMBER_ID' },
+  { key: 'whatsappSiloinaApiToken', label: 'WhatsApp API Token — Siloina', description: 'System User (permanent) or temporary access token for the Siloina number', envFallback: 'WHATSAPP_SILOINA_API_TOKEN' },
+  { key: 'whatsappSiloinaWabaId', label: 'WhatsApp Business Account ID — Siloina', description: 'WABA ID that owns the Siloina number — lets Chat > WhatsApp Templates sync approved templates from Meta (token needs whatsapp_business_management)', envFallback: 'WHATSAPP_SILOINA_WABA_ID' },
   { key: 'whatsappWebhookSecret', label: 'WhatsApp Webhook Verify Token', description: 'Value you choose and also enter in the Meta webhook subscription setup — shared across all 3 numbers if they sit under the same Meta App', envFallback: 'WHATSAPP_WEBHOOK_SECRET' },
   { key: 'whatsappAppSecret', label: 'WhatsApp Meta App Secret', description: 'Verifies inbound Cloud API webhook signatures (X-Hub-Signature-256) — shared across all 3 numbers if they sit under the same Meta App', envFallback: 'WHATSAPP_APP_SECRET' },
   { key: 'whatsappMischiefWebhookSecret', label: 'WhatsApp Webhook Verify Token — Mischief', description: 'Only if the Mischief number is in its own Meta App — verify token for /api/webhooks/whatsapp/mischief (empty = uses the shared verify token)', envFallback: 'WHATSAPP_MISCHIEF_WEBHOOK_SECRET' },
@@ -217,6 +246,10 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'metaDmOtiumIgAccountId', label: 'Instagram Account ID — Otium', description: "Otium's Instagram professional account id (the one linked to the Page above) — routes Instagram DMs to this brand", envFallback: 'META_DM_OTIUM_IG_ACCOUNT_ID' },
   { key: 'metaDmOtiumPageToken', label: 'Page Access Token — Otium', description: 'Long-lived Page token with pages_messaging + instagram_manage_messages — used to send replies and fetch sender names', envFallback: 'META_DM_OTIUM_PAGE_TOKEN' },
   { key: 'metaDmOtiumPageName', label: 'Facebook Page Name — Otium', description: 'Set by Connect via Facebook', envFallback: 'META_DM_OTIUM_PAGE_NAME', managed: true },
+  { key: 'metaDmSiloinaPageId', label: 'Facebook Page ID — Siloina', description: "Siloina's Facebook Page id — routes Messenger DMs to this brand, and is the Page replies (Messenger and Instagram) are sent from", envFallback: 'META_DM_SILOINA_PAGE_ID' },
+  { key: 'metaDmSiloinaIgAccountId', label: 'Instagram Account ID — Siloina', description: "Siloina's Instagram professional account id (the one linked to the Page above) — routes Instagram DMs to this brand", envFallback: 'META_DM_SILOINA_IG_ACCOUNT_ID' },
+  { key: 'metaDmSiloinaPageToken', label: 'Page Access Token — Siloina', description: 'Long-lived Page token with pages_messaging + instagram_manage_messages — used to send replies and fetch sender names', envFallback: 'META_DM_SILOINA_PAGE_TOKEN' },
+  { key: 'metaDmSiloinaPageName', label: 'Facebook Page Name — Siloina', description: 'Set by Connect via Facebook', envFallback: 'META_DM_SILOINA_PAGE_NAME', managed: true },
   { key: 'metaDmOtiumVerifyToken', label: 'Meta DM Webhook Verify Token — Otium', description: 'Only if Otium\'s Page/Instagram sits in its own Meta App — the Verify Token entered in that app (empty = uses the shared one)', envFallback: 'META_DM_OTIUM_VERIFY_TOKEN' },
   { key: 'metaDmOtiumAppSecret', label: 'Meta DM App Secret — Otium', description: 'Only if Otium\'s Page/Instagram sits in its own Meta App — that app\'s App Secret, to verify its webhook signatures (empty = uses the shared one)', envFallback: 'META_DM_OTIUM_APP_SECRET' },
   { key: 'igLoginAppId', label: 'Instagram App ID', description: 'Shared / Samara Meta App — Instagram → API setup with Instagram login → "Instagram app ID" (not the Meta App ID). Used by Connect Instagram below', envFallback: 'IG_LOGIN_APP_ID' },
@@ -234,6 +267,9 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'igLoginOtiumToken', label: 'Instagram Login Token — Otium', description: 'Set by Connect Instagram — long-lived Instagram user token, auto-refreshed', envFallback: 'IG_LOGIN_OTIUM_TOKEN', managed: true },
   { key: 'igLoginOtiumTokenExpiresAt', label: 'Instagram Login Token Expiry — Otium', description: 'Set by Connect Instagram', envFallback: 'IG_LOGIN_OTIUM_TOKEN_EXPIRES_AT', managed: true },
   { key: 'igLoginOtiumUsername', label: 'Instagram Login Username — Otium', description: 'Set by Connect Instagram', envFallback: 'IG_LOGIN_OTIUM_USERNAME', managed: true },
+  { key: 'igLoginSiloinaToken', label: 'Instagram Login Token — Siloina', description: 'Set by Connect Instagram — long-lived Instagram user token, auto-refreshed', envFallback: 'IG_LOGIN_SILOINA_TOKEN', managed: true },
+  { key: 'igLoginSiloinaTokenExpiresAt', label: 'Instagram Login Token Expiry — Siloina', description: 'Set by Connect Instagram', envFallback: 'IG_LOGIN_SILOINA_TOKEN_EXPIRES_AT', managed: true },
+  { key: 'igLoginSiloinaUsername', label: 'Instagram Login Username — Siloina', description: 'Set by Connect Instagram', envFallback: 'IG_LOGIN_SILOINA_USERNAME', managed: true },
 ]
 
 export const VALID_TENANT_SECRET_KEYS = new Set<string>(TENANT_SECRET_DEFINITIONS.map(s => s.key))
@@ -249,6 +285,7 @@ export const TENANT_SECRET_GROUPS: { id: string; label: string; match: (key: Ten
   { id: 'wa-samara', label: 'WhatsApp — Samara', match: k => k.startsWith('whatsappSamara') || k === 'whatsappWebhookSecret' || k === 'whatsappAppSecret' },
   { id: 'wa-mischief', label: 'WhatsApp — Mischief', match: k => k.startsWith('whatsappMischief') },
   { id: 'wa-otium', label: 'WhatsApp — Otium', match: k => k.startsWith('whatsappOtium') },
+  { id: 'wa-siloina', label: 'WhatsApp — Siloina', match: k => k.startsWith('whatsappSiloina') },
   { id: 'email', label: 'Email (Resend)', match: k => k.startsWith('resend') || k.startsWith('emailInbox') },
   { id: 'meta-dm', label: 'Facebook & Instagram DM', match: k => k.startsWith('metaDm') },
   { id: 'ig-login', label: 'Instagram Login (DM)', match: k => k.startsWith('igLogin') },

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -64,7 +65,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       })
     })
 
-    const cabins = trip.yacht.cabins.map(c => {
+    const cabins = sortCabins(trip.yacht.cabins).map(c => {
       const occ      = occupancyMap[c.id] ?? { guests: [], bookingStatus: null, salesperson: '', salespersonId: null }
       const cap      = c.capacity ?? 2
       const occupied = occ.guests.length

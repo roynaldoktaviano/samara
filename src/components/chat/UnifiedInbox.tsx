@@ -15,7 +15,8 @@ import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/format'
 import type { ChatChannel, ChatPlatform, InboxView, UnifiedInboxItem } from '@/app/api/chat/inbox/route'
 import type { InboxUnreadCounts } from '@/app/api/chat/inbox/unread/route'
-import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import { missingTemplateParams, renderWhatsappTemplateBody } from '@/lib/whatsapp-templates'
 import { useWhatsappTemplates, templateKey } from '@/components/whatsapp/useWhatsappTemplates'
 import WhatsAppThread from '@/components/whatsapp/WhatsAppThread'
@@ -58,7 +59,7 @@ function waitingLabel(since: string, now: number) {
 }
 
 const BRAND_TAB_ICON: Record<WhatsappBrand, typeof MessageCircle> = {
-  SAMARA: Sailboat, MISCHIEF: Ship, OTIUM: Anchor,
+  SAMARA: Sailboat, MISCHIEF: Ship, OTIUM: Anchor, SILOINA: Sailboat,
 }
 
 const VIEW_LABELS: Record<InboxView, string> = { all: 'All', unread: 'Unread', waiting: 'Needs reply' }
@@ -108,6 +109,8 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
   const [view, setView] = useState<InboxView>('all')
   const [now, setNow] = useState(() => Date.now())
   const [brandFilter, setBrandFilter] = useState<WhatsappBrand>('SAMARA')
+  const brands = useTenantBrands()
+  useKeepBrandInTenant(brands, brandFilter, setBrandFilter)
   const [platformFilter, setPlatformFilter] = useState<ChatPlatform>('whatsapp')
   const [salesFilter, setSalesFilter] = useState('all')
   const [salesUsers, setSalesUsers] = useState<SalesUser[]>([])
@@ -283,7 +286,7 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
         <div className="hidden md:block px-3 pt-3 border-b pb-3">
           <Tabs value={brandFilter} onValueChange={v => setBrandFilter(v as WhatsappBrand)}>
             <TabsList className="w-full">
-              {WHATSAPP_BRANDS.map(b => (
+              {brands.map(b => (
                 <TabsTrigger key={b} value={b} className="relative text-xs overflow-visible">
                   {WHATSAPP_BRAND_LABELS[b]}
                   <UnreadDot count={unread?.[platformFilter].byBrand[b] ?? 0} className="-top-1 -right-1" />
@@ -411,7 +414,7 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
           <MessageSquarePlus className="h-6 w-6" />
         </button>
         <nav aria-label="Filter by brand" className="md:hidden absolute inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] rounded-full border bg-card/95 backdrop-blur shadow-lg grid grid-cols-3 py-2">
-          {WHATSAPP_BRANDS.map(b => {
+          {brands.map(b => {
             const Icon = BRAND_TAB_ICON[b]
             const active = brandFilter === b
             return (
@@ -473,6 +476,8 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '' }: {
   const [phone, setPhone] = useState(initialPhone)
   const [contactName, setContactName] = useState(initialName)
   const [brand, setBrand] = useState<WhatsappBrand>('SAMARA')
+  const brands = useTenantBrands()
+  useKeepBrandInTenant(brands, brand, setBrand)
   const [templateName, setTemplateName] = useState('')
   const [templateParams, setTemplateParams] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -510,7 +515,7 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '' }: {
         <Select value={brand} onValueChange={v => { setBrand(v as WhatsappBrand); setTemplateName(''); setTemplateParams([]) }}>
           <SelectTrigger id={`${uid}-brand`} className="h-9 w-full"><SelectValue /></SelectTrigger>
           <SelectContent>
-            {WHATSAPP_BRANDS.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</SelectItem>)}
+            {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>

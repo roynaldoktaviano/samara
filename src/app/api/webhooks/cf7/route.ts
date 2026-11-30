@@ -4,6 +4,7 @@ import { resolveTenantBySlugFull } from '@/lib/resolve-tenant'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { logActivity } from '@/lib/activity'
 import { brandForInquiry } from '@/lib/whatsapp-lead'
+import { clampTenantBrand, tenantDefaultBrand } from '@/lib/whatsapp-brands'
 import { matchDestinationId, parseBudget } from '@/lib/form-trip-details'
 import { contactLockKeys, enquirySummary, flushDealPushes, lockContact, runDealMaker, tripTypeFromText, type PushNotice } from '@/lib/deal-maker'
 import { isDealMakerOn } from '@/lib/deal-maker-switch'
@@ -215,7 +216,10 @@ export async function POST(request: NextRequest) {
     // /yacht/otium/ form 52668 ("Private Charter (#SL)" / "Signature Voyage (#SL)") stays Samara with
     // yacht Otium, as in the handover (§2).
     const brandField = (pick(data, 'brand', 'erp_brand', 'site_brand') || '').trim().toLowerCase()
-    const brand: WhatsappBrand = /otium/.test(brandField) ? 'OTIUM' : /mischief/.test(brandField) ? 'MISCHIEF' : /samara/.test(brandField) ? 'SAMARA' : brandForInquiry(website, tripType)
+    // Only the tenant's own brands: every Siloina-tenant enquiry is Siloina.
+    const brand: WhatsappBrand = clampTenantBrand(tenant.slug,
+      /siloina/.test(brandField) ? 'SILOINA' : /otium/.test(brandField) ? 'OTIUM' : /mischief/.test(brandField) ? 'MISCHIEF' : /samara/.test(brandField) ? 'SAMARA'
+        : brandForInquiry(website, tripType, tenantDefaultBrand(tenant.slug)))
 
     const { ownerType, ownerId, duplicate, pushes } = await db.$transaction(async (tx) => {
       await lockContact(tx, lockKeys)

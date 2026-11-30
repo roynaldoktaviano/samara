@@ -18,7 +18,7 @@ const GRAPH = `https://graph.facebook.com/${WHATSAPP_GRAPH_VERSION}`
 const PAGE_FIELDS = ['messages', 'message_echoes', 'message_reactions', 'messaging_postbacks', 'message_deliveries', 'message_reads']
 
 const PAGE_NAME_KEYS: Record<WhatsappBrand, TenantSecretKey> = {
-  SAMARA: 'metaDmSamaraPageName', MISCHIEF: 'metaDmMischiefPageName', OTIUM: 'metaDmOtiumPageName',
+  SAMARA: 'metaDmSamaraPageName', MISCHIEF: 'metaDmMischiefPageName', OTIUM: 'metaDmOtiumPageName', SILOINA: 'metaDmSiloinaPageName',
 }
 
 async function appConfig(tenantId: string) {

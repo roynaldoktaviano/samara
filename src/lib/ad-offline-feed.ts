@@ -35,6 +35,7 @@ export const GOOGLE_ACCOUNTS: Record<WhatsappBrand, { account: string; actions: 
   SAMARA: { account: 'AW-814620063 (873-186-9919)', actions: { AC_PC: '7893494089', AC_OT: '7893494092', INV_PC: '7894047821', INV_OT: '7894047824', BOOKING: '7883614721' } },
   OTIUM: { account: 'AW-18383019939', actions: {} },
   MISCHIEF: { account: 'AW-11449361649', actions: {} },
+  SILOINA: { account: 'TBD', actions: {} },
 } as Record<WhatsappBrand, { account: string; actions: Partial<Record<GoogleAction, string>> }>
 
 const AC_DEFAULT_VALUE = { PRIVATE_CHARTER: 18167000, OPEN_TRIP: 5087000 } as const
@@ -45,7 +46,7 @@ const AC_STAGES: LeadStage[] = ['ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', 'FOLLOW_U
 const INV_STAGES: LeadStage[] = ['INVOICE_SENT']
 const BOOKING_STAGES: LeadStage[] = ['BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON']
 
-export const BRAND_TAB: Record<string, string> = { SAMARA: 'Samara', OTIUM: 'Otium', MISCHIEF: 'Mischief' }
+export const BRAND_TAB: Record<string, string> = { SAMARA: 'Samara', OTIUM: 'Otium', MISCHIEF: 'Mischief', SILOINA: 'Siloina' }
 
 // ── identity / consent helpers ──────────────────────────────────────────────────
 
@@ -360,7 +361,7 @@ export async function sendMetaEvents(db: PrismaClient, events: MetaEvent[]): Pro
   if (process.env.META_CAPI_ENABLED !== '1') return { sent: 0, skipped: 'META_CAPI_ENABLED is not 1' }
   const done = new Set((await db.adUploadLedger.findMany({ where: { platform: 'META' }, select: { action: true, orderId: true } })).map(l => `${l.action}|${l.orderId}`))
   let sent = 0
-  for (const brand of ['SAMARA', 'OTIUM', 'MISCHIEF'] as WhatsappBrand[]) {
+  for (const brand of ['SAMARA', 'OTIUM', 'MISCHIEF', 'SILOINA'] as WhatsappBrand[]) {
     const pixel = process.env[`META_CAPI_PIXEL_${brand}`], token = process.env[`META_CAPI_TOKEN_${brand}`]
     if (!pixel || !token) continue
     const todo = events.filter(e => e.brand === brand && !done.has(`${e.eventName}|${e.orderId}`)).slice(0, 500)

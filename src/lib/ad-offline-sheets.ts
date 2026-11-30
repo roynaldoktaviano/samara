@@ -39,9 +39,13 @@ const ORDER_ID_IDX = 9
  *   MISCHIEF (Jay, 26 Nov 2026): AC_PC / INV_PC (later QL_PC) + Booking — private charter only
  *   OTIUM    (26 Nov 2026): AC_PC / AC_OT / INV_PC / INV_OT + Booking — Signature Voyage is sold per
  *            cabin, i.e. Open Trip (freshsales-erp-sync.ts)
+ *   SILOINA  (30 Nov 2026): Siloina tenant (Siloina I / II) — own Google Ads account + own pair of sheets,
+ *            stored on the Siloina tenant. Conversion names follow the other brands' pattern and the AC
+ *            values are 0 until Jay confirms both (PROVISIONAL) — the cron writes nothing for Siloina
+ *            until its sheet IDs are set on the Siloina tenant.
  */
-export type SheetBrand = 'SAMARA' | 'MISCHIEF' | 'OTIUM'
-export const SHEET_BRANDS: SheetBrand[] = ['SAMARA', 'MISCHIEF', 'OTIUM']
+export type SheetBrand = 'SAMARA' | 'MISCHIEF' | 'OTIUM' | 'SILOINA'
+export const SHEET_BRANDS: SheetBrand[] = ['SAMARA', 'MISCHIEF', 'OTIUM', 'SILOINA']
 
 interface BrandSheetConfig {
   /** Order ID prefix for AC / INV rows: {prefix}-{dealID}-{PC|OT}-{AC|INV} */
@@ -83,6 +87,19 @@ export const BRAND_SHEETS: Record<SheetBrand, BrandSheetConfig> = {
       BOOKING: 'Otium - CRM - Booking won',
     },
     acValueUsd: { AC_PC: 4500, AC_OT: 500 }, // AC_OT = Signature Voyage; Stage / names stay "OT", not "SV" (Roy). OT 500 is provisional (26 Nov 2026)
+  },
+  SILOINA: {
+    orderIdPrefix: 'siloina',
+    // PROVISIONAL (30 Nov 2026): names by the other brands' pattern — must match the Siloina Google Ads
+    // account exactly; confirm with Jay (and whether Siloina sells Open Trip at all) before setting the sheet IDs.
+    conversionName: {
+      AC_PC: 'Siloina - CRM - Active Communication (PC)',
+      AC_OT: 'Siloina - CRM - Active Communication (OT)',
+      INV_PC: 'Siloina - CRM - Invoice Sent (PC)',
+      INV_OT: 'Siloina - CRM - Invoice Sent (OT)',
+      BOOKING: 'Siloina - CRM - Booking won',
+    },
+    acValueUsd: { AC_PC: 0, AC_OT: 0 }, // TBD (Jay)
   },
 }
 

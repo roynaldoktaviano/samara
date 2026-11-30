@@ -12,12 +12,16 @@
  *                                                     ONE-OFF: set the AC rows already in the Stages sheet to the brand's AC
  *                                                     value (preview unless --write). Only before Data Manager's first pull!
  *
- * Add --brand mischief / --brand otium to work on that brand's sheets (its deals only); default is Samara.
+ * Add --brand mischief / --brand otium / --brand siloina to work on that brand's sheets (its deals only);
+ * default is Samara.
  *
- * Sheet IDs: GOOGLE_OFFLINE_[MISCHIEF_|OTIUM_]STAGES_SHEET_ID / …BOOKING_SHEET_ID, else the sheets below.
- * Runs against DATABASE_URL (Samara tenant — Mischief / Otium deals live there too).
+ * Sheet IDs: GOOGLE_OFFLINE_[MISCHIEF_|OTIUM_|SILOINA_]STAGES_SHEET_ID / …BOOKING_SHEET_ID, else the sheets below
+ * (Siloina has no default — set both env vars).
+ * Runs against DATABASE_URL (Samara tenant — Mischief / Otium deals live there too); --brand siloina runs
+ * against the Siloina tenant's database (looked up in the central DB).
  */
 import { PrismaClient } from '@prisma/client'
+import { PrismaClient as CentralClient } from '@prisma/central-client'
 import { appendOfflineSheetRows, buildOfflineSheetRows, buildTestRows, fixAcValues, removeTestRows, STAGES_HEADER, BOOKING_HEADER, type SheetBrand } from '../src/lib/ad-offline-sheets'
 
 const has = (f: string) => process.argv.includes(f)
@@ -35,10 +39,26 @@ const BRAND_IDS: Record<SheetBrand, { stagesSheetId: string; bookingSheetId: str
     stagesSheetId: process.env.GOOGLE_OFFLINE_OTIUM_STAGES_SHEET_ID || '1n3ukSci1eHCEbrAQyfJG6BzN37CEXz5HoVvOiwXZgxg',
     bookingSheetId: process.env.GOOGLE_OFFLINE_OTIUM_BOOKING_SHEET_ID || '1Trg4rN60YZqgXoMJD7_bpsjDfT_tCYKStAraG33nIe8',
   },
+  SILOINA: {
+    stagesSheetId: process.env.GOOGLE_OFFLINE_SILOINA_STAGES_SHEET_ID || '',
+    bookingSheetId: process.env.GOOGLE_OFFLINE_SILOINA_BOOKING_SHEET_ID || '',
+  },
 }
-if (has('--brand') && !(brandArg in BRAND_IDS)) throw new Error(`--brand ${brandArg.toLowerCase()}: samara, mischief or otium`)
+if (has('--brand') && !(brandArg in BRAND_IDS)) throw new Error(`--brand ${brandArg.toLowerCase()}: samara, mischief, otium or siloina`)
 const brand = (has('--brand') ? brandArg : 'SAMARA') as SheetBrand
 const ids = BRAND_IDS[brand]
+if (!ids.stagesSheetId || !ids.bookingSheetId) throw new Error(`Set GOOGLE_OFFLINE_${brand}_STAGES_SHEET_ID and GOOGLE_OFFLINE_${brand}_BOOKING_SHEET_ID`)
+
+/** The brand's tenant database: Siloina has its own tenant; the rest live in the main one. */
+async function brandDb(): Promise<PrismaClient> {
+  if (brand !== 'SILOINA') return new PrismaClient()
+  const central = new CentralClient()
+  try {
+    const t = await central.tenant.findFirst({ where: { slug: 'siloina' }, select: { databaseUrl: true } })
+    if (!t) throw new Error('siloina tenant not found in the central DB')
+    return new PrismaClient({ datasources: { db: { url: t.databaseUrl } } })
+  } finally { await central.$disconnect() }
+}
 
 function show(title: string, header: readonly string[], rows: (string | number)[][]) {
   console.log(`\n${title}: ${rows.length} row(s)`)
@@ -65,7 +85,7 @@ async function main() {
     return
   }
   if (has('--preview') || has('--apply')) {
-    const db = new PrismaClient()
+    const db = await brandDb()
     try {
       const built = await buildOfflineSheetRows(db, new Date(), brand)
       const res = await appendOfflineSheetRows(ids, built, { dryRun: !has('--apply') })

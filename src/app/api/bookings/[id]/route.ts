@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -44,7 +45,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
       },
     })
     if (!booking) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    return NextResponse.json(booking)
+    return NextResponse.json(booking.yacht ? { ...booking, yacht: { ...booking.yacht, cabins: sortCabins(booking.yacht.cabins) } } : booking)
   } catch (error) {
     console.error('Error fetching booking:', error)
     return NextResponse.json({ error: 'Failed to fetch booking' }, { status: 500 })

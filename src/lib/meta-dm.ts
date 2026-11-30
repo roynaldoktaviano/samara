@@ -25,6 +25,7 @@ export const META_DM_BRAND_SECRET_KEYS: Record<WhatsappBrand, { pageId: TenantSe
   SAMARA:   { pageId: 'metaDmSamaraPageId',   igAccountId: 'metaDmSamaraIgAccountId',   pageToken: 'metaDmSamaraPageToken' },
   MISCHIEF: { pageId: 'metaDmMischiefPageId', igAccountId: 'metaDmMischiefIgAccountId', pageToken: 'metaDmMischiefPageToken' },
   OTIUM:    { pageId: 'metaDmOtiumPageId',    igAccountId: 'metaDmOtiumIgAccountId',    pageToken: 'metaDmOtiumPageToken' },
+  SILOINA:  { pageId: 'metaDmSiloinaPageId',  igAccountId: 'metaDmSiloinaIgAccountId',  pageToken: 'metaDmSiloinaPageToken' },
 }
 
 export const META_DM_PLATFORM_LABELS: Record<MetaDmPlatform, string> = { INSTAGRAM: 'Instagram', MESSENGER: 'Messenger' }

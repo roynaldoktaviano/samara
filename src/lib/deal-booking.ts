@@ -17,7 +17,7 @@ export async function linkBookingDeals(db: PrismaClient, bookingId: string, peop
     select: { id: true, tripType: true, startDate: true, endDate: true, guestCount: true, totalPrice: true, currency: true, source: true, createdAt: true, yacht: { select: { name: true } }, deals: { select: { id: true } } },
   })
   if (!booking) return
-  const brand: WhatsappBrand = /otium/i.test(booking.yacht?.name ?? '') ? 'OTIUM' : /mischief/i.test(booking.yacht?.name ?? '') ? 'MISCHIEF' : 'SAMARA'
+  const brand: WhatsappBrand = /siloina/i.test(booking.yacht?.name ?? '') ? 'SILOINA' : /otium/i.test(booking.yacht?.name ?? '') ? 'OTIUM' : /mischief/i.test(booking.yacht?.name ?? '') ? 'MISCHIEF' : 'SAMARA'
   const linked = new Set(booking.deals.map(d => d.id))
 
   for (const p of people) {

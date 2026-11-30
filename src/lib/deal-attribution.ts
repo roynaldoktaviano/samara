@@ -29,7 +29,7 @@ import {
 import { SAME_VISIT_MS, gap, type AdNetwork } from '@/lib/deal-quality'
 
 // Brand of a visited site (kept local: importing whatsapp-lead would loop back into the deal maker)
-const brandOfHost = (host: string): WhatsappBrand => (/otium/i.test(host) ? 'OTIUM' : /mischief/i.test(host) ? 'MISCHIEF' : 'SAMARA')
+const brandOfHost = (host: string): WhatsappBrand => (/siloina/i.test(host) ? 'SILOINA' : /otium/i.test(host) ? 'OTIUM' : /mischief/i.test(host) ? 'MISCHIEF' : 'SAMARA')
 
 type Db = PrismaClient | Prisma.TransactionClient
 type Json = Record<string, unknown>

@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { toast } from 'sonner'
 import { FileText, Plus, Pencil, Trash2, RefreshCw } from 'lucide-react'
-import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import { countTemplateParams } from '@/lib/whatsapp-templates'
 
 interface TemplateRow { id: string; name: string; label: string; language: string; bodyText: string; paramLabels: string[] }
@@ -26,7 +27,9 @@ const EMPTY_FORM: FormState = { name: '', label: '', language: 'en', bodyText: '
  * replying after the 24h window closes.
  */
 export default function WhatsappTemplateSettings() {
-  const [brand, setBrand] = useState<WhatsappBrand>(WHATSAPP_BRANDS[0])
+  const brands = useTenantBrands()
+  const [brand, setBrand] = useState<WhatsappBrand>(brands[0])
+  useKeepBrandInTenant(brands, brand, setBrand)
   const [rows, setRows] = useState<TemplateRow[]>([])
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState<FormState | null>(null)
@@ -116,7 +119,7 @@ export default function WhatsappTemplateSettings() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
           <TabsList>
-            {WHATSAPP_BRANDS.map(b => <TabsTrigger key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</TabsTrigger>)}
+            {brands.map(b => <TabsTrigger key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</TabsTrigger>)}
           </TabsList>
         </Tabs>
         <div className="flex flex-wrap items-center gap-2">

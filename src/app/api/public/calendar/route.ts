@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { db as defaultDb } from '@/lib/db'
@@ -88,7 +89,7 @@ export async function GET(req: NextRequest) {
         spotsAvailable,
         maxCapacity: t.yacht.cabins.length,
         yacht: { id: t.yacht.id, name: t.yacht.name },
-        cabinStatuses: t.yacht.cabins.map(c => ({
+        cabinStatuses: sortCabins(t.yacht.cabins).map(c => ({
           id: c.id,
           name: c.name,
           bookingStatus: cabinMap[c.id] ?? null,

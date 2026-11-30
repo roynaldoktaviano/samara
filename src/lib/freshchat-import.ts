@@ -62,6 +62,7 @@ export function freshchatFromEnv(log?: Log) {
 function brandOf(channelName: string | null | undefined): WhatsappBrand | null {
   const n = (channelName ?? '').toLowerCase()
   if (n.includes('mischief')) return 'MISCHIEF'
+  if (n.includes('siloina')) return 'SILOINA'
   if (n.includes('otium')) return 'OTIUM'
   if (n.includes('samara') || n.includes('whatsapp_+6281227013029')) return 'SAMARA'
   return null

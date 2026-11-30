@@ -5177,6 +5177,7 @@ enum WhatsappBrand {
   SAMARA
   MISCHIEF
   OTIUM
+  SILOINA // Siloina tenant (Siloina I / II), 30 Nov 2026
 }
 
 // Triage bucket for a chat — only SALES chats get a Lead and show in the WhatsApp Pipeline;

@@ -205,13 +205,15 @@ const OTIUM_TRIP_TYPE_CI = /otium/i
 const MISCHIEF_TRIP_TYPE_CI = /mischief/i
 const MISCHIEF_TAG = /#MC|\(MC\)/
 
-export function brandForInquiry(hostname: string | null | undefined, tripType?: string | null): WhatsappBrand {
+export function brandForInquiry(hostname: string | null | undefined, tripType?: string | null, fallback: WhatsappBrand = 'SAMARA'): WhatsappBrand {
+  if (tripType && /siloina/i.test(tripType)) return 'SILOINA'
   if (tripType && (OTIUM_TRIP_TYPE_CI.test(tripType) || OTIUM_TRIP_TYPE.test(tripType))) return 'OTIUM'
   if (tripType && (MISCHIEF_TRIP_TYPE_CI.test(tripType) || MISCHIEF_TAG.test(tripType))) return 'MISCHIEF'
   const host = (hostname ?? '').toLowerCase()
+  if (host.includes('siloina')) return 'SILOINA'
   if (host.includes('otium')) return 'OTIUM'
   if (host.includes('mischief')) return 'MISCHIEF'
-  return 'SAMARA'
+  return fallback
 }
 
 // Prisma mirror of brandForInquiry — matches the inquiries that resolve to `brand`. Nullable
@@ -229,7 +231,10 @@ export function inquiryBrandWhere(brand: WhatsappBrand): Prisma.InquiryWhereInpu
   const not = (w: Prisma.InquiryWhereInput): Prisma.InquiryWhereInput => ({ OR: [{ tripType: null }, { NOT: w }] })
   const hostIs = (s: string): Prisma.InquiryWhereInput => ({ website: { contains: s, mode: 'insensitive' } })
   const hostIsNot = (s: string): Prisma.InquiryWhereInput => ({ OR: [{ website: null }, { NOT: hostIs(s) }] })
-  if (brand === 'OTIUM') return { OR: [otiumTrip, { AND: [not(mischiefTrip), hostIs('otium')] }] }
-  if (brand === 'MISCHIEF') return { AND: [not(otiumTrip), { OR: [mischiefTrip, { AND: [hostIsNot('otium'), hostIs('mischief')] }] }] }
-  return { AND: [not(otiumTrip), not(mischiefTrip), hostIsNot('otium'), hostIsNot('mischief')] }
+  const siloinaTrip: Prisma.InquiryWhereInput = { tripType: { contains: 'siloina', mode: 'insensitive' } }
+  if (brand === 'SILOINA') return { OR: [siloinaTrip, hostIs('siloina')] }
+  const notSiloina: Prisma.InquiryWhereInput = { AND: [not(siloinaTrip), hostIsNot('siloina')] }
+  if (brand === 'OTIUM') return { AND: [notSiloina, { OR: [otiumTrip, { AND: [not(mischiefTrip), hostIs('otium')] }] }] }
+  if (brand === 'MISCHIEF') return { AND: [notSiloina, not(otiumTrip), { OR: [mischiefTrip, { AND: [hostIsNot('otium'), hostIs('mischief')] }] }] }
+  return { AND: [notSiloina, not(otiumTrip), not(mischiefTrip), hostIsNot('otium'), hostIsNot('mischief')] }
 }

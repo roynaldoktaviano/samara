@@ -34,7 +34,8 @@ import { toast } from 'sonner'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
-import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { useTenantBrands } from '@/hooks/useTenantBrands'
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 interface Lead {
@@ -259,6 +260,7 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
   const [campaignFilter, setCampaignFilter] = useState('all')
   const [yachtFilter, setYachtFilter] = useState('all')
   const [brandFilter, setBrandFilter] = useState<WhatsappBrand | 'all'>('all')
+  const brands = useTenantBrands()
   const [metaCampaigns, setMetaCampaigns] = useState<string[]>([])
   const [metaYachts, setMetaYachts] = useState<string[]>([])
   const [stageBusy, setStageBusy] = useState(false)
@@ -642,7 +644,7 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Brands</SelectItem>
-                  {WHATSAPP_BRANDS.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</SelectItem>)}
+                  {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</SelectItem>)}
                 </SelectContent>
               </Select>
             ) : <>

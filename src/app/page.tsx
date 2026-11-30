@@ -104,6 +104,8 @@ import UnifiedInbox from '@/components/chat/UnifiedInbox'
 import ResponsiveTables from '@/components/ResponsiveTables'
 import WhatsappDistributionSettings from '@/components/whatsapp/WhatsappDistributionSettings'
 import WhatsappTemplateSettings from '@/components/whatsapp/WhatsappTemplateSettings'
+import WhatsappProfileSettings from '@/components/whatsapp/WhatsappProfileSettings'
+import { PushNotificationSettings } from '@/components/PushNotificationSettings'
 import SalesPipeline from '@/components/leads/SalesPipeline'
 import FreshsalesArchive from '@/components/freshsales/FreshsalesArchive'
 import Banks from '@/components/banks/Banks'
@@ -910,6 +912,7 @@ export default function Home() {
       case 'chat-email':   return <EmailInboxPage initialConversationId={emailDeepLinkId ?? undefined} />
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
+      case 'chat-whatsapp-profile': return <WhatsappProfileSettings />
       case 'open-trips':   return <OpenTrips />
       case 'expenses':     return <Expenses />
       case 'maintenance':  return <Maintenance />
@@ -1591,6 +1594,8 @@ export default function Home() {
               placeholder="Your name"
             />
           </div>
+
+          <PushNotificationSettings />
 
           <div className="border-t pt-4 space-y-3">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Change Password <span className="font-normal normal-case">(optional)</span></p>

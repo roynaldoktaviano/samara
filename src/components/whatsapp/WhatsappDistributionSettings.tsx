@@ -12,7 +12,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
 import { Save, Shuffle, Percent, MessageCircle, Mail, Instagram, Globe } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import DealMakerSwitches from '@/components/whatsapp/DealMakerSwitches'
 
 type Method = 'ROUND_ROBIN' | 'PERCENTAGE'
@@ -30,7 +31,9 @@ interface Participant { userId: string; percentage: number }
 
 export default function WhatsappDistributionSettings() {
   const [channel, setChannel] = useState<Channel>('WHATSAPP')
-  const [brand, setBrand] = useState<WhatsappBrand>(WHATSAPP_BRANDS[0])
+  const brands = useTenantBrands()
+  const [brand, setBrand] = useState<WhatsappBrand>(brands[0])
+  useKeepBrandInTenant(brands, brand, setBrand)
   const [borrowsWhatsapp, setBorrowsWhatsapp] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -137,7 +140,7 @@ export default function WhatsappDistributionSettings() {
       {channelInfo.hasBrands && (
         <Tabs value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
           <TabsList>
-            {WHATSAPP_BRANDS.map(b => (
+            {brands.map(b => (
               <TabsTrigger key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</TabsTrigger>
             ))}
           </TabsList>

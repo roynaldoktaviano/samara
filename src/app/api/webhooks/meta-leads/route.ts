@@ -9,7 +9,7 @@ import { isDealMakerOn } from '@/lib/deal-maker-switch'
 import { contactLockKeys, enquirySummary, flushDealPushes, lockContact, runDealMaker, tripTypeFromText, type PushNotice } from '@/lib/deal-maker'
 import { inferDealYacht } from '@/lib/deal-product-interest'
 import { logWebhookFailure } from '@/lib/webhook-log'
-import { WHATSAPP_GRAPH_VERSION } from '@/lib/whatsapp-brands'
+import { WHATSAPP_GRAPH_VERSION, clampTenantBrand, tenantDefaultBrand } from '@/lib/whatsapp-brands'
 import { handleMetaMessagingEvents, hasMetaMessagingEvents, type MetaMessagingBody } from '@/lib/meta-dm'
 import { fillEmptyOnly, findContactByIdentity, normalizeEmail, toE164 } from '@/lib/contact-identity'
 import { finalizeInquiry } from '@/lib/contact-attribution'
@@ -191,7 +191,7 @@ function vesselFromNames(...names: string[]): string | null {
   return null
 }
 
-async function ingestLead(db: PrismaClient, lead: MetaLead): Promise<IngestResult> {
+async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string): Promise<IngestResult> {
   const f = lead.fields
   // Same identity rule as the website form: normalised email, exact E.164 (Meta sends "+62…").
   const email = normalizeEmail(f.email) ?? ''
@@ -319,7 +319,7 @@ async function ingestLead(db: PrismaClient, lead: MetaLead): Promise<IngestResul
 
     // Deal rules (parity B) — same as the website form. The vessel picks the brand pipeline.
     const guests = isFinite(guestCount) ? guestCount : null
-    const dealBrand = brandForInquiry(website, tripType)
+    const dealBrand = clampTenantBrand(tenantSlug, brandForInquiry(website, tripType, tenantDefaultBrand(tenantSlug)))
     const dealTripType = tripTypeFromText(vessel || lead.formName || null)
     // Switched off by an admin (src/lib/deal-maker-switch.ts) → lead + enquiry only, no automatic deal.
     const dm = !(await isDealMakerOn(tx, 'META_FORM')) ? { pushes: [] as PushNotice[] } : await runDealMaker(tx, {
@@ -460,7 +460,7 @@ export async function POST(request: NextRequest) {
             formNames.set(formId, str(form?.name))
           }
           const lead = toMetaLead({ ...graphLead, form_name: formNames.get(formId) ?? '' })
-          const result = await ingestLead(db, lead)
+          const result = await ingestLead(db, lead, tenant.slug)
           if (!result.ok) logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: result.reason, rawPayload: lead.raw })
         } catch (error) {
           logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: 'exception', detail: String(error), rawPayload: toJsonSafe(value) })
@@ -486,7 +486,7 @@ export async function POST(request: NextRequest) {
     const results: (IngestResult & { id: string | null })[] = []
     for (const row of rows) {
       const lead = toMetaLead(row)
-      const result = await ingestLead(db, lead)
+      const result = await ingestLead(db, lead, tenant.slug)
       if (!result.ok) logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: result.reason, rawPayload: lead.raw })
       results.push({ id: lead.leadgenId || null, ...result })
     }

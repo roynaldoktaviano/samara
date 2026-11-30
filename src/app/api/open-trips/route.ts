@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
     const tripsWithAvailability = trips.map((t) => {
       const totalCabins = t.yacht.cabins.length || t.yacht.cabinCount
 
-      const cabinStatuses = t.yacht.cabins.map(c => {
+      const cabinStatuses = sortCabins(t.yacht.cabins).map(c => {
         const guestsInCabin = t.bookings.flatMap(b => b.guests.filter(g => g.cabinId === c.id)).length
         const booking = t.bookings.find(b => b.guests.some(g => g.cabinId === c.id))
         // Sharing: cabin is full only when guest count >= capacity; otherwise: any guest blocks the cabin

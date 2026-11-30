@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -28,7 +29,7 @@ export async function GET() {
       },
       orderBy: { createdAt: 'desc' },
     })
-    return NextResponse.json(yachts)
+    return NextResponse.json(yachts.map(y => ({ ...y, cabins: sortCabins(y.cabins) })))
   } catch (error) {
     console.error('Error fetching yachts:', error)
     return NextResponse.json({ error: 'Failed to fetch yachts' }, { status: 500 })
@@ -123,7 +124,7 @@ export async function POST(request: NextRequest) {
         destinationPrices: { select: { destinationId: true, price: true, relocationFee: true } },
       },
     })
-    return NextResponse.json(result, { status: 201 })
+    return NextResponse.json(result && { ...result, cabins: sortCabins(result.cabins) }, { status: 201 })
   } catch (error) {
     console.error('Error creating yacht:', error)
     return NextResponse.json({ error: 'Failed to create yacht' }, { status: 500 })

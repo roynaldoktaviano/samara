@@ -210,7 +210,7 @@ interface IgLoginStatus {
   brands: { brand: string; connected: boolean; expired: boolean; username: string | null; igAccountId: string | null; expiresAt: string | null; appConfigured: boolean; pageConnected: boolean; pageName: string | null }[]
 }
 
-const IG_BRAND_LABELS: Record<string, string> = { SAMARA: 'Samara', MISCHIEF: 'Mischief', OTIUM: 'Otium' }
+const IG_BRAND_LABELS: Record<string, string> = { SAMARA: 'Samara', MISCHIEF: 'Mischief', OTIUM: 'Otium', SILOINA: 'Siloina' }
 
 // Instagram API with Instagram Login — each brand's IG account logs in here; the token and IG
 // account id are stored for it (see src/lib/instagram-login.ts).

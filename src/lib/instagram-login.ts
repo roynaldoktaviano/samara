@@ -30,6 +30,7 @@ export const IG_LOGIN_BRAND_KEYS: Record<WhatsappBrand, {
   SAMARA:   { token: 'igLoginSamaraToken',   expiresAt: 'igLoginSamaraTokenExpiresAt',   username: 'igLoginSamaraUsername',   igAccountId: 'metaDmSamaraIgAccountId' },
   MISCHIEF: { token: 'igLoginMischiefToken', expiresAt: 'igLoginMischiefTokenExpiresAt', username: 'igLoginMischiefUsername', igAccountId: 'metaDmMischiefIgAccountId', appId: 'igLoginMischiefAppId', appSecret: 'igLoginMischiefAppSecret' },
   OTIUM:    { token: 'igLoginOtiumToken',    expiresAt: 'igLoginOtiumTokenExpiresAt',    username: 'igLoginOtiumUsername',    igAccountId: 'metaDmOtiumIgAccountId',    appId: 'igLoginOtiumAppId',    appSecret: 'igLoginOtiumAppSecret' },
+  SILOINA:  { token: 'igLoginSiloinaToken',  expiresAt: 'igLoginSiloinaTokenExpiresAt',  username: 'igLoginSiloinaUsername',  igAccountId: 'metaDmSiloinaIgAccountId' },
 }
 
 /** Every Instagram App Secret configured — the webhook accepts a signature from any of them. */

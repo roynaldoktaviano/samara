@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sortCabins } from '@/lib/cabin-order'
 import { resolveAgentPortalSession } from '@/lib/agent-portal-access'
 
 // Same booking + openTrip query shape as src/app/api/public/calendar/route.ts, scoped to
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
         status: t.status,
         spotsAvailable,
         maxCapacity: t.yacht.cabins.length,
-        cabinStatuses: t.yacht.cabins.map(c => ({
+        cabinStatuses: sortCabins(t.yacht.cabins).map(c => ({
           id: c.id,
           name: c.name,
           bookingStatus: cabinMap[c.id] ?? null,

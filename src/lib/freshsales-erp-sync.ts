@@ -169,6 +169,7 @@ const DUAL_WRITE_MATCH_MS = 30 * 60_000
 export function dealBrandFromFs(d: Pick<ArchiveDeal, 'name' | 'customFields'>): WhatsappBrand {
   const cf = (d.customFields ?? {}) as Json
   const t = `${cf.cf_product_interest ?? ''} ${cf.cf_product_category ?? ''} ${d.name}`
+  if (/siloina/i.test(t)) return 'SILOINA'
   if (/otium/i.test(t)) return 'OTIUM'
   if (/mischief/i.test(t)) return 'MISCHIEF'
   return 'SAMARA'

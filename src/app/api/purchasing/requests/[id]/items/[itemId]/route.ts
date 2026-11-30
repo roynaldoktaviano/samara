@@ -7,6 +7,7 @@ import { roleMatches } from '@/lib/role-utils'
 import { CLEARED_QUOTATION_APPROVAL_FIELDS } from '@/lib/purchasing/quotationApproval'
 import { finishWarehouseCheck, loadWarehouseRequest, undecidedLines } from '@/lib/purchasing/warehouseProcess'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { LINE_EDIT_SELECT, lineEditBlockReason, resolveLineInput, settleAfterLineRemoved, type LineInput } from '@/lib/purchasing/prLineEdit'
 
 const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
 
@@ -27,6 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!existingItem || existingItem.requestId !== id) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
 
   const body = await req.json()
+  if (body.line) return changeLine(db, id, itemId, body.line as LineInput, session.user.tenantId)
   const { estimatedCost, supplierId, supplierName, exemptionReason, isStockItem, verifyRejected, verifyRejectionReason } = body
 
   // Price/supplier/etc are only editable once the PR has been verified (ON_PROCESS) — same
@@ -160,4 +162,82 @@ async function settleAfterLineDecision(
     const now = new Date()
     await db.purchaseRequest.update({ where: { id }, data: { status: 'CONVERTED', convertedById: userId, convertedAt: now, updatedAt: now } })
   }
+}
+
+// Purchasing swaps the item on an On Process line, or changes its qty/unit. A swapped item
+// is a different purchase: its supplier, price, quotations and approval no longer apply and
+// are cleared. A qty-only change keeps them (approval bands are per unit price). A unit
+// change clears the approval, since the approved price was per the old unit.
+async function changeLine(db: Awaited<ReturnType<typeof getDb>>, requestId: string, lineId: string, input: LineInput, tenantId: string | undefined) {
+  const [request, line] = await Promise.all([
+    db.purchaseRequest.findUnique({ where: { id: requestId }, select: { status: true, warehouseDoneAt: true } }),
+    db.purchaseRequestItem.findUnique({ where: { id: lineId }, select: LINE_EDIT_SELECT }),
+  ])
+  if (!request) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
+  if (!line || line.requestId !== requestId) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
+  const blocked = lineEditBlockReason(request, line)
+  if (blocked) return NextResponse.json({ error: blocked }, { status: 409 })
+
+  const next = await resolveLineInput(db, input)
+  if ('error' in next) return NextResponse.json({ error: next.error }, { status: 400 })
+
+  const swapped = next.itemId !== line.itemId || (!next.itemId && next.itemName !== line.itemName)
+  // Restock lines cover what a vessel PR is still waiting for — a different item wouldn't.
+  if (swapped && line.restockLocationId) {
+    return NextResponse.json({ error: 'A warehouse restock line can only change its quantity, not the item' }, { status: 409 })
+  }
+  const unitChanged = next.unit !== line.unit
+
+  const updated = await db.$transaction(async tx => {
+    if (swapped) await tx.purchaseQuotation.deleteMany({ where: { requestItemId: lineId } })
+    return tx.purchaseRequestItem.update({
+      where: { id: lineId },
+      data: {
+        itemId: next.itemId,
+        itemName: next.itemName,
+        quantity: next.quantity,
+        unit: next.unit,
+        ...(input.notes !== undefined && { notes: input.notes?.trim() || null }),
+        ...(swapped && {
+          estimatedCost: 0, supplierId: null, supplierName: null,
+          exemptionReason: null, selectionJustification: null, isStockItem: true,
+          ...(next.itemId && { imageKeys: [] }),
+        }),
+        ...((swapped || unitChanged) && CLEARED_QUOTATION_APPROVAL_FIELDS),
+      },
+    })
+  })
+  await db.purchaseRequest.update({ where: { id: requestId }, data: { updatedAt: new Date() } })
+  emitTenantEvent(tenantId, 'purchasing-requests')
+  return NextResponse.json({ ...updated, swapped })
+}
+
+// Purchasing removes a line from an On Process PR (no longer needed / replaced by another).
+export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string; itemId: string }> }) {
+  const { id, itemId } = await params
+  const session = await getServerSession(authOptions)
+  const role = (session?.user as { role?: string })?.role ?? ''
+  if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const db = await getDb(session)
+
+  const [request, line] = await Promise.all([
+    db.purchaseRequest.findUnique({ where: { id }, select: { status: true, warehouseDoneAt: true, items: { where: { verifyRejectedAt: null }, select: { id: true } } } }),
+    db.purchaseRequestItem.findUnique({ where: { id: itemId }, select: LINE_EDIT_SELECT }),
+  ])
+  if (!request) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
+  if (!line || line.requestId !== id) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
+  const blocked = lineEditBlockReason(request, line)
+  if (blocked) return NextResponse.json({ error: blocked }, { status: 409 })
+  if (line.restockLocationId) {
+    return NextResponse.json({ error: 'A warehouse restock line can\'t be removed — the vessel is waiting on it' }, { status: 409 })
+  }
+  if (request.items.length <= 1) {
+    return NextResponse.json({ error: 'This is the last item on the request — reject the whole PR instead' }, { status: 409 })
+  }
+
+  await db.purchaseRequestItem.delete({ where: { id: itemId } })
+  await db.purchaseRequest.update({ where: { id }, data: { updatedAt: new Date() } })
+  await settleAfterLineRemoved(db, id, session.user.id)
+  emitTenantEvent(session.user.tenantId, 'purchasing-requests')
+  return NextResponse.json({ ok: true })
 }

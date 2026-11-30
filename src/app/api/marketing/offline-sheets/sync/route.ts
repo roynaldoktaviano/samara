@@ -6,11 +6,13 @@ import { getTenantSecret, getTenantSecretStatus } from '@/lib/tenant-secrets'
 import { syncOfflineConversionSheets, SHEET_BRANDS, type SheetBrand } from '@/lib/ad-offline-sheets'
 import type { TenantSecretKey } from '@/lib/tenant-secrets-definitions'
 import { logSheetSyncRun, offlineSheetLogRows } from '@/lib/sheet-sync-log'
+import { tenantBrands } from '@/lib/whatsapp-brands'
 
 const SHEET_KEYS: Record<SheetBrand, [TenantSecretKey, TenantSecretKey]> = {
   SAMARA: ['googleOfflineStagesSheetId', 'googleOfflineBookingSheetId'],
   MISCHIEF: ['googleOfflineMischiefStagesSheetId', 'googleOfflineMischiefBookingSheetId'],
   OTIUM: ['googleOfflineOtiumStagesSheetId', 'googleOfflineOtiumBookingSheetId'],
+  SILOINA: ['googleOfflineSiloinaStagesSheetId', 'googleOfflineSiloinaBookingSheetId'],
 }
 
 // Cron-only (instrumentation-node.ts, daily 00:00 WITA): appends new offline-conversion rows to the
@@ -31,8 +33,10 @@ export async function GET(req: NextRequest) {
     const isMain = t.databaseUrl === process.env.DATABASE_URL
     const status = await getTenantSecretStatus(t.id)
     const client = isMain ? db : getTenantDb(t.databaseUrl)
-    // One pair of sheets per brand; each brand's deals go to its own pair only.
-    for (const brand of SHEET_BRANDS) {
+    // One pair of sheets per brand; each brand's deals go to its own pair only. Only the brands this
+    // tenant sells (Samara tenant: Samara / Mischief / Otium; Siloina tenant: Siloina).
+    const brands = SHEET_BRANDS.filter(b => tenantBrands(t.slug).includes(b))
+    for (const brand of brands) {
       const [stagesKey, bookingKey] = SHEET_KEYS[brand]
       // Env fallback (GOOGLE_OFFLINE_*_SHEET_ID) counts only for the main tenant — another tenant's deals
       // must never land in Samara's sheets; other tenants need their own stored sheet IDs.

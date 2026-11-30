@@ -310,6 +310,8 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
   const canWarehouseCheck = ['WAREHOUSE', 'ADMIN', 'SUPER_ADMIN'].includes((session?.user as { role?: string })?.role ?? '')
   // Who can release free warehouse stock to a backordered line ("Ship from stock now").
   const canShipBackorder = ['WAREHOUSE', 'PURCHASING', 'ADMIN', 'SUPER_ADMIN'].includes((session?.user as { role?: string })?.role ?? '')
+  // Purchasing changing an On Process PR's lines in place (swap item, qty, remove, add).
+  const canEditLines = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN'].includes((session?.user as { role?: string })?.role ?? '')
   // Boat Captain / Cruise Director request for their own yacht only — "Deliver to" is locked
   // to its vessel location (enforced server-side too, see POST ../requests).
   const isYachtRole = ['BOAT_CAPTAIN', 'CRUISE_DIRECTOR'].includes((session?.user as { role?: string })?.role ?? '')
@@ -492,6 +494,10 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
 
   // Edit item (est. price / supplier) from the detail view — also used to view custom request detail
   const [editItemModal, setEditItemModal] = useState<RequestLine | null>(null)
+  // Change item / qty on an On Process line, or add a new line (mode 'add').
+  const [lineModal, setLineModal] = useState<{ mode: 'add' | 'edit'; lineId?: string; restock: boolean; itemId: string | null; itemName: string; quantity: string; unit: string; notes: string; search: string } | null>(null)
+  const [lineSaving, setLineSaving] = useState(false)
+  const [lineError, setLineError] = useState('')
   const [rejectItemModal, setRejectItemModal] = useState<RequestLine | null>(null)
   const [rejectItemReason, setRejectItemReason] = useState('')
   const [rejectItemSaving, setRejectItemSaving] = useState(false)
@@ -753,6 +759,67 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
     setSelected(s => s ? { ...s, status: data.status } : s)
     await fetchDetail(selected.id)
     setApproveSummary({ poNumbers: data.createdPoNumbers ?? [], poIds: data.createdPoIds ?? [], transferNumbers: data.createdTransferNumbers ?? [], remainingItems: data.remainingItems ?? [] })
+    load()
+  }
+
+  // Mirrors lineEditBlockReason() in src/lib/purchasing/prLineEdit.ts — the server re-checks.
+  function lineChangeBlock(item: RequestLine): string | null {
+    if (!detail || detail.status !== 'ON_PROCESS' || !canEditLines) return 'hidden'
+    if (item.convertedAt || item.verifyRejectedAt) return 'hidden'
+    if (isAwaitingWarehouse(item, detail)) return 'hidden'
+    if ((item.reservations?.length ?? 0) > 0 || (item.backorderQty ?? 0) > 0 || (item.warehouseReserveQty ?? 0) > 0) {
+      return 'Part of this item is reserved from warehouse stock — ask Warehouse to release it first'
+    }
+    return null
+  }
+
+  function openChangeLine(item: RequestLine) {
+    setLineError('')
+    setLineModal({
+      mode: 'edit', lineId: item.id, restock: !!item.restockLocationId,
+      itemId: item.itemId || null, itemName: item.itemName,
+      quantity: String(item.quantity), unit: item.unit || item.itemUnit || item.purchaseUnit || 'pcs',
+      notes: item.notes || '', search: '',
+    })
+  }
+
+  function openAddLine() {
+    setLineError('')
+    setLineModal({ mode: 'add', restock: false, itemId: null, itemName: '', quantity: '1', unit: 'pcs', notes: '', search: '' })
+  }
+
+  async function saveLine() {
+    if (!lineModal || !detail) return
+    const quantity = parseFloat(lineModal.quantity)
+    if (!lineModal.itemName.trim()) { setLineError('Pick an item or type a custom item name'); return }
+    if (!quantity || quantity <= 0) { setLineError('Quantity must be greater than 0'); return }
+    const original = lineModal.mode === 'edit' ? detail.items.find(it => it.id === lineModal.lineId) : null
+    const swapping = !!original && ((lineModal.itemId || null) !== (original.itemId || null) || (!lineModal.itemId && lineModal.itemName.trim() !== original.itemName))
+    if (swapping && (original!.supplierId || original!.quotations?.length) && !confirm(`Changing the item clears its supplier, price and quotations (they were for "${original!.itemName}"). Continue?`)) return
+    setLineSaving(true); setLineError('')
+    const payload = { itemId: lineModal.itemId, itemName: lineModal.itemName.trim(), quantity, unit: lineModal.unit, notes: lineModal.notes }
+    const res = lineModal.mode === 'add'
+      ? await fetch(`/api/purchasing/requests/${detail.id}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      : await fetch(`/api/purchasing/requests/${detail.id}/items/${lineModal.lineId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: payload }) })
+    const data = await res.json().catch(() => ({}))
+    setLineSaving(false)
+    if (!res.ok) { setLineError(data.error ?? 'Failed to save'); return }
+    toast.success(lineModal.mode === 'add' ? `Added "${payload.itemName}"` : `Updated "${payload.itemName}"`)
+    setLineModal(null)
+    await fetchDetail(detail.id)
+    load()
+  }
+
+  async function removeLine(item: RequestLine) {
+    if (!detail || !item.id) return
+    if (!confirm(`Remove "${item.itemName}" from ${detail.prNumber}?`)) return
+    const res = await fetch(`/api/purchasing/requests/${detail.id}/items/${item.id}`, { method: 'DELETE' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { alert(data.error ?? 'Failed to remove item'); return }
+    toast.success(`Removed "${item.itemName}"`)
+    setStockItemId(null)
+    const fresh = await fetchDetail(detail.id)
+    if (fresh) setSelected(s => s ? { ...s, status: fresh.status } : s)
     load()
   }
 
@@ -2688,8 +2755,28 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
                     {item.warehouseCheckNote && <p className="text-xs text-muted-foreground">Warehouse note: {item.warehouseCheckNote}</p>}
                   </div>
 
+                  {(() => {
+                    const why = lineChangeBlock(item)
+                    return why && why !== 'hidden' ? (
+                      <p className="px-5 py-2 border-t text-xs text-muted-foreground bg-muted/10">{why}</p>
+                    ) : null
+                  })()}
                   <div className="flex items-center justify-between gap-2 px-5 py-4 border-t bg-muted/20">
-                    <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {lineChangeBlock(item) === null && (
+                        <>
+                          <button onClick={() => openChangeLine(item)}
+                            className="flex items-center gap-1.5 text-sm font-medium px-3 py-2 rounded-md border hover:bg-muted transition-colors">
+                            <ArrowRightLeft className="h-3.5 w-3.5" /> {item.restockLocationId ? 'Change qty' : 'Change item / qty'}
+                          </button>
+                          {!item.restockLocationId && (
+                            <button onClick={() => removeLine(item)} title="Remove this item from the PR"
+                              className="flex items-center gap-1.5 text-sm font-medium px-3 py-2 rounded-md border text-muted-foreground hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 transition-colors">
+                              <Trash2 className="h-3.5 w-3.5" /> Remove
+                            </button>
+                          )}
+                        </>
+                      )}
                       {c.canDecide && (c.isRejected ? (
                         <button onClick={() => setItemVerifyDecision(item, false)} className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2">
                           Undo reject
@@ -2763,7 +2850,15 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
                 })()}
                 <div className="rounded-lg border overflow-hidden min-w-0">
                   <div className="px-5 py-3 bg-muted/50 border-b flex items-center justify-between gap-3">
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Item List</p>
+                    <div className="flex items-center gap-3">
+                      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Item List</p>
+                      {detail.status === 'ON_PROCESS' && canEditLines && (
+                        <button type="button" onClick={openAddLine}
+                          className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-md border bg-card hover:bg-muted transition-colors">
+                          <Plus className="h-3.5 w-3.5" /> Add item
+                        </button>
+                      )}
+                    </div>
                     {(detail.restockRequests?.length || detail.restockFor) ? (
                       <div className="flex items-center gap-1.5 flex-wrap text-xs">
                         <span className="text-muted-foreground">{detail.restockFor ? 'Restock for' : 'Restock order'}</span>
@@ -3043,6 +3138,123 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
           </div>
         </>
       )}
+
+      {/* ── Change item / qty on an On Process line, or add a new line ── */}
+      {lineModal && (() => {
+        const master = lineModal.itemId ? items.find(i => i.id === lineModal.itemId) ?? null : null
+        const unitOptions = master ? [...new Set([master.purchaseUnit, master.baseUnit].filter(Boolean))] : []
+        const q = lineModal.search.trim().toLowerCase()
+        const matches = q ? items.filter(i => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q)).slice(0, 8) : []
+        const set = (patch: Partial<NonNullable<typeof lineModal>>) => setLineModal(m => m ? { ...m, ...patch } : m)
+        return (
+          <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+            <div className="bg-card rounded-xl shadow-xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+              <div className="flex items-center justify-between gap-3 px-6 py-4 border-b shrink-0">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-base">{lineModal.mode === 'add' ? 'Add item' : lineModal.restock ? 'Change quantity' : 'Change item / quantity'}</h3>
+                  <p className="text-sm text-muted-foreground truncate">{detail?.prNumber}</p>
+                </div>
+                <button onClick={() => setLineModal(null)} className="text-muted-foreground hover:text-foreground shrink-0">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="px-6 py-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
+                {lineError && (
+                  <div className="flex items-center gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0" /> {lineError}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Item</label>
+                  <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 bg-muted/30">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{lineModal.itemName || <span className="text-muted-foreground italic">No item selected</span>}</p>
+                      <p className="text-[11px] text-muted-foreground">{master ? `Catalog · ${master.sku}` : lineModal.itemName ? 'Custom item' : ''}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {!lineModal.restock && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">{lineModal.mode === 'add' ? 'Search catalog or type a custom item' : 'Replace with'}</label>
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        value={lineModal.search}
+                        onChange={e => set({ search: e.target.value })}
+                        placeholder="Search item name or SKU…"
+                        className="w-full h-9 border rounded-md pl-8 pr-3 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+                      />
+                    </div>
+                    {q && (
+                      <div className="rounded-md border divide-y max-h-56 overflow-y-auto">
+                        {matches.map(m => (
+                          <button key={m.id} type="button"
+                            onClick={() => set({ itemId: m.id, itemName: m.name, unit: m.purchaseUnit || m.baseUnit || 'pcs', search: '' })}
+                            className="w-full text-left px-3 py-2 text-sm hover:bg-muted flex items-center justify-between gap-2">
+                            <span className="truncate">{m.name}</span>
+                            <span className="text-[11px] text-muted-foreground shrink-0">{m.sku}</span>
+                          </button>
+                        ))}
+                        <button type="button"
+                          onClick={() => set({ itemId: null, itemName: lineModal.search.trim(), unit: master ? 'pcs' : lineModal.unit || 'pcs', search: '' })}
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted text-info">
+                          Use &ldquo;{lineModal.search.trim()}&rdquo; as a custom item
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">Quantity</label>
+                    <input type="number" min={0} step="any" value={lineModal.quantity}
+                      onChange={e => set({ quantity: e.target.value })}
+                      className="w-full h-9 border rounded-md px-3 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-ring" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">Unit</label>
+                    {master ? (
+                      <select value={lineModal.unit} onChange={e => set({ unit: e.target.value })}
+                        className="w-full h-9 border rounded-md px-3 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-ring">
+                        {unitOptions.map(u => <option key={u} value={u}>{u}</option>)}
+                      </select>
+                    ) : (
+                      <input value={lineModal.unit} onChange={e => set({ unit: e.target.value })} placeholder="pcs"
+                        className="w-full h-9 border rounded-md px-3 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-ring" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Notes</label>
+                  <textarea value={lineModal.notes} onChange={e => set({ notes: e.target.value })} rows={2}
+                    placeholder="e.g. requested model is discontinued — replaced with…"
+                    className="w-full border rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-ring resize-none" />
+                </div>
+
+                {lineModal.mode === 'edit' && !lineModal.restock && (
+                  <p className="text-xs text-muted-foreground">
+                    Changing the item clears its supplier, price and quotations. Changing only the quantity keeps them.
+                  </p>
+                )}
+                {lineModal.mode === 'add' && (
+                  <p className="text-xs text-muted-foreground">The new item goes straight to To purchase — pick its supplier like the others.</p>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 px-6 py-4 border-t shrink-0">
+                <button onClick={() => setLineModal(null)} className="px-4 py-2 text-sm border rounded-md hover:bg-muted">Cancel</button>
+                <button onClick={saveLine} disabled={lineSaving}
+                  className="px-4 py-2 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+                  {lineSaving ? 'Saving…' : lineModal.mode === 'add' ? 'Add item' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* ── Edit Item Modal (est. price / supplier, plus full detail for custom requests) ── */}
       {editItemModal && (

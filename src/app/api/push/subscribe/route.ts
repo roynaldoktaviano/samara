@@ -6,6 +6,16 @@ import { getDb } from '@/lib/get-db'
 // Called by the client right after navigator.serviceWorker.ready.pushManager.subscribe()
 // succeeds. `endpoint` is globally unique per browser+site install, so upserting on it
 // naturally re-points a subscription to whoever is logged in now (e.g. a shared device).
+// How many devices the logged-in user has push enabled on — the prompt keeps re-offering
+// (past an earlier "Maybe later") while this is 0.
+export async function GET() {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const db = await getDb(session)
+  const devices = await db.pushSubscription.count({ where: { userId: session.user.id } })
+  return NextResponse.json({ devices })
+}
+
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

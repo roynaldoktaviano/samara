@@ -16,7 +16,8 @@ import {
   LEAD_STAGES, LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, LEAD_LOST_REASON_LABEL, CONVERSATION_STAGES, FOLLOW_UP_DUE_DAYS,
   isFollowUpDue, DEAL_PAYMENT_STATUS_LABEL, TRIP_TYPE_REQUIRED_STAGES, type LeadStage, type LeadLostReason, type DealPaymentStatus,
 } from '@/lib/lead-pipeline'
-import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
@@ -179,6 +180,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   const [loading, setLoading] = useState(true)
   const [channel, setChannel] = useState<Channel>('whatsapp')
   const [brand, setBrand] = useState<WhatsappBrand>('SAMARA')
+  const brands = useTenantBrands()
+  useKeepBrandInTenant(brands, brand, setBrand)
   const [owner, setOwner] = useState('all')
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -412,7 +415,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
           <Select value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
             <SelectTrigger aria-label="Filter by brand" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {WHATSAPP_BRANDS.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]} pipeline</SelectItem>)}
+              {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]} pipeline</SelectItem>)}
             </SelectContent>
           </Select>
           {isAdmin && (
