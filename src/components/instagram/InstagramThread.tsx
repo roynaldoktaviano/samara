@@ -42,6 +42,7 @@ interface ConversationDetail {
   platform: 'INSTAGRAM' | 'MESSENGER'
   brand: WhatsappBrand | null
   lastInboundAt: string | null
+  externalUserId: string | null
   ourAccountUsername: string | null
   assignedToId: string | null
   leadId: string | null
@@ -99,12 +100,18 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   const isMessenger = detail?.platform === 'MESSENGER'
   const accent = isMessenger ? MESSENGER_BLUE : IG_BLUE
   const contactName = chatDisplayName(detail?.lead?.name, detail?.displayName || (detail?.igUsername ? `@${detail.igUsername}` : isMessenger ? 'Facebook user' : 'Instagram user'))
-  // Meta's reply window: free within 24h of the customer's last message, Human Agent tag up to 7 days.
+  // Meta's reply window: free within 24h of the customer's last message, Human Agent tag up to
+  // 7 days, then closed until they message again (enforced server-side too, src/lib/meta-dm.ts).
   const sinceInbound = detail?.lastInboundAt ? Date.now() - new Date(detail.lastInboundAt).getTime() : null
-  const replyWindow = sinceInbound === null || sinceInbound <= DAY_MS ? null : sinceInbound <= 7 * DAY_MS ? 'tagged' : 'closed'
+  const replyWindow = !detail ? null
+    : !detail.externalUserId ? 'imported'
+      : sinceInbound === null || sinceInbound > 7 * DAY_MS ? 'closed'
+        : sinceInbound > DAY_MS ? 'tagged' : null
+  const canReply = replyWindow !== 'closed' && replyWindow !== 'imported'
 
   const messages = detail?.messages ?? []
   // Hide an optimistic bubble once a refresh already brought in its saved row (the server
@@ -174,6 +181,14 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
     }
   }, [loadDetail])
 
+  // Grow the composer with its content (up to max-h) — Enter adds a new line.
+  useLayoutEffect(() => {
+    const el = composerRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
+
   // Follow new messages only when the rep is already at the bottom (or just sent one) —
   // never yank them away from older messages they're reading.
   const lastId = thread[thread.length - 1]?.id
@@ -228,7 +243,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
 
   function sendMessage() {
     const text = draft.trim()
-    if (!text) return
+    if (!text || !canReply) return
     const payload: SendPayload = { body: text, replyToId: replyTo?.id }
     const tempId = addPending(payload)
     setDraft('')
@@ -243,6 +258,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
   }
 
   async function handleFilePicked(file: File) {
+    if (!canReply) return
     const replyToId = replyTo?.id
     setReplyTo(null)
     const previewUrl = URL.createObjectURL(file)
@@ -403,21 +419,28 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
       </div>
 
       <div className="border-t bg-card shrink-0">
-        {sendError && (
+        {/* One banner at a time: a closed window explains every failure, so it replaces the send error. */}
+        {!canReply ? (
+          <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <Clock className="h-3.5 w-3.5 shrink-0 mt-px" />
+            <span>
+              {replyWindow === 'imported'
+                ? 'This chat was copied in from Freshchat, not received through Meta, so it can\'t be replied to from the ERP.'
+                : <>Reply window closed — the customer last messaged {detail?.lastInboundAt ? <>on <b className="font-semibold">{formatDate(detail.lastInboundAt, 'datetime')}</b></> : 'more than 7 days ago'}. Meta only allows replies up to 7 days after their last message, so wait for them to message again.</>}
+            </span>
+          </div>
+        ) : sendError ? (
           <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive" title={sendError}>
             <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-px" />
             <span>{friendlySendError(sendError, isMessenger)}</span>
           </div>
-        )}
-        {replyWindow && (
-          <p className={`flex items-center gap-1.5 px-4 pt-2 text-xs ${replyWindow === 'closed' ? 'text-destructive' : 'text-warning'}`}>
+        ) : replyWindow === 'tagged' && (
+          <p className="flex items-center gap-1.5 px-4 pt-2 text-xs text-warning">
             <Clock className="h-3.5 w-3.5 shrink-0" />
-            {replyWindow === 'closed'
-              ? "Customer's last message was over 7 days ago — Meta won't deliver a reply until they message again."
-              : "Customer's last message was over 24h ago — replies are sent as Human Agent (allowed up to 7 days)."}
+            Customer's last message was over 24h ago — replies are sent as Human Agent (allowed up to 7 days after it).
           </p>
         )}
-        {replyTo && (
+        {replyTo && canReply && (
           <div className="flex items-center gap-2 px-3 pt-2.5">
             <div className="flex-1 min-w-0 flex items-center gap-2 bg-muted/60 rounded-2xl px-3 py-1.5 border-l-2" style={{ borderColor: accent }}>
               <div className="min-w-0">
@@ -430,27 +453,32 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
             </button>
           </div>
         )}
-        <div className="p-3 flex items-center gap-2">
+        <div className="p-3 flex items-end gap-2">
           <input ref={fileInputRef} type="file" accept="image/*,video/*" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) handleFilePicked(f); e.target.value = '' }} />
-          <button onClick={() => fileInputRef.current?.click()} title="Send photo or video" aria-label="Send photo or video"
-            className="h-9 w-9 shrink-0 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted transition-colors">
+          <button onClick={() => fileInputRef.current?.click()} disabled={!canReply} title="Send photo or video" aria-label="Send photo or video"
+            className="h-10 w-9 shrink-0 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted transition-colors disabled:opacity-40 disabled:pointer-events-none">
             <ImageIcon className="h-4 w-4" />
           </button>
-          <input
-            className="flex-1 h-10 rounded-full border px-4 text-sm focus:outline-none focus:ring-1"
+          <textarea
+            ref={composerRef}
+            rows={1}
+            disabled={!canReply}
+            aria-label="Message"
+            className="flex-1 min-h-10 max-h-36 resize-none rounded-2xl border px-4 py-2.5 text-sm leading-5 focus:outline-none focus:ring-1 disabled:bg-muted/50 disabled:cursor-not-allowed"
             style={{ '--tw-ring-color': accent } as React.CSSProperties}
-            placeholder="Message…"
+            placeholder={canReply ? 'Message… (Ctrl+Enter to send)' : "Can't reply until the customer messages again"}
             value={draft}
             onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); sendMessage() } }}
+            // Enter = new line; Ctrl/Cmd+Enter sends (or the Send button).
+            onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage() } }}
           />
-          {draft.trim() ? (
-            <button onClick={sendMessage} className="text-sm font-semibold shrink-0" style={{ color: accent }}>
+          {draft.trim() && canReply ? (
+            <button onClick={sendMessage} className="h-10 text-sm font-semibold shrink-0" style={{ color: accent }}>
               Send
             </button>
           ) : (
-            <Heart className="h-6 w-6 text-muted-foreground shrink-0" />
+            <Heart className="h-6 w-6 my-2 text-muted-foreground shrink-0" />
           )}
         </div>
       </div>

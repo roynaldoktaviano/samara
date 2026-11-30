@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { salesCanAccessConversation } from '@/lib/whatsapp-distribution'
-import { sendMetaDm } from '@/lib/meta-dm'
+import { sendMetaDm, effectiveLastInboundAt, META_DM_REPLY_WINDOW_MS, META_DM_WINDOW_CLOSED, META_DM_NOT_FROM_META } from '@/lib/meta-dm'
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 import { recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { emitTenantEvent } from '@/lib/realtime-bus'
@@ -26,6 +26,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
   const conversation = await db.instagramConversation.findUnique({ where: { id } })
   if (!conversation || (role === 'SALES' && !salesCanAccessConversation(conversation, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  // Meta refuses any reply more than 7 days after the customer's last message — say so up front
+  // instead of saving a message that can never go out (it would also bump the chat list order).
+  if (!conversation.externalUserId) return NextResponse.json({ error: META_DM_NOT_FROM_META }, { status: 400 })
+  const lastInboundAt = await effectiveLastInboundAt(db, conversation)
+  if (!lastInboundAt || Date.now() - lastInboundAt.getTime() > META_DM_REPLY_WINDOW_MS) {
+    return NextResponse.json({ error: META_DM_WINDOW_CLOSED }, { status: 400 })
+  }
   // A SALES rep replying to an unassigned DM takes it (guarded so two reps can't both win).
   if (role === 'SALES' && conversation.assignedToId === null) {
     const { count } = await db.instagramConversation.updateMany({ where: { id, assignedToId: null }, data: { assignedToId: session.user.id } })
@@ -62,7 +69,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   })])
   const tenantId = (session.user as { tenantId?: string }).tenantId
   const result = tenantId
-    ? await sendMetaDm(tenantId, conversation, { text, mediaUrl, mediaType, replyToMid })
+    ? await sendMetaDm(tenantId, { ...conversation, lastInboundAt }, { text, mediaUrl, mediaType, replyToMid })
     : { ok: false, error: 'No tenant on session' }
 
   // The webhook echo may have already filled in providerMessageId — setting it again is a no-op.

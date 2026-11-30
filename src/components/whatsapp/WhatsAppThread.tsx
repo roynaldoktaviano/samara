@@ -731,10 +731,11 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
             disabled={!canFreeText}
             aria-label="Message"
             className="flex-1 min-h-9 max-h-36 resize-none rounded-lg disabled:bg-muted/50"
-            placeholder={canFreeText ? 'Type a message… (Shift+Enter for a new line)' : 'Reply window closed — use a Message Template'}
+            placeholder={canFreeText ? 'Type a message… (Ctrl+Enter to send)' : 'Reply window closed — use a Message Template'}
             value={draft}
             onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage() } }}
+            // Enter = new line; Ctrl/Cmd+Enter sends (or the Send button).
+            onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage() } }}
             onPaste={e => {
               const file = Array.from(e.clipboardData.files)[0]
               if (file) { e.preventDefault(); handleFilePicked(file) }

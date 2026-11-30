@@ -24,7 +24,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     },
   })
   if (!conversation || (role === 'SALES' && !salesCanAccessConversation(conversation, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json(conversation)
+  // Same fallback as effectiveLastInboundAt (src/lib/meta-dm.ts) so the composer's reply-window
+  // check matches what the send route enforces.
+  const lastInboundAt = conversation.lastInboundAt ?? conversation.messages.findLast(m => m.direction === 'IN')?.createdAt ?? null
+  return NextResponse.json({ ...conversation, lastInboundAt })
 }
 
 // Marks a conversation as read (called when the admin opens it).

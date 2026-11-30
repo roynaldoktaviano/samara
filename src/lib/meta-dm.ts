@@ -60,6 +60,26 @@ function attachmentType(mediaType: string | null | undefined): 'image' | 'video'
   return 'file'
 }
 
+/** Meta's hard limit for replying (with the HUMAN_AGENT tag) after the customer's last message. */
+export const META_DM_REPLY_WINDOW_MS = 7 * DAY_MS
+export const META_DM_WINDOW_CLOSED = 'More than 7 days since the customer last messaged — Meta does not allow a reply until they message again'
+export const META_DM_NOT_FROM_META = 'This conversation did not come in through Meta, so it cannot be replied to'
+
+/**
+ * When the customer last messaged. Threads from before lastInboundAt was kept (or copied in
+ * from Freshchat without a recent clock) fall back to their newest inbound message.
+ */
+export async function effectiveLastInboundAt(
+  db: PrismaClient,
+  conversation: { id: string; lastInboundAt: Date | null },
+): Promise<Date | null> {
+  if (conversation.lastInboundAt) return conversation.lastInboundAt
+  const lastIn = await db.instagramMessage.findFirst({
+    where: { conversationId: conversation.id, direction: 'IN' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true },
+  })
+  return lastIn?.createdAt ?? null
+}
+
 /**
  * Replies to a Messenger/Instagram DM from the brand's Page. Meta allows a standard reply
  * within 24h of the customer's last message; up to 7 days it goes out with the HUMAN_AGENT
@@ -70,7 +90,7 @@ export async function sendMetaDm(
   conversation: { platform: MetaDmPlatform; externalUserId: string | null; ourAccountId: string | null; brand: WhatsappBrand | null; lastInboundAt: Date | null },
   message: { text?: string; mediaUrl?: string | null; mediaType?: string | null; replyToMid?: string | null },
 ): Promise<SendMetaDmResult> {
-  if (!conversation.externalUserId) return { ok: false, error: 'This conversation did not come in through Meta, so it cannot be replied to' }
+  if (!conversation.externalUserId) return { ok: false, error: META_DM_NOT_FROM_META }
   const brand = conversation.brand ?? await resolveMetaDmBrand(tenantId, conversation.platform, conversation.ourAccountId)
   if (!brand) return { ok: false, error: 'This Page / Instagram account is not configured for any brand (Super Admin → Secrets → Facebook & Instagram DM)' }
   // Instagram with an Instagram Login token goes out from the IG account itself; everything
@@ -82,7 +102,7 @@ export async function sendMetaDm(
   const sendToken = igToken ?? pageToken
 
   const sinceInbound = conversation.lastInboundAt ? Date.now() - conversation.lastInboundAt.getTime() : Infinity
-  if (sinceInbound > 7 * DAY_MS) return { ok: false, error: 'More than 7 days since the customer last messaged — Meta does not allow a reply until they message again' }
+  if (sinceInbound > META_DM_REPLY_WINDOW_MS) return { ok: false, error: META_DM_WINDOW_CLOSED }
   const messaging = sinceInbound <= DAY_MS ? { messaging_type: 'RESPONSE' } : { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' }
 
   const parts: Record<string, unknown>[] = []
