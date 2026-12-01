@@ -22,6 +22,7 @@
  * from the ERP (New Enquiry → Initial Message Sent → In Active Communication …).
  */
 import type { MetaDmPlatform, Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
+import { assertFreshsalesConnected } from './freshsales-cutover'
 import { replayLeadChatEvents, type LeadChatEvent } from './lead-stage-auto'
 import { freshchatAgentResolver } from './lead-chat-owner'
 
@@ -76,6 +77,7 @@ const previewOf = (r: Row) => r.body?.slice(0, 200) ?? (r.mediaType?.startsWith(
 // sinceDays: only conversations with a message in the last N days (catch up on live chats without
 // copying the whole old backlog at once).
 export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply: boolean; log?: Log; limit?: number; sinceDays?: number } = { apply: false }) {
+  if (opts.apply) assertFreshsalesConnected()
   const log = opts.log ?? console.log
   const counts: Record<string, number> = {}
   const inc = (k: string, n = 1) => { if (n) counts[k] = (counts[k] ?? 0) + n }

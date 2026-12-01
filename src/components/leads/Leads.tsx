@@ -27,7 +27,6 @@ import { DealAttributionList } from '@/components/shared/DealAttributionList'
 import { AdConsentBadge } from '@/components/shared/AdConsentBadge'
 import { InquiryAttributionDialog, WaMatchBadge, hasAttribution, hasWaBadge, type AttributionInquiry } from '@/components/shared/InquiryAttributionDialog'
 import { LEAD_ORIGINS, LEAD_ORIGIN_LABEL, LEAD_ORIGIN_COLOR, INQUIRY_FORM_LABEL, classifyLeadOrigin, formPageLabel, type LeadOrigin } from '@/lib/lead-origin'
-import FreshsalesImportModal from '@/components/shared/FreshsalesImportModal'
 import { LEAD_ENTRY_SOURCES, LEAD_ENTRY_SOURCE_LABEL, type LeadEntrySource } from '@/lib/lead-entry-source'
 import { LEAD_STAGES, LEAD_STAGE_LABEL, LEAD_STAGE_COLOR, type LeadStage } from '@/lib/lead-pipeline'
 import { toast } from 'sonner'
@@ -269,7 +268,6 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
   const [destinationMap, setDestinationMap] = useState<Record<string, string>>({})
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [importOpen, setImportOpen] = useState(false)
   const [sheetLeadId, setSheetLeadId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detail, setDetail] = useState<Lead | null>(null)
@@ -519,7 +517,6 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
               {canExportGoogleAds && (
                 <DropdownMenuItem disabled={exportingGoogleAds} onSelect={handleExportGoogleAds} className="py-2.5"><Download className="h-4 w-4" /> Google Ads CSV</DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => setImportOpen(true)} className="py-2.5"><Download className="h-4 w-4" /> Import from Freshsales</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -533,9 +530,6 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
               Google Ads CSV
             </Button>
           )}
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
-            <Download className="mr-2 h-4 w-4" /> Import from Freshsales
-          </Button>
           <Button onClick={() => { setSheetLeadId(null); setSheetOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Lead
           </Button>
@@ -1062,7 +1056,6 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
         onSaved={() => fetchLeads()}
       />
 
-      <FreshsalesImportModal open={importOpen} onOpenChange={setImportOpen} onImported={() => fetchLeads()} />
 
       {/* ── Detail (full page) ────────────────────────────────────────────── */}
       {detailOpen && (

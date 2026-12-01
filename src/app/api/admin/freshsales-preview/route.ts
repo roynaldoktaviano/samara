@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { FRESHSALES_DISCONNECTED_MESSAGE, freshsalesDisconnected } from '@/lib/freshsales-cutover'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getTenantSecret } from '@/lib/tenant-secrets'
@@ -7,6 +8,8 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 // view actually contains (field names, count) before we build the real newsletter
 // sync. Delete this route (and the matching page) once that's decided.
 export async function GET(req: NextRequest) {
+  // Freshsales was disconnected from the ERP on 2026-12-01 (src/lib/freshsales-cutover.ts)
+  if (freshsalesDisconnected()) return NextResponse.json({ error: FRESHSALES_DISCONNECTED_MESSAGE }, { status: 410 })
   const session = await getServerSession(authOptions)
   const role = (session?.user as { role?: string })?.role ?? ''
   if (!['ADMIN', 'SUPER_ADMIN'].includes(role)) {

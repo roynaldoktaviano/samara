@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { assertFreshsalesConnected } from './freshsales-cutover'
 import { inactiveSalesUserIds } from './sales-availability'
 
 // Who holds a chat in the ERP (Roy, 1 Dec 2026: "samakan dengan freshsales dan freshchat"):
@@ -39,6 +40,7 @@ export async function freshchatAgentResolver(db: PrismaClient): Promise<(name: s
 /** Sets every Freshchat-copied ERP thread's holder to its Freshchat assignee. Returns how many threads moved. */
 export async function syncChatAssigneesFromFreshchat(db: PrismaClient, log: (m: string) => void = () => {}, opts: { apply?: boolean } = {}): Promise<number> {
   const apply = opts.apply ?? true
+  if (apply) assertFreshsalesConnected()
   const [agentUser, inactive] = await Promise.all([freshchatAgentResolver(db), inactiveSalesUserIds(db)])
   // Latest assigned Freshchat conversation per ERP thread
   const rows = await db.$queryRawUnsafe<{ kind: string; tid: string; ag: string; cur: string | null }[]>(`

@@ -133,88 +133,26 @@ export async function startNodeInstrumentation() {
     setInterval(followUpTick, 60 * 60 * 1000)
   }
 
-  // Freshsales archive crawl (src/lib/freshsales-archive.ts) — pulls emails / deal details /
-  // timelines into the Freshsales* tables until done. Production only (a local `next dev` on
-  // the same DB must not crawl); FRESHSALES_ARCHIVE_SYNC=off disables it. runArchiveCrawl's
-  // lease keeps it from running alongside the Mac script, and every tick resumes where the last
-  // run stopped, so deploys/restarts just pause it.
-  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ARCHIVE_SYNC !== 'off') {
-    let crawling = false
-    let lastSkip = ''
-    // Logs why a tick did nothing, once per reason, so the server log shows it without spamming
-    const skip = (why: string) => { if (why !== lastSkip) console.log(`[freshsales-archive] idle: ${why}`); lastSkip = why }
-    const crawlTick = async () => {
-      if (crawling) return
-      crawling = true
+  // Freshsales / Freshchat were disconnected on 2026-12-01 (src/lib/freshsales-cutover.ts): the
+  // archive crawl, the 15-min Freshsales → ERP sync, the Freshchat import/mirror and the
+  // Freshchat-assignee chat sync no longer run. Only the ERP-side Leads source refresh stays.
+  if (process.env.NODE_ENV === 'production') {
+    let refreshing = false
+    const entrySourceTick = async () => {
+      if (refreshing) return
+      refreshing = true
       try {
-        const { FreshsalesClient, runArchiveCrawl, archiveCrawlComplete } = await import('@/lib/freshsales-archive')
-        const complete = await archiveCrawlComplete(db).catch((e: unknown) => { skip(`archive tables unavailable (${(e as Error)?.message?.slice(0, 120)})`); return null })
-        if (complete === null) return
-        if (complete) return skip('archive complete')
-        const { getTenantSecret } = await import('@/lib/tenant-secrets')
-        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true } })
-        const apiKey = (tenant && await getTenantSecret(tenant.id, 'freshsalesApiKey')) || process.env.FRESHSALES_API_KEY
-        const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
-        if (!apiKey || !domain) return skip(`no Freshsales credentials (tenant ${tenant ? 'found' : 'not matched to DATABASE_URL'})`)
-        const log = (m: string) => console.log(`[freshsales-archive]${m.startsWith(' ') ? '' : ' '}${m}`)
-        const fs = new FreshsalesClient(domain, apiKey, log)
-        const result = await runArchiveCrawl(db, fs, `server-${process.pid}`, log)
-        if (result === 'locked') skip('another process holds the crawl lease')
-        else { lastSkip = ''; if (result === 'done') log('crawl complete') }
-      } catch (err) {
-        console.error('[freshsales-archive] crawl tick failed:', err)
-      } finally {
-        crawling = false
-      }
-    }
-    setTimeout(crawlTick, 2 * 60_000)
-    setInterval(crawlTick, 10 * 60_000)
-  }
-
-  // Freshsales → ERP sync (src/lib/freshsales-erp-sync.ts): every 15 min pull what changed in
-  // Freshsales and put Lead stage/owner/value + Guest owner back in line with it — Freshsales is
-  // the source of truth while sales still work there. Production only; FRESHSALES_ERP_SYNC=off
-  // disables it. A lease keeps it from overlapping a manual `scripts/freshsales-erp-sync.ts delta`.
-  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off') {
-    let syncing = false
-    const syncTick = async () => {
-      if (syncing) return
-      syncing = true
-      try {
-        const { FreshsalesClient } = await import('@/lib/freshsales-archive')
-        const { runFreshsalesErpSync } = await import('@/lib/freshsales-erp-sync')
-        const { getTenantSecret } = await import('@/lib/tenant-secrets')
-        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true } })
-        const apiKey = (tenant && await getTenantSecret(tenant.id, 'freshsalesApiKey')) || process.env.FRESHSALES_API_KEY
-        const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
-        if (!apiKey || !domain) return
-        const log = (m: string) => console.log(`[freshsales-erp-sync] ${m.trim()}`)
-        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log)
-        // Read-only Freshchat chat history (WhatsApp / IG / Messenger / web) — new + recently active
-        // conversations; needs FRESHCHAT_API_TOKEN + FRESHCHAT_API_URL in the server env.
-        const { freshchatFromEnv, runFreshchatSync } = await import('@/lib/freshchat-import')
-        const fc = freshchatFromEnv(log)
-        if (fc) {
-          await runFreshchatSync(db, fc, { log })
-          // …and copy new messages into the ERP's own WhatsApp / IG / Messenger threads
-          const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
-          await mirrorFreshchatToErpChats(db, { apply: true, log })
-        }
-        // Chats copied from Freshchat are held by their Freshchat assignee (ERP only — never written back)
-        const { syncChatAssigneesFromFreshchat } = await import('@/lib/lead-chat-owner')
-        await syncChatAssigneesFromFreshchat(db, log)
-        // Re-derive each lead's source (Leads page tabs) now that new chats / details are in.
         const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
         const changed = await refreshLeadEntrySources(db)
-        if (changed) log(`lead entry source: ${changed} updated`)
+        if (changed) console.log(`[lead-entry-source] ${changed} updated`)
       } catch (err) {
-        console.error('[freshsales-erp-sync] tick failed:', err)
+        console.error('[lead-entry-source] tick failed:', err)
       } finally {
-        syncing = false
+        refreshing = false
       }
     }
-    setTimeout(syncTick, 4 * 60_000)
-    setInterval(syncTick, 15 * 60_000)
+    setTimeout(entrySourceTick, 4 * 60_000)
+    setInterval(entrySourceTick, 15 * 60_000)
   }
 
   // Creates the next copy of weekly/monthly/yearly My Works tasks once their date arrives —

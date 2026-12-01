@@ -33,6 +33,7 @@
  *  - No notifications are sent; owner moves are logged as MANUAL assignments.
  */
 import type { LeadLostReason, LeadStage, Prisma, PrismaClient, TripType, WhatsappBrand } from '@prisma/client'
+import { assertFreshsalesConnected } from './freshsales-cutover'
 import { AGENT_CODE_RE, loadDealFixes, looksLikeTest } from '@/lib/deal-quality'
 import { agentEmailSet, enquiryChannelFromFreshsales } from '@/lib/deal-classify'
 import { refreshDealAttribution } from '@/lib/deal-attribution'
@@ -189,6 +190,7 @@ export function dealBrandFromFs(d: Pick<ArchiveDeal, 'name' | 'customFields'>): 
 }
 
 export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; log?: Log }): Promise<ReconcileResult> {
+  if (opts.apply) assertFreshsalesConnected()
   const log = opts.log ?? console.log
   const counts: Record<string, number> = {}
   const inc = (k: string, n = 1) => { counts[k] = (counts[k] ?? 0) + n }
@@ -776,6 +778,7 @@ async function deltaCursor(db: PrismaClient) {
  * search never returns deleted deals.
  */
 export async function pullFreshsalesDelta(db: PrismaClient, fs: FreshsalesClient, log: Log = console.log) {
+  assertFreshsalesConnected()
   const cur = await deltaCursor(db)
   const startedAt = new Date()
   const fallback = async (field: 'contacts' | 'deals') => {
@@ -876,6 +879,7 @@ const LEASE_STALE_MS = 30 * 60_000
 
 /** delta pull + reconcile under a lease, so the server and a manual script never overlap. */
 export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log) {
+  assertFreshsalesConnected()
   await db.freshsalesSyncState.upsert({ where: { entity: LEASE }, create: { entity: LEASE, status: 'IDLE' }, update: {} })
   const got = await db.freshsalesSyncState.updateMany({
     where: { entity: LEASE, OR: [{ status: { not: 'RUNNING' } }, { updatedAt: { lt: new Date(Date.now() - LEASE_STALE_MS) } }] },

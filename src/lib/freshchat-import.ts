@@ -13,6 +13,7 @@
  * stored, so a re-sync of a busy conversation only costs its new pages.
  */
 import { htmlToWa } from '@/lib/chat-html'
+import { assertFreshsalesConnected } from './freshsales-cutover'
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { isR2Configured, putToR2 } from './r2'
 
@@ -251,6 +252,7 @@ export async function syncFreshchatConversation(db: PrismaClient, fc: FreshchatC
  * new conversations plus recently active ones are checked for updates.
  */
 export async function runFreshchatSync(db: PrismaClient, fc: FreshchatClient, opts: { full?: boolean; limit?: number; concurrency?: number; log?: Log } = {}) {
+  assertFreshsalesConnected()
   const log = opts.log ?? console.log
   const found = await discoverFreshchatConversations(db)
   const lk = await loadLookups(fc)

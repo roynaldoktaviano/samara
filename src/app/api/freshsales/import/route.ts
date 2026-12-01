@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { FRESHSALES_DISCONNECTED_MESSAGE, freshsalesDisconnected } from '@/lib/freshsales-cutover'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -253,6 +254,8 @@ function findPossibleMatches(candidates: Row[], existing: ExistingRecord[]): { m
 }
 
 export async function POST(req: NextRequest) {
+  // Freshsales was disconnected from the ERP on 2026-12-01 (src/lib/freshsales-cutover.ts)
+  if (freshsalesDisconnected()) return NextResponse.json({ error: FRESHSALES_DISCONNECTED_MESSAGE }, { status: 410 })
   const session = await getServerSession(authOptions)
   const role = (session?.user as { role?: string })?.role ?? ''
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

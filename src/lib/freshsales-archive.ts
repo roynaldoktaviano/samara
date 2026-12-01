@@ -16,6 +16,7 @@
  * left and waits for the hourly window to reset.
  */
 import type { Prisma, PrismaClient, FreshsalesLookupKind, FreshsalesActivityKind } from '@prisma/client'
+import { assertFreshsalesConnected } from './freshsales-cutover'
 
 type Json = Record<string, any>
 
@@ -667,6 +668,7 @@ const LEASE_STALE_MS = 10 * 60_000
  * Returns 'locked' when another process holds the lease.
  */
 export async function runArchiveCrawl(db: PrismaClient, fs: FreshsalesClient, owner: string, log: (m: string) => void = console.log) {
+  assertFreshsalesConnected()
   await retryDb(db, () => db.freshsalesSyncState.upsert({ where: { entity: LEASE }, create: { entity: LEASE, status: 'IDLE' }, update: {} }))
   const got = await retryDb(db, () => db.freshsalesSyncState.updateMany({
     where: { entity: LEASE, OR: [{ status: { not: 'RUNNING' } }, { updatedAt: { lt: new Date(Date.now() - LEASE_STALE_MS) } }] },

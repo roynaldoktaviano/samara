@@ -1,12 +1,10 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Users, Download, CheckCircle2, XCircle, RotateCcw, ExternalLink } from 'lucide-react'
+import { Users, CheckCircle2, XCircle, RotateCcw, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 
 interface LeadContact {
   id: string
@@ -35,11 +33,6 @@ export default function AgentLeadsPage() {
   const [leads, setLeads] = useState<AgentLead[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'ALL' | 'NEW' | 'PROMOTED' | 'DISCARDED'>('NEW')
-
-  const [viewId, setViewId] = useState('113000008394')
-  const [importing, setImporting] = useState(false)
-  const [importResult, setImportResult] = useState<string | null>(null)
-
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -50,25 +43,6 @@ export default function AgentLeadsPage() {
   }, [])
 
   useEffect(() => { load() }, [load])
-
-  async function runImport() {
-    setImporting(true); setImportResult(null)
-    try {
-      const res = await fetch('/api/agents/leads/import', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ viewId }),
-      })
-      const data = await res.json()
-      if (!res.ok) { toast.error(data?.error ?? 'Import failed'); return }
-      setImportResult(`Fetched ${data.totalFetched} contacts → ${data.groupsFound} leads (${data.leadsCreated} new, ${data.leadsUpdated} updated, ${data.leadsSkipped} skipped already-reviewed) · ${data.contactsUpserted} contacts saved.`)
-      toast.success('Import complete')
-      load()
-    } catch {
-      toast.error('Failed to reach the import endpoint')
-    } finally {
-      setImporting(false)
-    }
-  }
 
   async function promote(lead: AgentLead) {
     setBusyId(lead.id)
@@ -110,29 +84,8 @@ export default function AgentLeadsPage() {
         <Users className="h-5 w-5 text-primary-strong" />
         <div>
           <h1 className="text-xl font-semibold">Agent Leads</h1>
-          <p className="text-sm text-muted-foreground">Staging area for agent contacts pulled from Freshsales — review before they become real Agents.</p>
+          <p className="text-sm text-muted-foreground">Agent contacts imported from Freshsales before the 1 Dec 2026 cutover — review before they become real Agents.</p>
         </div>
-      </div>
-
-      <div className="rounded-xl border bg-card p-5 space-y-3">
-        <h3 className="text-sm font-semibold">Import from Freshsales</h3>
-        <p className="text-xs text-muted-foreground">
-          Pulls every contact from the given Freshsales view, groups contacts that share the exact same name into one lead
-          (e.g. one company with two different emails), and adds them here as <strong>New</strong> — nothing touches the real Agent list yet.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Label htmlFor="agent-leads-view-id" className="shrink-0">View ID</Label>
-          <Input
-            id="agent-leads-view-id"
-            value={viewId}
-            onChange={e => setViewId(e.target.value)}
-            className="w-48"
-          />
-          <Button onClick={runImport} loading={importing} className="font-semibold">
-            {importing ? 'Importing…' : <><Download className="size-3.5" /> Import Now</>}
-          </Button>
-        </div>
-        {importResult && <p className="text-xs text-success bg-success/10 border border-success/30 rounded-md px-3 py-2">{importResult}</p>}
       </div>
 
       <div className="flex flex-wrap gap-1.5">
