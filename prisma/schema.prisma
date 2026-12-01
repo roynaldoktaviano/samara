@@ -5291,6 +5291,17 @@ model WhatsappTemplate {
   language    String
   bodyText    String
   paramLabels String[]      @default([])
+  // Meta review state. Only APPROVED rows are offered when composing; PENDING/REJECTED/PAUSED/
+  // DISABLED come from templates Marketing submitted from the ERP (or later changed on Meta),
+  // refreshed by /api/whatsapp/templates/sync.
+  status         String     @default("APPROVED")
+  category       String?    // MARKETING | UTILITY (as Meta has it)
+  metaTemplateId String?    // Meta's template id — needed to edit or delete it on Meta
+  rejectedReason String?
+  headerText     String?    // static TEXT header, no variables (the sender only fills body params)
+  footerText     String?
+  bodyExamples   String[]   @default([]) // sample value per {{n}}, required by Meta review
+  createdById    String?    // ERP user who submitted it to Meta (null = registered/synced)
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 

@@ -717,6 +717,12 @@ export default function OpenTrips() {
                   <Input id="ot-end-date" type="date" value={form.endDate} min={form.startDate || new Date().toISOString().split('T')[0]} onChange={e => set('endDate', e.target.value)} />
                 </div>
               </div>
+              {editTrip && editTrip._count.bookings > 0 && (form.startDate !== editTrip.startDate.slice(0, 10) || form.endDate !== editTrip.endDate.slice(0, 10)) && (
+                <p role="alert" className="text-xs rounded-md border border-warning/40 bg-warning/10 text-foreground px-3 py-2">
+                  This trip already has {editTrip._count.bookings} active booking{editTrip._count.bookings === 1 ? '' : 's'}. Changing the dates moves
+                  those guests to the new dates too — let them know, and check linked purchase requests / transfers.
+                </p>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="ot-destination">Destination <span className="text-destructive">*</span></Label>
@@ -794,15 +800,21 @@ export default function OpenTrips() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Open Trip</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete <strong>{deleteTarget?.title}</strong>?
-              This will also remove all associated bookings and cannot be undone.
+              {deleteTarget && deleteTarget._count.bookings > 0 ? (
+                <>
+                  <strong>{deleteTarget.title}</strong> still has {deleteTarget._count.bookings} active booking{deleteTarget._count.bookings === 1 ? '' : 's'}, so it
+                  can&apos;t be deleted. Move or cancel those bookings first, or edit the trip and set its status to Cancelled.
+                </>
+              ) : (
+                <>Are you sure you want to delete <strong>{deleteTarget?.title}</strong>? This cannot be undone.</>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className={buttonVariants({ variant: 'destructive' })}
-              disabled={deleting}
+              disabled={deleting || (deleteTarget?._count.bookings ?? 0) > 0}
               onClick={handleDelete}
             >
               {deleting ? 'Deleting…' : 'Delete Trip'}

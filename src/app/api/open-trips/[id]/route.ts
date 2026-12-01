@@ -5,14 +5,10 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { roleMatches } from '@/lib/role-utils'
 import { renumberTripYear } from '@/lib/openTripNumbering'
+import { requireOpenTripEditor, activityActor } from '@/lib/open-trip-access'
+import { logActivity } from '@/lib/activity'
 
-async function requireAdmin() {
-  const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
-  const isSuperAdmin = (session?.user as { isSuperAdmin?: boolean })?.isSuperAdmin === true
-  if (!isSuperAdmin && role !== 'ADMIN') return null
-  return session
-}
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -136,18 +132,32 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const adminSession = await requireAdmin()
-  if (!adminSession) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  const db = await getDb(adminSession)
+  const editorSession = await requireOpenTripEditor()
+  if (!editorSession) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const db = await getDb(editorSession)
   try {
     const { id } = await params
-    const existing = await db.openTrip.findUnique({ where: { id }, select: { endDate: true, yachtId: true } })
+    const existing = await db.openTrip.findUnique({ where: { id }, select: { title: true, startDate: true, endDate: true, yachtId: true } })
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+    // Booking.openTrip is onDelete: SetNull — deleting a trip that still has live bookings
+    // would silently orphan those guests from their trip. Make the user move or cancel them first.
+    const activeBookings = await db.booking.count({ where: { openTripId: id, status: { not: 'cancelled' } } })
+    if (activeBookings > 0) {
+      return NextResponse.json({
+        error: `This trip still has ${activeBookings} active booking${activeBookings === 1 ? '' : 's'}. Move or cancel them first, or set the trip status to Cancelled instead.`,
+      }, { status: 409 })
+    }
 
     await db.$transaction(async (tx) => {
       await tx.openTrip.delete({ where: { id } })
       await renumberTripYear(tx, existing.yachtId, existing.endDate.getFullYear())
     })
+
+    await logActivity({
+      ...activityActor(editorSession), action: 'DELETE', entity: 'OpenTrip', entityId: id,
+      detail: `Deleted open trip "${existing.title}" (${ymd(existing.startDate)} → ${ymd(existing.endDate)})`,
+    }, db)
 
     return NextResponse.json({ ok: true })
   } catch (error) {
@@ -157,15 +167,15 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const adminSession = await requireAdmin()
-  if (!adminSession) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  const db = await getDb(adminSession)
+  const editorSession = await requireOpenTripEditor()
+  if (!editorSession) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const db = await getDb(editorSession)
   try {
     const { id } = await params
     const body = await request.json()
     const { title, description, destination, destinationId, region, departurePort, arrivalPort, status, pricePerCabin, startDate, endDate, yachtId } = body
 
-    const existing = await db.openTrip.findUnique({ where: { id }, select: { endDate: true, yachtId: true, status: true } })
+    const existing = await db.openTrip.findUnique({ where: { id }, select: { title: true, startDate: true, endDate: true, yachtId: true, status: true, pricePerCabin: true, destination: true } })
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     const oldYear = existing.endDate.getFullYear()
 
@@ -202,6 +212,21 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         include: { yacht: { select: { id: true, name: true } } },
       })
     })
+
+    // Sales and Marketing now move trips around themselves — keep a who-changed-what trail.
+    const changes: string[] = []
+    if (ymd(existing.startDate) !== ymd(trip.startDate) || ymd(existing.endDate) !== ymd(trip.endDate)) {
+      changes.push(`dates ${ymd(existing.startDate)} → ${ymd(existing.endDate)} changed to ${ymd(trip.startDate)} → ${ymd(trip.endDate)}`)
+    }
+    if (existing.yachtId !== trip.yachtId) changes.push(`yacht changed to ${trip.yacht.name}`)
+    if (existing.status !== trip.status) changes.push(`status ${existing.status} → ${trip.status}`)
+    if (existing.pricePerCabin !== trip.pricePerCabin) changes.push(`price/cabin ${existing.pricePerCabin} → ${trip.pricePerCabin}`)
+    if (existing.destination !== trip.destination) changes.push(`destination ${existing.destination} → ${trip.destination}`)
+    if (existing.title !== trip.title) changes.push(`title "${existing.title}" → "${trip.title}"`)
+    await logActivity({
+      ...activityActor(editorSession), action: 'UPDATE', entity: 'OpenTrip', entityId: id,
+      detail: `Edited open trip "${trip.title}"${changes.length ? `: ${changes.join('; ')}` : ''}`,
+    }, db)
 
     return NextResponse.json(trip)
   } catch (error) {

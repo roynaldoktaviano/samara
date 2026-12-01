@@ -3,10 +3,10 @@ import type { WhatsappBrand } from '@/lib/whatsapp-brands'
 
 // WhatsApp Cloud API only allows an ERP to message a customer first (outside the
 // 24-hour customer-service window that opens once the customer messages in) using a
-// pre-approved Message Template (HSM). Meta has no simple "list my approved templates"
-// call without extra WABA permissions we haven't wired up, so admins register each
-// approved template themselves at Chat > WhatsApp Templates (WhatsappTemplate table,
-// see /api/whatsapp/templates) with the exact name/language Meta shows.
+// pre-approved Message Template (HSM). Templates live in the WhatsappTemplate table, managed
+// at Chat > WhatsApp Templates: Marketing writes and submits new ones to Meta from there
+// (src/lib/whatsapp-template-meta.ts), approved ones made in Meta Business Manager come in via
+// Sync, and only rows with status APPROVED are offered when composing.
 //
 // `bodyText` is the approved copy with {{1}}, {{2}}, ... placeholders — kept purely
 // so the ERP can render a preview/thread bubble locally without calling Meta for it.
@@ -30,7 +30,8 @@ export const HELLO_WORLD_TEMPLATE: WhatsappTemplateDef = {
 
 export async function listWhatsappTemplates(db: PrismaClient, brand: WhatsappBrand): Promise<WhatsappTemplateDef[]> {
   const rows = await db.whatsappTemplate.findMany({
-    where: { brand },
+    // Templates still in Meta review, rejected, paused or disabled can't be sent.
+    where: { brand, status: 'APPROVED' },
     orderBy: { label: 'asc' },
     select: { name: true, label: true, language: true, bodyText: true, paramLabels: true },
   })
@@ -59,4 +60,19 @@ export function renderWhatsappTemplateBody(def: WhatsappTemplateDef, params: str
 // True when any {{n}} placeholder would be sent blank — Meta rejects empty template params.
 export function missingTemplateParams(def: WhatsappTemplateDef, params: string[] | undefined): boolean {
   return Array.from({ length: countTemplateParams(def.bodyText) }, (_, i) => params?.[i]?.trim() ?? '').some(v => !v)
+}
+
+// Meta's rejected_reason codes, in words Marketing can act on (Chat › WhatsApp Templates).
+const REJECTION_TEXT: Record<string, string> = {
+  INVALID_FORMAT: 'Invalid format — check variables, spacing and the sample values.',
+  TAG_CONTENT_MISMATCH: 'The content does not match the chosen category.',
+  INCORRECT_CATEGORY: 'Wrong category — e.g. promotional text submitted as Utility.',
+  PROMOTIONAL: 'Content is promotional; submit it as Marketing.',
+  ABUSIVE_CONTENT: 'Meta flagged the content as abusive.',
+  SCAM: 'Meta flagged the content as a possible scam.',
+}
+
+export function describeRejection(reason: string | null | undefined): string | null {
+  if (!reason || reason === 'NONE') return null
+  return REJECTION_TEXT[reason] ?? reason.replace(/_/g, ' ').toLowerCase()
 }

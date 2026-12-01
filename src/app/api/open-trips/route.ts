@@ -5,6 +5,8 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { roleMatches } from '@/lib/role-utils'
 import { renumberTripYear } from '@/lib/openTripNumbering'
+import { requireOpenTripEditor, activityActor } from '@/lib/open-trip-access'
+import { logActivity } from '@/lib/activity'
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -130,10 +132,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
-  const isSuperAdmin = (session?.user as { isSuperAdmin?: boolean })?.isSuperAdmin === true
-  if (!isSuperAdmin && !['ADMIN'].includes(role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const session = await requireOpenTripEditor()
+  if (!session) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const db = await getDb(session)
   try {
     const body = await request.json()
@@ -177,6 +177,11 @@ export async function POST(request: NextRequest) {
         include: { yacht: { select: { id: true, name: true } } },
       })
     })
+
+    await logActivity({
+      ...activityActor(session), action: 'CREATE', entity: 'OpenTrip', entityId: trip.id,
+      detail: `Scheduled open trip "${trip.title}" on ${trip.yacht.name} (${trip.startDate.toISOString().slice(0, 10)} → ${trip.endDate.toISOString().slice(0, 10)})`,
+    }, db)
 
     return NextResponse.json(trip, { status: 201 })
   } catch (error) {

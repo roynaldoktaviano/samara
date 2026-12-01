@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { renumberTripYear } from '@/lib/openTripNumbering'
+import { requireOpenTripEditor } from '@/lib/open-trip-access'
 
 const HEADERS = ['title', 'yachtName', 'startDate', 'endDate', 'destination', 'region', 'departurePort', 'arrivalPort', 'description']
 
 /* ── GET /api/open-trips/import — download dynamic CSV template ── */
 export async function GET() {
-  const session = await getServerSession(authOptions)
-  if ((session?.user as { role?: string })?.role !== 'ADMIN') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const session = await requireOpenTripEditor()
+  if (!session) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const db = await getDb(session)
   const yachts = await db.yacht.findMany({
     select: { name: true },
@@ -56,8 +55,8 @@ export async function GET() {
 
 /* ── POST /api/open-trips/import — bulk create from CSV body ── */
 export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions)
-  if ((session?.user as { role?: string })?.role !== 'ADMIN') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const session = await requireOpenTripEditor()
+  if (!session) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const db = await getDb(session)
   try {
     const text = await req.text()
