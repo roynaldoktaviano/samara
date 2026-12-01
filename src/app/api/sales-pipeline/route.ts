@@ -15,6 +15,13 @@ const DAY = 24 * 60 * 60 * 1000
 const NEW_LOOKBACK_DAYS = 30
 const CLOSED_LOOKBACK_DAYS = 90
 const PER_COLUMN = 200
+// "Load more" raises one column's limit (`limit.<STAGE>`) in steps of PER_COLUMN, up to this
+const MAX_PER_COLUMN = 2000
+
+// Won / Lost period: the last 90 days (default, like before), one calendar year, or all history
+// (Freshsales Won / Lost back to 2020, Old Pipeline included — src/lib/freshsales-erp-sync.ts).
+export type ClosedPeriod = 'recent' | 'all' | `${number}`
+const parseClosedPeriod = (v: string | null): ClosedPeriod => (v === 'all' || (v && /^20\d\d$/.test(v)) ? v as ClosedPeriod : 'recent')
 
 export type PipelineChannel = 'website' | 'whatsapp' | 'instagram' | 'manual'
 
@@ -35,6 +42,8 @@ export async function GET(req: NextRequest) {
   const ownerParam = sp.get('ownerId')
   const channel = sp.get('channel') as PipelineChannel | null
   const q = sp.get('q')?.trim()
+  const closedPeriod = parseClosedPeriod(sp.get('closed'))
+  const limitOf = (stage: LeadStage) => Math.min(MAX_PER_COLUMN, Math.max(PER_COLUMN, Number(sp.get(`limit.${stage}`)) || PER_COLUMN))
 
   const db = await getDb(session)
   const salesChat: Prisma.WhatsappConversationWhereInput = { category: 'SALES' }
@@ -63,7 +72,12 @@ export async function GET(req: NextRequest) {
   const now = Date.now()
   const stageWindow = (stage: LeadStage): Prisma.DealWhereInput => {
     if (stage === 'NEW') return { OR: [{ createdAt: { gte: new Date(now - NEW_LOOKBACK_DAYS * DAY) } }, { freshsalesDealId: { not: null } }] }
-    if (stage === 'CLOSED_WON' || stage === 'CLOSED_LOST') return { stageUpdatedAt: { gte: new Date(now - CLOSED_LOOKBACK_DAYS * DAY) } }
+    if (stage === 'CLOSED_WON' || stage === 'CLOSED_LOST') {
+      if (closedPeriod === 'all') return {}
+      if (closedPeriod === 'recent') return { stageUpdatedAt: { gte: new Date(now - CLOSED_LOOKBACK_DAYS * DAY) } }
+      const y = Number(closedPeriod)
+      return { stageUpdatedAt: { gte: new Date(Date.UTC(y, 0, 1)), lt: new Date(Date.UTC(y + 1, 0, 1)) } }
+    }
     return {}
   }
 
@@ -110,9 +124,11 @@ export async function GET(req: NextRequest) {
   type Row = Prisma.DealGetPayload<{ select: typeof select }>
 
   // Old card shape: person fields from the lead (else the guest), deal fields from the deal.
-  const card = (d: Row) => {
+  const card = (d: Row, fsName?: string) => {
     const l = d.lead
     return {
+      // Freshsales deal name — only for a history deal that has no person (no contact in Freshsales)
+      fsDealName: !l && !d.customer ? fsName ?? null : null,
       id: d.id, leadId: d.leadId, customerId: d.customerId, orderId: d.orderId, freshsalesDealId: d.freshsalesDealId,
       brand: d.brand, channel: d.channel, notes: d.notes, paymentStatus: d.paymentStatus, stageChanges: d.stageChanges,
       name: l?.name ?? d.customer?.name ?? d.orderId ?? '—', phone: l?.phone ?? d.customer?.phone ?? null, email: l?.email ?? d.customer?.email ?? null,
@@ -133,14 +149,23 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const [columns, unsorted] = await Promise.all([
+  const [columns, unsorted, firstClosed] = await Promise.all([
     Promise.all(LEAD_STAGES.map(async stage => {
       const where: Prisma.DealWhereInput = { AND: [...filters, { stage }, stageWindow(stage)] }
+      const closed = stage === 'CLOSED_WON' || stage === 'CLOSED_LOST'
       const [items, total] = await Promise.all([
-        db.deal.findMany({ where, select, orderBy: { updatedAt: 'desc' }, take: PER_COLUMN }),
+        // Won / Lost newest outcome first (a sync touching old deals mustn't reshuffle history)
+        db.deal.findMany({
+          where, select, take: limitOf(stage),
+          orderBy: closed ? [{ stageUpdatedAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }] : { updatedAt: 'desc' },
+        }),
         db.deal.count({ where }),
       ])
-      return { stage, items: items.map(card), total }
+      const noPerson = items.filter(d => !d.lead && !d.customer && d.freshsalesDealId).map(d => d.freshsalesDealId!)
+      const fsNames = noPerson.length
+        ? new Map((await db.freshsalesDeal.findMany({ where: { id: { in: noPerson } }, select: { id: true, name: true } })).map(f => [f.id, f.name]))
+        : new Map<string, string>()
+      return { stage, items: items.map(d => card(d, fsNames.get(d.freshsalesDealId ?? ''))), total }
     })),
     channel && channel !== 'whatsapp' ? Promise.resolve([]) : db.whatsappConversation.findMany({
       where: {
@@ -155,7 +180,15 @@ export async function GET(req: NextRequest) {
       orderBy: { lastMessageAt: 'desc' },
       take: 200,
     }),
+    // Oldest Won / Lost → the years the period picker offers
+    db.deal.findFirst({ where: { deletedAt: null, stage: { in: ['CLOSED_WON', 'CLOSED_LOST'] }, stageUpdatedAt: { not: null } }, orderBy: { stageUpdatedAt: 'asc' }, select: { stageUpdatedAt: true } }),
   ])
+  const thisYear = new Date().getUTCFullYear()
+  const fromYear = Math.min(thisYear, firstClosed?.stageUpdatedAt?.getUTCFullYear() ?? thisYear)
+  const closedYears = Array.from({ length: thisYear - fromYear + 1 }, (_, i) => thisYear - i)
 
-  return NextResponse.json({ columns, unsorted, newLookbackDays: NEW_LOOKBACK_DAYS, closedLookbackDays: CLOSED_LOOKBACK_DAYS })
+  return NextResponse.json({
+    columns, unsorted, newLookbackDays: NEW_LOOKBACK_DAYS, closedLookbackDays: CLOSED_LOOKBACK_DAYS,
+    closedPeriod, closedYears, pageSize: PER_COLUMN, maxPerColumn: MAX_PER_COLUMN,
+  })
 }

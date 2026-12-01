@@ -7,12 +7,16 @@ import { usdRate } from '@/lib/deal-classify'
 // ERP → Google Sheets offline conversions, tahap 1 of "Setup Auto Upload Offline Conversion (ERP)"
 // (Jay, 25 Nov 2026, sections A + A2). Two sheets per brand (Samara; Mischief + Otium since 26 Nov —
 // see BRAND_SHEETS) in the company Drive, header-only, that Data Manager pulls daily 01:00–03:00 WITA:
-//   Stages  (13 columns, M = Stage)  AC_PC / AC_OT / INV_PC / INV_OT  (later QL_PC / QL_OT)
+//   Stages  (13 columns, M = Stage)  AC_PC / AC_OT / INV_PC / INV_OT / QL_PC / QL_OT
 //   Booking (12 columns)             CRM - Booking won
 // Append-only (spreadsheets.values.append, RAW, INSERT_ROWS): a row is written once per Order ID and
 // never rewritten — an Order ID already in the sheet is skipped. Which deals / events qualify (consent,
 // EEA, never-upload, test, agent, Low match, no identifier, no amount) is computeOfflineFeed's job
 // (src/lib/ad-offline-feed.ts) — this file only formats and writes.
+//
+// Qualified Lead (QL_*, since 1 Dec 2026): a deal sales ticked "Qualified lead" in the chat lead panel,
+// Won or Lost — Order ID {brand}-{dealID}-{PC|OT}-QL, same value as AC (Roy). The conversion action
+// "<Brand> - CRM - Qualified Lead (PC|OT)" must exist in the brand's Google Ads account.
 //
 // Values are always USD (Currency column = USD): AC = the brand's fixed acValueUsd (Roy, 26 Nov 2026:
 // Samara PC 1000 / OT 280, Mischief PC 2500, Otium PC 4500 / SV 500); INV / Booking = the deal / booking
@@ -36,7 +40,7 @@ const ORDER_ID_IDX = 9
  * Brands with their own pair of sheets. Each brand's deals go to its own sheets only — a Samara deal
  * never lands in the Mischief / Otium sheets and vice versa.
  *   SAMARA   (Jay, 25 Nov 2026): AC_PC / AC_OT / INV_PC / INV_OT + Booking
- *   MISCHIEF (Jay, 26 Nov 2026): AC_PC / INV_PC (later QL_PC) + Booking — private charter only
+ *   MISCHIEF (Jay, 26 Nov 2026): AC_PC / INV_PC / QL_PC + Booking — private charter only
  *   OTIUM    (26 Nov 2026): AC_PC / AC_OT / INV_PC / INV_OT + Booking — Signature Voyage is sold per
  *            cabin, i.e. Open Trip (freshsales-erp-sync.ts)
  *   SILOINA  (30 Nov 2026): Siloina tenant (Siloina I / II) — own Google Ads account + own pair of sheets,
@@ -52,7 +56,8 @@ interface BrandSheetConfig {
   orderIdPrefix: string
   /** Conversion action names — must match the brand's Google Ads account exactly. Actions not listed are not written. */
   conversionName: Partial<Record<GoogleAction, string>>
-  /** Fixed USD value of the Active Communication rows (no deal amount yet). Invoice / Booking: the deal amount in USD. */
+  /** Fixed USD value of the Active Communication rows (no deal amount yet) — Qualified Lead rows use it too.
+   *  Invoice / Booking: the deal amount in USD. */
   acValueUsd: { AC_PC: number; AC_OT: number }
 }
 
@@ -65,6 +70,8 @@ export const BRAND_SHEETS: Record<SheetBrand, BrandSheetConfig> = {
       INV_PC: 'Samara - CRM - Invoice Sent (PC)',
       INV_OT: 'Samara - CRM - Invoice Sent (OT)',
       BOOKING: 'CRM - Booking won',
+      QL_PC: 'Samara - CRM - Qualified Lead (PC)',
+      QL_OT: 'Samara - CRM - Qualified Lead (OT)',
     },
     acValueUsd: { AC_PC: 1000, AC_OT: 280 },
   },
@@ -74,6 +81,7 @@ export const BRAND_SHEETS: Record<SheetBrand, BrandSheetConfig> = {
       AC_PC: 'Mischief - CRM - Active Communication (PC)',
       INV_PC: 'Mischief - CRM - Invoice Sent (PC)',
       BOOKING: 'Mischief - CRM - Booking won',
+      QL_PC: 'Mischief - CRM - Qualified Lead (PC)',
     },
     acValueUsd: { AC_PC: 2500, AC_OT: 0 }, // no OT action in the Mischief account
   },
@@ -85,6 +93,8 @@ export const BRAND_SHEETS: Record<SheetBrand, BrandSheetConfig> = {
       INV_PC: 'Otium - CRM - Invoice Sent (PC)',
       INV_OT: 'Otium - CRM - Invoice Sent (OT)',
       BOOKING: 'Otium - CRM - Booking won',
+      QL_PC: 'Otium - CRM - Qualified Lead (PC)',
+      QL_OT: 'Otium - CRM - Qualified Lead (OT)',
     },
     acValueUsd: { AC_PC: 4500, AC_OT: 500 }, // AC_OT = Signature Voyage; Stage / names stay "OT", not "SV" (Roy). OT 500 is provisional (26 Nov 2026)
   },
@@ -98,9 +108,18 @@ export const BRAND_SHEETS: Record<SheetBrand, BrandSheetConfig> = {
       INV_PC: 'Siloina - CRM - Invoice Sent (PC)',
       INV_OT: 'Siloina - CRM - Invoice Sent (OT)',
       BOOKING: 'Siloina - CRM - Booking won',
+      QL_PC: 'Siloina - CRM - Qualified Lead (PC)',
+      QL_OT: 'Siloina - CRM - Qualified Lead (OT)',
     },
     acValueUsd: { AC_PC: 0, AC_OT: 0 }, // TBD (Jay)
   },
+}
+
+/** AC and Qualified Lead rows carry the brand's fixed AC value (no deal amount yet); null = the deal / booking amount. */
+export function fixedValueUsd(cfg: BrandSheetConfig, action: GoogleAction): number | null {
+  if (action === 'AC_PC' || action === 'QL_PC') return cfg.acValueUsd.AC_PC
+  if (action === 'AC_OT' || action === 'QL_OT') return cfg.acValueUsd.AC_OT
+  return null
 }
 
 /** Samara's names — kept for existing imports. */
@@ -129,14 +148,14 @@ export function sheetTime(d: Date): string {
 /**
  * Booking: the bare deal ID, exactly as the Freshsales box wrote it ("113001495733") — Google dedups
  * against the box's earlier uploads. AC / INV: {brand}-{dealID}-{PC|OT}-{AC|INV}, as the box
- * (samara-… / mischief-…).
+ * (samara-… / mischief-…); Qualified Lead: {brand}-{dealID}-{PC|OT}-QL.
  */
 export function sheetOrderId(c: Pick<FeedCandidate, 'action' | 'orderId' | 'tripSuffix'>, brand: SheetBrand = 'SAMARA'): string | null {
   const dealId = sheetDealId(c.orderId)
   if (!dealId) return null
   if (c.action === 'BOOKING') return dealId
   if (!c.tripSuffix) return null
-  return `${BRAND_SHEETS[brand].orderIdPrefix}-${dealId}-${c.tripSuffix}-${c.action.startsWith('AC_') ? 'AC' : 'INV'}`
+  return `${BRAND_SHEETS[brand].orderIdPrefix}-${dealId}-${c.tripSuffix}-${c.action.split('_')[0]}`
 }
 
 const consentText = (v: string | number | undefined) => (String(v ?? '').toUpperCase() === 'GRANTED' ? 'Granted' : '')
@@ -173,9 +192,8 @@ export async function buildOfflineSheetRows(db: PrismaClient, now = new Date(), 
     if (!cfg.conversionName[c.action]) { skipped.push({ orderId: c.orderId, action: c.action, reason: `No ${brand} conversion action for ${c.action}` }); continue }
     const orderId = sheetOrderId(c, brand)
     if (!orderId) { skipped.push({ orderId: c.orderId, action: c.action, reason: sheetDealId(c.orderId) ? 'No trip type (PC/OT) for the Order ID' : 'Deal ID not in Freshsales / ERP-<n> format' }); continue }
-    let valueUsd: number
-    if (c.action === 'AC_PC' || c.action === 'AC_OT') valueUsd = cfg.acValueUsd[c.action]
-    else {
+    let valueUsd = fixedValueUsd(cfg, c.action)
+    if (valueUsd == null) {
       const v = Number(c.row.Conversion_Value), cur = String(c.row.Conversion_Currency || 'USD').toUpperCase()
       const rate = await rateOf(cur)
       if (!(v > 0) || rate == null) { skipped.push({ orderId, action: c.action, reason: rate == null ? `No USD rate for ${cur}` : 'No amount' }); continue }

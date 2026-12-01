@@ -6,8 +6,10 @@ import { putToR2, isR2Configured } from '@/lib/r2'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { parseAddress, repEmailForInboundAddress } from '@/lib/email-inbox'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
+import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { sendPushToUser } from '@/lib/push'
 import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
+import { chatLink, chatPushUrl } from '@/lib/chat-link'
 
 // Resend Inbound webhook (event: email.received). Point the Resend webhook at:
 //   https://<app-domain>/api/webhooks/email-inbox?tenant=<slug>
@@ -36,6 +38,21 @@ function htmlToText(html: string): string {
 }
 
 /**
+ * Template mails (Freshsales automations, newsletters) render their table layout into the
+ * text/plain part as runs of blank or space/&nbsp;-only lines. Trims each line's trailing
+ * whitespace and collapses 2+ empty lines into one, so the body isn't mostly gaps.
+ */
+function tidyBlankLines(text: string): string {
+  return text
+    .replace(/ /g, ' ')
+    .split(/\r?\n/)
+    .map(l => l.trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/**
  * Drops the quoted thread mail clients append below a reply ("On … wrote:" / Indonesian
  * Gmail "Pada … menulis:", "-----Original Message-----", "> …"). The attribution line is
  * often wrapped onto two lines in the text/plain part, so each line is also tried joined
@@ -43,9 +60,12 @@ function htmlToText(html: string): string {
  */
 function stripQuotedReply(text: string): string {
   const lines = text.split(/\r?\n/)
-  const isAttribution = (l: string) => /^(On|Pada) .+(wrote|menulis):\s*$/i.test(l.trim())
+  // Apple Mail puts the attribution itself inside the quote ("> On … wrote:"), so leading
+  // ">" markers are ignored when looking for it.
+  const unquote = (l: string | undefined) => (l ?? '').trim().replace(/^(>\s*)+/, '')
+  const isAttribution = (l: string) => /^(On|Pada) .+(wrote|menulis):\s*$/i.test(unquote(l))
   const cut = lines.findIndex((l, i) =>
-    isAttribution(l) || (/^(On|Pada) /i.test(l.trim()) && isAttribution(`${l.trim()} ${lines[i + 1]?.trim() ?? ''}`)) ||
+    isAttribution(l) || (/^(On|Pada) /i.test(unquote(l)) && isAttribution(`${unquote(l)} ${unquote(lines[i + 1])}`)) ||
     /^-{2,}\s*Original Message\s*-{2,}/i.test(l.trim()) ||
     /^From: .+/i.test(l.trim()) && lines.some(x => /^Sent: /i.test(x.trim())))
   const kept = (cut > 0 ? lines.slice(0, cut) : lines)
@@ -99,7 +119,7 @@ export async function POST(request: NextRequest) {
   if (!fromEmail) return NextResponse.json({ error: 'Missing sender' }, { status: 400 })
 
   const rawText = email.text?.trim() || (email.html ? htmlToText(email.html) : '')
-  const text = rawText ? stripQuotedReply(rawText) : ''
+  const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
   const existing = await db.emailInboxConversation.findUnique({ where: { fromEmail }, select: { assignedToId: true } })
   let ownerId: string | null = existing?.assignedToId ?? null
@@ -113,7 +133,9 @@ export async function POST(request: NextRequest) {
       orderBy: { updatedAt: 'desc' },
       select: { ownerId: true },
     })
-    ownerId = rep?.id ?? lead?.ownerId ?? await pickNextSalesUserId(db, 'SAMARA', 'EMAIL')
+    // A lead owner who's gone (resigned / deactivated in Freshsales, e.g. Helena) → round-robin instead
+    const leadOwner = lead?.ownerId && await isSalesUserStillEmployed(db, lead.ownerId) ? lead.ownerId : null
+    ownerId = rep?.id ?? leadOwner ?? await pickNextSalesUserId(db, 'SAMARA', 'EMAIL')
   }
   const newlyAssigned = !!ownerId && ownerId !== existing?.assignedToId
 
@@ -126,47 +148,66 @@ export async function POST(request: NextRequest) {
     },
   })
 
-  const attachmentUrls: string[] = []
-  if (email.attachments?.length && isR2Configured()) {
-    const { data: list } = await resend.emails.receiving.attachments.list({ emailId })
-    for (const a of list?.data ?? []) {
-      // inline parts are signature logos / embedded images, not real attachments
-      if (a.content_disposition === 'inline') continue
-      try {
-        const res = await fetch(a.download_url)
-        if (!res.ok) continue
-        const buf = Buffer.from(await res.arrayBuffer())
-        const name = (a.filename ?? 'attachment').replace(/[\\/]/g, '_')
-        attachmentUrls.push(await putToR2(`email-inbox/${conversation.id}/${Date.now()}-${name}`, buf, a.content_type))
-      } catch (e) {
-        console.error('[email-inbox webhook] attachment re-host failed', a.id, e)
-      }
-    }
-  }
-
-  await db.emailInboxMessage.create({
+  // Saved and pushed to the inbox right away — attachments are re-hosted in the background
+  // below (several MB per file can take many seconds, and the bubble/notice shouldn't wait).
+  const saved = await db.emailInboxMessage.create({
     data: {
       conversationId: conversation.id,
       direction: 'IN',
       body: text || null,
-      attachmentUrls,
+      attachmentUrls: [],
       status: 'DELIVERED',
       providerMessageId: emailId,
       internetMessageId: email.message_id || null,
     },
+    select: { id: true },
   })
+  emitTenantEvent(tenant.id, 'chat')
+
+  // Bell + push to the thread's owner on EVERY inbound email (was only when the thread got a new
+  // owner, so a customer's follow-up came in silently). The bell row is written before the
+  // realtime ping so the client's refetch already finds it. A brand-new thread nobody could be
+  // given (empty Email pool) goes to the admins instead.
+  const who = sender.name ?? fromEmail
+  const title = newlyAssigned ? `New email: ${who}` : `Email from ${who}`
+  const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')
+  const recipients = ownerId
+    ? [ownerId]
+    : !existing ? (await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).catch(() => [])).map(u => u.id) : []
+  for (const userId of recipients) sendPushToUser(db, userId, { title, body: notifBody, url: chatPushUrl('email', conversation.id) }).catch(() => {})
+  if (recipients.length) {
+    await db.notification.createMany({
+      data: recipients.map(userId => ({ userId, type: newlyAssigned ? 'LEAD_ASSIGNED' : 'EMAIL_MESSAGE', title, body: notifBody, link: chatLink('email', conversation.id) })),
+    }).then(() => emitTenantEvent(tenant.id, 'chat'), e => console.error('[email-inbox webhook] notification failed', e))
+  }
+
+  if (email.attachments?.length && isR2Configured()) {
+    void (async () => {
+      const attachmentUrls: string[] = []
+      const { data: list } = await resend.emails.receiving.attachments.list({ emailId })
+      for (const a of list?.data ?? []) {
+        // inline parts are signature logos / embedded images, not real attachments
+        if (a.content_disposition === 'inline') continue
+        try {
+          const res = await fetch(a.download_url)
+          if (!res.ok) continue
+          const buf = Buffer.from(await res.arrayBuffer())
+          const name = (a.filename ?? 'attachment').replace(/[\\/]/g, '_')
+          attachmentUrls.push(await putToR2(`email-inbox/${conversation.id}/${Date.now()}-${name}`, buf, a.content_type))
+        } catch (e) {
+          console.error('[email-inbox webhook] attachment re-host failed', a.id, e)
+        }
+      }
+      if (attachmentUrls.length) {
+        await db.emailInboxMessage.update({ where: { id: saved.id }, data: { attachmentUrls } })
+        emitTenantEvent(tenant.id, 'chat')
+      }
+    })().catch(e => console.error('[email-inbox webhook] background attachments failed', emailId, e))
+  }
 
   // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts)
   const pipelineLeadId = await findOpenLeadIdByEmail(db, fromEmail).catch(() => null)
   if (pipelineLeadId) await recordLeadInbound(db, pipelineLeadId).catch(e => console.error('[email-inbox webhook] lead inbound stage failed', e))
 
-  if (newlyAssigned && ownerId) {
-    const title = `New email: ${sender.name ?? fromEmail}`
-    const body = email.subject || '(no subject)'
-    db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title, body } }).catch(() => {})
-    sendPushToUser(db, ownerId, { title, body, url: '/' }).catch(() => {})
-  }
-
-  emitTenantEvent(tenant.id, 'chat')
   return NextResponse.json({ ok: true })
 }

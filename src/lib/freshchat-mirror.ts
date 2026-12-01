@@ -23,6 +23,7 @@
  */
 import type { MetaDmPlatform, Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { replayLeadChatEvents, type LeadChatEvent } from './lead-stage-auto'
+import { freshchatAgentResolver } from './lead-chat-owner'
 
 type Log = (m: string) => void
 type Att = { kind: string; name: string | null; contentType: string | null; url: string; storedUrl: string | null }
@@ -116,19 +117,11 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
   }
   igThreads.sort((a, b) => +a.createdAt - +b.createdAt).forEach(addIg)
   const waById = new Map(waThreads.map(t => [t.id, t])), igById = new Map(igThreads.map(t => [t.id, t]))
-  // Freshchat agent name → ERP sales user (via the Freshsales user list; Efrinda logs in as indah@),
-  // for history threads whose lead has no owner. Philippe isn't a sales rep in the ERP → nobody.
-  const [fsUsers, erpUsers] = await Promise.all([db.freshsalesUser.findMany({ select: { name: true, email: true, userId: true } }), db.user.findMany({ select: { id: true, email: true } })])
-  const erpByEmail = new Map(erpUsers.map(u => [u.email.toLowerCase(), u.id]))
-  const agentUser = new Map<string, string>()
-  for (const u of fsUsers) {
-    if (!u.name || /philippe/i.test(u.name)) continue
-    const em = (u.email ?? '').toLowerCase()
-    const id = u.userId ?? erpByEmail.get(em === 'indah@samarayachting.com' ? 'efrinda@samarayachting.com' : em)
-    if (id) agentUser.set(norm(u.name), id)
-  }
+  // A thread copied from Freshchat is held by the Freshchat assignee (src/lib/lead-chat-owner.ts),
+  // else its lead's owner.
+  const agentOf = await freshchatAgentResolver(db)
   const ownerFor = (c: { lead: { ownerId: string | null } | null; assignedAgentName: string | null }) =>
-    c.lead?.ownerId ?? (c.assignedAgentName ? agentUser.get(norm(c.assignedAgentName)) ?? null : null)
+    agentOf(c.assignedAgentName) ?? c.lead?.ownerId ?? null
   const copied = new Set([...waKeys, ...igKeys].map(m => m.providerMessageId!))
   // Native (Meta-delivered) IG/Messenger messages, for the "already received by the ERP" check
   const native = new Map<string, { direction: string; body: string; at: number }[]>()
@@ -168,7 +161,7 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
       leadId,
       events: rows.filter(r => +r.createdAt >= +from).map(r => ({
         direction: r.direction, at: r.createdAt,
-        userId: r.direction === 'OUT' && r.sentByName ? agentUser.get(norm(r.sentByName)) ?? null : null,
+        userId: r.direction === 'OUT' && r.sentByName ? agentOf(r.sentByName) : null,
       })),
     })
   }

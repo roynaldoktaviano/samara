@@ -14,6 +14,7 @@ import { recordLeadInbound } from '@/lib/lead-stage-auto'
 import { sendPushToUser } from '@/lib/push'
 import { isViewing } from '@/lib/chat-presence'
 import { WHATSAPP_BRANDS, WHATSAPP_BRAND_RECEIVE_ONLY_KEYS, WHATSAPP_BRAND_SECRET_KEYS, WHATSAPP_BRAND_WEBHOOK_SECRET_KEYS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { chatLink, chatPushUrl } from '@/lib/chat-link'
 
 // WhatsApp Cloud API (Meta) webhook — handles both the one-time GET verification
 // handshake and the actual POST event deliveries. Samara Yachting has 3 separate
@@ -337,29 +338,64 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
 
           // Existing Lead/Guest with this number → link/categorise the chat right away; an
           // unknown number gets a new Lead (see src/lib/whatsapp-lead.ts) — also for an older chat
-          // still UNSORTED without one. Then the contact goes into the lead's history: always when
-          // the chat just got its Lead, else when they'd been quiet 24h+ (src/lib/lead-contact.ts).
-          // Never blocks acking the webhook.
-          let chatLeadId: string | null = null
+          // still UNSORTED without one. Done BEFORE notifying: linking can hand the chat to the
+          // lead's owner, and that's who must get the notice. Never blocks acking the webhook.
+          let chatLeadId: string | null = existing?.leadId ?? null
           let chatLeadJustLinked = false
+          let leadCreated = false
           try {
-            let leadId = existing?.leadId ?? null
-            let created = false
-            if (!leadId && (isNewConversation || existing?.category === 'UNSORTED')) {
-              ({ leadId, created } = await autoLinkNewConversation(db, conversation.id, { createLead: true }))
+            if (!chatLeadId && (isNewConversation || existing?.category === 'UNSORTED')) {
+              ({ leadId: chatLeadId, created: leadCreated } = await autoLinkNewConversation(db, conversation.id, { createLead: true }))
             }
-            const justLinked = !!leadId && !existing?.leadId
-            chatLeadId = leadId
-            chatLeadJustLinked = justLinked
-            if (leadId && (justLinked || (existing && isNewContactSession(existing.lastInboundAt)))) {
-              await recordLeadContact(db, { leadId, channel: 'WHATSAPP', brand, whatsappConversationId: conversation.id, message: preview, isFirstContact: created })
+            chatLeadJustLinked = !!chatLeadId && !existing?.leadId
+          } catch (e) {
+            console.error('[whatsapp webhook] lead link failed', e)
+          }
+
+          // Notice for whichever sales rep holds this chat — in-app bell (toast + chime via the
+          // 'chat' SSE handler in src/app/page.tsx) and a browser/OS push for when the app isn't
+          // open. Sent now, ahead of the slower lead/deal bookkeeping below, and the bell row is
+          // written BEFORE the realtime ping so the client's refetch already finds it (otherwise
+          // the toast waited for some later event or the 2-min poll).
+          const notifTitle = `WhatsApp from ${contactName || msg.from}`
+          const notifBody = preview || 'New message'
+          const assignedToId = chatLeadJustLinked
+            ? ((await db.whatsappConversation.findUnique({ where: { id: conversation.id }, select: { assignedToId: true } }).catch(() => null)) ?? conversation).assignedToId
+            : conversation.assignedToId
+          if (assignedToId && isViewing(tenant.id, assignedToId, conversation.id)) {
+            // The rep has this chat open right now — the message just appears in their thread
+            // (the 'chat' event above), so a bell/push on top of it would only be noise.
+          } else if (assignedToId) {
+            sendPushToUser(db, assignedToId, { title: notifTitle, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
+            await db.notification.create({
+              data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title: notifTitle, body: notifBody, link: chatLink('whatsapp', conversation.id) },
+            }).then(() => emitTenantEvent(tenant.id, 'chat'), () => {})
+          } else if (isNewConversation) {
+            // Nobody in this brand's distribution pool — the chat sits unassigned (every SALES
+            // rep can see and claim it), so tell admins once so it doesn't go unanswered.
+            const unassignedTitle = `Unassigned WhatsApp (${brand}) from ${contactName || msg.from}`
+            const admins = await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).catch(() => [])
+            for (const a of admins) sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
+            if (admins.length) {
+              await db.notification.createMany({
+                data: admins.map(a => ({ userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody, link: chatLink('whatsapp', conversation.id) })),
+              }).then(() => emitTenantEvent(tenant.id, 'chat'), () => {})
+            }
+          }
+
+          // Then the contact goes into the lead's history: always when the chat just got its Lead,
+          // else when they'd been quiet 24h+ (src/lib/lead-contact.ts).
+          try {
+            const leadId = chatLeadId
+            if (leadId && (chatLeadJustLinked || (existing && isNewContactSession(existing.lastInboundAt)))) {
+              await recordLeadContact(db, { leadId, channel: 'WHATSAPP', brand, whatsappConversationId: conversation.id, message: preview, isFirstContact: leadCreated })
             }
             // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts)
             if (leadId) await recordLeadInbound(db, leadId)
             // Email typed in the chat → onto the lead (phone is already the WA number).
             if (leadId) await fillLeadContactFromText(db, leadId, text)
           } catch (e) {
-            console.error('[whatsapp webhook] lead link/history failed', e)
+            console.error('[whatsapp webhook] lead history failed', e)
           }
 
           // A chat session just started (or the message came from an ad) → record where it came
@@ -385,32 +421,6 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
                 await runChatDealMaker(db, { customerId: inq.customerId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt })
               }
             })().catch(e => console.error('[whatsapp webhook] guest deal maker failed', e))
-          }
-
-          // Notice for whichever sales rep this chat is assigned to — in-app bell (toast +
-          // chime, see src/app/page.tsx's 'chat' SSE handler) and a browser/OS push so they
-          // still hear about it if the app isn't open. Best-effort, fire-and-forget: a
-          // failure here shouldn't hold up acking the webhook to Meta.
-          const notifTitle = `WhatsApp from ${contactName || msg.from}`
-          const notifBody = preview || 'New message'
-          if (conversation.assignedToId && isViewing(tenant.id, conversation.assignedToId, conversation.id)) {
-            // The rep has this chat open right now — the message just appears in their thread
-            // (the 'chat' event above), so a bell/push on top of it would only be noise.
-          } else if (conversation.assignedToId) {
-            db.notification.create({
-              data: { userId: conversation.assignedToId, type: 'WHATSAPP_MESSAGE', title: notifTitle, body: notifBody },
-            }).catch(() => {})
-            sendPushToUser(db, conversation.assignedToId, { title: notifTitle, body: notifBody, url: '/' }).catch(() => {})
-          } else if (isNewConversation) {
-            // Nobody in this brand's distribution pool — the chat sits unassigned (every SALES
-            // rep can see and claim it), so tell admins once so it doesn't go unanswered.
-            const unassignedTitle = `Unassigned WhatsApp (${brand}) from ${contactName || msg.from}`
-            db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).then(admins => {
-              for (const a of admins) {
-                db.notification.create({ data: { userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody } }).catch(() => {})
-                sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: '/' }).catch(() => {})
-              }
-            }).catch(() => {})
           }
         }
       }

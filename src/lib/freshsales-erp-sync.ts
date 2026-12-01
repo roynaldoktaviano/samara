@@ -15,15 +15,21 @@
  *  - Deal: one ERP Deal per Freshsales guest deal (go-live parity section B), hung on the lead of
  *    the deal's first contact (a contactless deal with an owner gets a stub person, source
  *    FRESHSALES_DEAL). Order ID = Freshsales deal ID. Lead.stage etc. follow the primary deal by
- *    DB trigger. Agent Outreach and Old Pipeline deals are not guest deals → no ERP deal (B6).
+ *    DB trigger. Agent Outreach deals are not guest deals → no ERP deal (B6). Old Pipeline (the
+ *    pre-2025 board) only brings its Won / Lost over, as history: flagged neverUpload so no ad feed
+ *    ever sends them (Roy, 1 Dec 2026: "history won dan lost bisa dimasukkan juga"). A Won / Lost
+ *    deal without a contact that is older than the board window becomes a deal with no person (no
+ *    stub lead cluttering Leads); the board shows the Freshsales deal name for it.
  *  - Dual-write: an ERP deal the deal maker opened for the same person within 30 min of the
  *    Freshsales deal (compatible trip type) is linked to it instead of getting a twin.
  *  - Stage names are the same on both sides (Sales Pipeline); older pipelines map by meaning.
- *  - Owner = an open deal's owner (else the contact owner); for Won/Lost the contact owner (else
- *    the deal owner). Philippe is passed over (Roy's call); no ERP user (Helena) → none.
- *  - Except: a lead a Sales rep is actively chatting with keeps that rep as owner (lead and its
- *    open deals) — src/lib/lead-chat-owner.ts.
- *  - A lead's WhatsApp / Instagram chats follow its owner (chat owner = lead owner).
+ *  - Owners mirror Freshsales exactly (Roy, 1 Dec 2026: "samakan dengan freshsales dan freshchat"):
+ *    lead = an open deal's owner (else the contact owner); for Won/Lost the contact owner (else the
+ *    deal owner). Deal = its own Freshsales deal owner. Guest = contact owner. Every Freshsales user
+ *    maps to an ERP user via FreshsalesUser.userId (Helena and Philippe the sales rep have their own
+ *    no-login ERP accounts — not Philippe the cruise director).
+ *  - Chats copied from Freshchat follow the Freshchat assignee (src/lib/lead-chat-owner.ts); the
+ *    ERP's own chats (no Freshchat copy) follow their lead's owner unless that owner is inactive.
  *  - No notifications are sent; owner moves are logged as MANUAL assignments.
  */
 import type { LeadLostReason, LeadStage, Prisma, PrismaClient, TripType, WhatsappBrand } from '@prisma/client'
@@ -35,9 +41,12 @@ import {
   DEAL_DETAIL_INCLUDE, FreshsalesClient, contactRow, dealDetailRow, dealIndexRow, linkContacts, retryDb,
   syncContactConversations, syncContactTimeline, upsertActivity, upsertContactRows,
 } from './freshsales-archive'
-import { OWNER_EMAIL_OVERRIDE, chatOwnersByLead } from './lead-chat-owner'
+import { OWNER_EMAIL_OVERRIDE } from './lead-chat-owner'
+import { inactiveSalesUserIds, unavailableSalesUsers } from './sales-availability'
 import { CONVERSATION_STAGES } from './lead-pipeline'
 import { yachtFromFreshsales } from './deal-product-interest'
+import { formatDealName } from './deal-name'
+import { sendPushToUser } from './push'
 
 type Json = Record<string, any>
 type Log = (m: string) => void
@@ -45,12 +54,17 @@ type Log = (m: string) => void
 export const AGENT_PIPELINE = 'Agent Outreach Pipeline'
 // Freshsales pipelines that are not guest deals (handover: Old Pipeline 13000016199, Agent Outreach 113000000045)
 export const NON_GUEST_PIPELINES = /^(agent outreach pipeline|old pipeline)$/i
+// Pre-2025 pipeline: Won / Lost come over as history only (open deals there stay out)
+export const OLD_PIPELINE = /^old pipeline$/i
 /** Lead.source of the stub person row of a Freshsales deal that has no contact (pre-Deal model: also
  *  every 2nd+ deal card; those are retired now that a person can hold many Deals). */
 export const DEAL_CARD_SOURCE = 'FRESHSALES_DEAL'
 // Won/Lost cards stay on the Sales Pipeline board this long (matches CLOSED_LOOKBACK_DAYS there)
 const BOARD_CLOSED_DAYS = 90
 const DAY_MS = 86400000
+// A deal this young whose owner Freshsales changes is a fresh enquiry the ERP's own round-robin
+// handed to someone else first — the Freshsales owner gets the "new enquiry" notice instead.
+const HANDOFF_NOTICE_MS = DAY_MS
 
 const STAGE_MAP: Record<string, LeadStage> = {
   'new enquiry': 'NEW', 'new': 'NEW',
@@ -78,7 +92,6 @@ const LOST_MAP: Record<string, LeadLostReason> = {
   'no response': 'NO_RESPONSE',
 }
 // FS user email → ERP user email where they differ (Efrinda logs into Freshsales as indah@)
-const SKIP_OWNER = /philippe/i
 
 // ─── small helpers ──────────────────────────────────────────────────────────
 
@@ -152,7 +165,7 @@ type LeadRow = Prisma.LeadGetPayload<{ select: typeof LEAD_SELECT }>
 const DEAL_SELECT = {
   id: true, freshsalesDealId: true, orderId: true, leadId: true, customerId: true, brand: true, tripType: true, productInterest: true, stage: true, stageUpdatedAt: true,
   lostReason: true, lostNote: true, amount: true, currency: true, travelStartDate: true, travelEndDate: true, guestCount: true,
-  ownerId: true, createdAt: true, deletedAt: true, channel: true, paymentStatus: true,
+  ownerId: true, createdAt: true, deletedAt: true, channel: true, paymentStatus: true, neverUpload: true,
   bookingType: true, enquiryChannel: true, enquiryTripType: true, amountUsd: true, fxRate: true,
 } satisfies Prisma.DealSelect
 // Marketing classification is only filled in where the ERP deal has none — sales may have set it.
@@ -192,17 +205,15 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     db.deal.findMany({ select: DEAL_SELECT }),
     loadDealFixes(db),
   ]))
-  // Leads a Sales rep is chatting with: that rep is the owner, whatever Freshsales says
-  const chatOwners = await retryDb(db, () => chatOwnersByLead(db))
-
   const name = (kind: string, id?: string | null) => (id ? lookups.find(l => l.kind === kind && l.fsId === id)?.name ?? null : null)
   const stageOf = new Map(lookups.filter(l => l.kind === 'DEAL_STAGE').map(l => [l.fsId, l]))
   const pipelineName = new Map(lookups.filter(l => l.kind === 'DEAL_PIPELINE').map(l => [l.fsId, l.name]))
   const isOpen = (d: ArchiveDeal) => ((stageOf.get(d.stageFsId ?? '')?.extra as Json | null)?.forecast_type ?? 'Open') === 'Open'
-  // Agent Outreach and Old Pipeline deals are not guest deals (parity B6) — no ERP deal, and they
-  // don't decide a contact's owner.
-  const guestDeals = allDeals.filter(d => !NON_GUEST_PIPELINES.test(pipelineName.get(d.pipelineFsId ?? '') ?? ''))
-  inc('FS deals skipped (Agent Outreach / Old Pipeline)', allDeals.length - guestDeals.length)
+  // Agent Outreach deals are not guest deals (parity B6) — no ERP deal. Old Pipeline: only its Won /
+  // Lost, as history (never uploaded to ads); its open deals stay out.
+  const isOldPipeline = (d: ArchiveDeal) => OLD_PIPELINE.test(pipelineName.get(d.pipelineFsId ?? '') ?? '')
+  const guestDeals = allDeals.filter(d => !NON_GUEST_PIPELINES.test(pipelineName.get(d.pipelineFsId ?? '') ?? '') || (isOldPipeline(d) && !isOpen(d)))
+  inc('FS deals skipped (Agent Outreach / open Old Pipeline)', allDeals.length - guestDeals.length)
   // Test deals (Abel, Ursula Wastian, "Test" …) are never migrated; an ERP deal already made for one
   // is retired below like any other ineligible deal (marketing audit 2026-11-24, src/lib/deal-quality.ts).
   const contactNameById = new Map(contacts.map(c => [c.id, c.name]))
@@ -246,16 +257,22 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     }
   }
 
-  // FS owner → ERP user id; undefined = leave the ERP owner alone (Philippe)
+  // FS owner → ERP user id (null = no ERP user)
   const userByEmail = new Map(users.map(u => [u.email.toLowerCase(), u.id]))
   const userIds = new Set(users.map(u => u.id))
   const ownerMap = new Map<string, string | null | undefined>()
   for (const u of fsUsers) {
-    if (SKIP_OWNER.test(u.name ?? '')) { ownerMap.set(u.id, undefined); continue }
     const em = (u.email ?? '').toLowerCase()
     ownerMap.set(u.id, (u.userId && userIds.has(u.userId) ? u.userId : null) ?? userByEmail.get(OWNER_EMAIL_OVERRIDE[em] ?? em) ?? null)
   }
   const erpOwner = (fsOwner: string | null | undefined): string | null | undefined => (fsOwner ? (ownerMap.has(fsOwner) ? ownerMap.get(fsOwner) : null) : null)
+  // Inactive sales reps (deactivated in Freshsales — Helena, Dwi — or on the ERP's inactive list —
+  // Philippe Benoist) only fill an empty owner: a lead / deal / guest the ERP already gave to a sales
+  // rep keeps that rep (Roy, 1 Dec 2026: "yang udah ada salesownernya meskipun punya helena biarin,
+  // yg belum ada aja").
+  const inactiveOwners = await inactiveSalesUserIds(db)
+  const keepsCurrent = (current: string | null | undefined, wanted: string | null | undefined) =>
+    !!current && !!wanted && current !== wanted && inactiveOwners.has(wanted)
 
   const fsEmails = (c: (typeof contacts)[number]) => {
     const r = c.raw as Json | null
@@ -324,8 +341,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
 
   const visibleOnBoard = (d: ArchiveDeal) => isOpen(d) || +(d.stageUpdatedAt ?? d.closedDate ?? 0) >= Date.now() - BOARD_CLOSED_DAYS * DAY_MS
   // Open deal → its sales rep, else the contact owner. Won/Lost → the contact owner (who handles
-  // the person now), else the deal owner. Philippe (undefined) is passed over; if nobody usable
-  // is left and Philippe was one of them, the ERP owner is left alone.
+  // the person now), else the deal owner.
   const pickOwner = (d: ArchiveDeal | null, contactOwner: string | null | undefined): string | null | undefined => {
     const dealOwner = d?.ownerFsId ? erpOwner(d.ownerFsId) : null
     const order = d && isOpen(d) ? [dealOwner, contactOwner] : [contactOwner, dealOwner]
@@ -333,10 +349,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
   }
   // Queue the fields of `want` that differ from `lead` (person data only — deal data lives on Deal)
   const diffLead = (lead: LeadRow, want: Partial<LeadRow>, fsContactId: string) => {
-    if (chatOwners.has(lead.id)) {
-      if ('ownerId' in want && want.ownerId !== chatOwners.get(lead.id)) inc('lead owner: kept (rep who chats)')
-      want = { ...want, ownerId: chatOwners.get(lead.id) }
-    }
+    if (keepsCurrent(lead.ownerId, want.ownerId)) { want = { ...want }; delete want.ownerId; inc('lead owner: kept (FS owner deactivated)') }
     const data: Prisma.LeadUncheckedUpdateInput = {}
     const fields: Record<string, [unknown, unknown]> = {}
     for (const [k, v] of Object.entries(want) as [keyof LeadRow, unknown][]) {
@@ -415,7 +428,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     }
     if (cust) {
       custOfContact.set(c.id, cust.id)
-      if (contactOwner !== undefined && (cust.ownerId ?? null) !== (contactOwner ?? null)) {
+      if (contactOwner !== undefined && (cust.ownerId ?? null) !== (contactOwner ?? null) && !keepsCurrent(cust.ownerId, contactOwner)) {
         cdata.ownerId = contactOwner
         inc(!cust.ownerId ? 'guest owner: filled' : !contactOwner ? 'guest owner: cleared' : 'guest owner: changed')
       }
@@ -460,17 +473,24 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
       for (let i = 0; i < ownerMoves.length; i += 1000) {
         await retryDb(db, () => db.leadAssignmentLog.createMany({ data: ownerMoves.slice(i, i + 1000).map(m => ({ leadId: m.leadId, fromUserId: m.from, toUserId: m.to, reason: 'MANUAL' as const })) }))
       }
-      // Chats follow their lead's owner
-      const byOwner = new Map<string | null, string[]>()
-      for (const m of ownerMoves) byOwner.set(m.to, [...(byOwner.get(m.to) ?? []), m.leadId])
+      // The ERP's own chats follow their lead's owner. Chats copied from Freshchat follow the
+      // Freshchat assignee instead (syncChatAssigneesFromFreshchat), and nobody gets moved to an
+      // inactive owner (Helena) — they couldn't open the chat.
+      const mirrored = await retryDb(db, () => db.freshchatConversation.findMany({ where: { erpThreadId: { not: null } }, select: { erpThreadKind: true, erpThreadId: true } }))
+      const mirroredWa = mirrored.filter(m => m.erpThreadKind === 'whatsapp').map(m => m.erpThreadId!)
+      const mirroredIg = mirrored.filter(m => m.erpThreadKind === 'instagram').map(m => m.erpThreadId!)
+      const targets = [...new Set(ownerMoves.map(m => m.to).filter((x): x is string => !!x))]
+      const gone = new Set([...await unavailableSalesUsers(db, targets)].filter(([, why]) => why === 'inactive' || why === 'user not found').map(([id]) => id))
+      const byOwner = new Map<string, string[]>()
+      for (const m of ownerMoves) if (m.to && !gone.has(m.to)) byOwner.set(m.to, [...(byOwner.get(m.to) ?? []), m.leadId])
       for (const [to, ids] of byOwner) {
         for (let i = 0; i < ids.length; i += 1000) {
           const leadId = { in: ids.slice(i, i + 1000) }
           // spelled out: NOT(assignedToId = x) would skip unassigned (NULL) chats
-          const differs = to ? { OR: [{ assignedToId: null }, { assignedToId: { not: to } }] } : { assignedToId: { not: null } }
+          const differs = { OR: [{ assignedToId: null }, { assignedToId: { not: to } }] }
           const [wa, ig] = await retryDb(db, () => Promise.all([
-            db.whatsappConversation.updateMany({ where: { leadId, ...differs }, data: { assignedToId: to } }),
-            db.instagramConversation.updateMany({ where: { leadId, ...differs }, data: { assignedToId: to } }),
+            db.whatsappConversation.updateMany({ where: { leadId, id: { notIn: mirroredWa }, ...differs }, data: { assignedToId: to } }),
+            db.instagramConversation.updateMany({ where: { leadId, id: { notIn: mirroredIg }, ...differs }, data: { assignedToId: to } }),
           ]))
           inc('chats reassigned', wa.count + ig.count)
         }
@@ -494,6 +514,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
 
   const dealCreates: Prisma.DealCreateManyInput[] = []
   const dealUpdates: { id: string; data: Prisma.DealUncheckedUpdateInput }[] = []
+  const ownerHandoffs: { dealId: string; from: string | null; to: string }[] = []
   const stubCreates: { lead: Prisma.LeadCreateManyInput; deal: Prisma.DealCreateManyInput }[] = []
   const eligibleIds = new Set(deals.map(d => d.id))
 
@@ -503,6 +524,8 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     if (!stage) inc(`unmapped FS stage "${sn}"`)
     const want: DealWant = { freshsalesDealId: d.id, orderId: d.id, deletedAt: null, brand: dealBrandFromFs(d) }
     if (leadId) want.leadId = leadId
+    // Old Pipeline history is never sent to Google / Meta
+    if (isOldPipeline(d)) want.neverUpload = true
     if (stage) {
       want.stage = stage
       want.stageUpdatedAt = (stage === 'CLOSED_WON' ? fixes.get(d.id)?.wonAt : null) ?? d.stageUpdatedAt ?? d.closedDate ?? d.fsCreatedAt ?? null
@@ -532,13 +555,13 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     // Product Interest "PC / S2" → yacht "Samara II" (the PC / OT half is tripType above)
     const yacht = yachtFromFreshsales(String(((d.customFields ?? {}) as Json).cf_product_interest ?? ''))
     if (yacht) want.productInterest = yacht
-    let owner = pickOwner(d, contactOwner)
-    // The rep who chats with this person keeps the open deal (same rule as the lead owner)
-    if (leadId && isOpen(d) && chatOwners.has(leadId)) owner = chatOwners.get(leadId)
+    // Same sales rep as the Freshsales deal itself (open or closed)
+    const owner = erpOwner(d.ownerFsId)
     if (owner !== undefined) want.ownerId = owner
     return want
   }
   const diffDeal = (cur: DealRow, want: DealWant) => {
+    if (keepsCurrent(cur.ownerId, want.ownerId)) { want = { ...want }; delete want.ownerId; inc('deal owner: kept (FS owner deactivated)') }
     // Chat activity the ERP sees (incl. replies sent from Freshchat, src/lib/freshchat-mirror.ts)
     // moves open deals along the conversation stages before sales drag the card in Freshsales.
     // Freshsales may move a deal forward or out of those stages, but never back to an earlier
@@ -562,7 +585,13 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
       data[k] = v
       fields[k] = [c ?? null, v ?? null]
     }
-    if ('ownerId' in data) data.ownerAssignedAt = now
+    if ('ownerId' in data) {
+      data.ownerAssignedAt = now
+      const stage = (data.stage ?? cur.stage) as string | null
+      if (data.ownerId && !cur.deletedAt && stage !== 'CLOSED_WON' && stage !== 'CLOSED_LOST' && +cur.createdAt >= +now - HANDOFF_NOTICE_MS) {
+        ownerHandoffs.push({ dealId: cur.id, from: cur.ownerId, to: data.ownerId as string })
+      }
+    }
     if (!Object.keys(fields).length) { inc('deal: already in sync'); return }
     if ('stage' in fields) inc(`deal stage → ${data.stage}`)
     for (const k of ['leadId', 'ownerId', 'amount', 'lostReason', 'travelStartDate', 'guestCount', 'tripType', 'productInterest', 'brand', 'freshsalesDealId', 'deletedAt', 'paymentStatus']) if (k in fields) inc(`deal field: ${k}`)
@@ -592,8 +621,15 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     }
 
     if (!holder) {
-      // A deal with no contact: needs an owner (else it's form spam) and to be on the board
-      if (!lead && (!visibleOnBoard(d) || !want.ownerId)) { inc('deal: skipped (no contact, no owner / off the board)'); continue }
+      // A deal with no contact needs an owner (else it's form spam)
+      if (!lead && !want.ownerId) { inc('deal: skipped (no contact, no owner)'); continue }
+      // Won / Lost history off the board: a deal with no person, no stub lead
+      if (!lead && !visibleOnBoard(d)) {
+        dealCreates.push({ ...(want as Prisma.DealCreateManyInput), channel: 'FRESHSALES', ...(d.fsCreatedAt ? { createdAt: d.fsCreatedAt } : {}) })
+        changes.push({ kind: 'deal', action: 'create', id: '', fsContactId: '', name: d.name, fields: { stage: [null, want.stage], owner: [null, want.ownerId] } })
+        inc('deal: created (Won/Lost history, no contact)')
+        continue
+      }
       if (!lead) {
         const stubId = `fsdeal_${d.id}`
         stubCreates.push({
@@ -638,6 +674,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     await retryDb(db, () => db.$transaction([asFreshsales(), ...chunk.map(u => db.deal.update({ where: { id: u.id }, data: u.data, select: { id: true } }))]))
     if (i % 2000 === 0 && i) log(`  deals updated ${i}/${dealUpdates.length}`)
   }
+  if (ownerHandoffs.length) inc('fresh enquiry handed to its Freshsales owner (notified)', await notifyOwnerHandoffs(db, ownerHandoffs, log))
   inc('stage history rows imported from Freshsales timeline', await importFreshsalesStageHistory(db))
   await linkContacts(db)
   // Per-deal ad attribution (src/lib/deal-attribution.ts) for deals this sync made, or closed (their
@@ -651,6 +688,56 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
   if (ids.length) inc('deal ad attribution refreshed', ids.length)
   log('reconcile: written')
   return { counts, changes }
+}
+
+/**
+ * The deal maker notifies whoever the ERP's round-robin picked the moment a form/chat comes in;
+ * Freshsales runs its own assignment and the sync then moves the deal to the Freshsales owner
+ * (minutes later). Without this the Freshsales owner never hears of the enquiry and the first
+ * pick keeps a notice for a deal that isn't theirs (Roy 2026-12-01: Joana Aurélio → Wiwin in
+ * Freshsales, notice went to Efrinda). New owner: "new enquiry" notice + push; previous owner:
+ * told it moved. Inactive owners (Helena) get nothing — they never open the ERP.
+ */
+async function notifyOwnerHandoffs(db: PrismaClient, handoffs: { dealId: string; from: string | null; to: string }[], log: Log): Promise<number> {
+  const gone = new Set([...await unavailableSalesUsers(db, [...new Set(handoffs.map(h => h.to))])]
+    .filter(([, why]) => why === 'inactive' || why === 'user not found').map(([id]) => id))
+  const live = handoffs.filter(h => !gone.has(h.to))
+  if (!live.length) return 0
+  const deals = await retryDb(db, () => db.deal.findMany({
+    where: { id: { in: live.map(h => h.dealId) } },
+    select: {
+      id: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true,
+      lead: { select: { name: true } }, customer: { select: { name: true } },
+      notes: { where: { kind: 'ENQUIRY' }, orderBy: { createdAt: 'desc' }, take: 1, select: { body: true } },
+    },
+  }))
+  const byId = new Map(deals.map(d => [d.id, d]))
+  const users = new Map((await retryDb(db, () => db.user.findMany({ where: { id: { in: [...new Set(live.flatMap(h => [h.to, h.from ?? '']))] } }, select: { id: true, name: true } }))).map(u => [u.id, u.name]))
+  let sent = 0
+  for (const h of live) {
+    const d = byId.get(h.dealId)
+    if (!d) continue
+    const label = formatDealName({
+      tripType: d.tripType, yacht: d.productInterest, startDate: d.travelStartDate, endDate: d.travelEndDate,
+      guestName: d.lead?.name ?? d.customer?.name,
+    })
+    const title = `New enquiry: ${label}`.slice(0, 300)
+    const enquiry = d.notes[0]?.body.replace(/^New enquiry via /, 'via ') ?? null
+    const body = (enquiry ?? 'Assigned to you in Freshsales').slice(0, 1000)
+    try {
+      await db.notification.create({ data: { userId: h.to, type: 'LEAD_ASSIGNED', title, body } })
+      await sendPushToUser(db, h.to, { title, body, url: '/' }).catch(() => {})
+      if (h.from && h.from !== h.to) {
+        await db.notification.create({
+          data: { userId: h.from, type: 'LEAD_REASSIGNED', title: `Enquiry moved: ${label}`.slice(0, 300), body: `Assigned to ${users.get(h.to) ?? 'another sales rep'} in Freshsales — no action needed from you.` },
+        })
+      }
+      sent++
+    } catch (e) {
+      log(`  owner handoff notice failed for deal ${h.dealId}: ${e}`)
+    }
+  }
+  return sent
 }
 
 /**

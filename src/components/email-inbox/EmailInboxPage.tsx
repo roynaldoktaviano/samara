@@ -7,7 +7,7 @@ import { uploadToR2 } from '@/lib/r2-client'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Image as ImageIcon, FileText, Inbox,
-  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Film, Plus,
+  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Film, Plus, PanelRight,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { isHttpUrl } from '@/lib/url-safety'
 import { formatDate } from '@/lib/format'
 import EmailComposer, { SignaturePreview, EMAIL_BODY_CLASSES, type ComposerValue } from './EmailComposer'
+import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
 
 const ACCENT = 'var(--info)'
 const EMPTY_DRAFT: ComposerValue = { html: '', text: '', isEmpty: true }
@@ -48,6 +49,8 @@ interface Message {
 }
 interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'attachmentUrls'> {
   messages: Message[]
+  // Lead with the sender's address (src/lib/email-inbox-lead.ts), edited in the panel beside the thread
+  leadId: string | null
 }
 type Folder = 'inbox' | 'unread' | 'starred' | 'sent'
 type Sort = 'newest' | 'oldest'
@@ -157,6 +160,18 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   const [compose, setCompose] = useState<{ open: boolean; key: number; initial?: ComposeInitial }>({ open: false, key: 0 })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [replyOpen, setReplyOpen] = useState(false)
+  // Lead panel on the right, as beside WA/IG chats (same remembered open/closed pref). Below lg it
+  // covers the screen (the list + thread leave no room for it), so it starts closed there.
+  const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
+  const [panelOpen, setPanelOpen] = useState(() => {
+    if (isNarrow()) return false
+    try { return localStorage.getItem(CHAT_LEAD_PANEL_KEY) !== '0' } catch { return true }
+  })
+  function togglePanel(open: boolean) {
+    setPanelOpen(open)
+    if (isNarrow()) return
+    try { localStorage.setItem(CHAT_LEAD_PANEL_KEY, open ? '1' : '0') } catch { /* storage blocked */ }
+  }
   const { data: session } = useSession()
   const myName = session?.user?.name ?? session?.user?.email ?? 'Me'
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -174,19 +189,45 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     setLoading(false)
   }, [])
 
+  // A refresh for a thread the rep has since navigated away from must not land on screen.
+  const activeIdRef = useRef<string | null>(null)
+  activeIdRef.current = activeId
   const loadDetail = useCallback(async (id: string) => {
     const res = await fetch(`/api/email-inbox/conversations/${id}`)
-    if (res.ok) setDetail(await res.json())
+    if (!res.ok) return
+    const data = await res.json()
+    if (activeIdRef.current === id) setDetail(data)
   }, [])
 
   useEffect(() => { loadConversations() }, [loadConversations])
+  // Realtime: page.tsx re-dispatches the server's 'chat' SSE topic as 'chat-changed' the moment
+  // an email lands (src/app/api/webhooks/email-inbox/route.ts) — list and open thread refresh
+  // within ~1s. Bursts are coalesced; the slow polls are only a net for a dropped SSE connection.
   useEffect(() => {
-    const t = setInterval(loadConversations, 15000)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        loadConversations()
+        if (activeIdRef.current) loadDetail(activeIdRef.current)
+      }, 200)
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    window.addEventListener('chat-changed', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('chat-changed', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [loadConversations, loadDetail])
+  useEffect(() => {
+    const t = setInterval(loadConversations, 30000)
     return () => clearInterval(t)
   }, [loadConversations])
   useEffect(() => {
     if (!activeId) return
-    const t = setInterval(() => loadDetail(activeId), 8000)
+    const t = setInterval(() => loadDetail(activeId), 30000)
     return () => clearInterval(t)
   }, [activeId, loadDetail])
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight }) }, [detail?.messages.length])
@@ -215,6 +256,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     if (isMobile() && !activeId) window.history.pushState({ emailThread: true }, '')
     if (c.id !== activeId) { setExpanded(new Set()); setReplyOpen(false); replyFiles.reset() }
     setActiveId(c.id)
+    activeIdRef.current = c.id
     setDetailLoading(true)
     setDetail(null)
     await loadDetail(c.id)
@@ -435,6 +477,11 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                   <Star className={`size-[18px] ${detail.starred ? 'fill-[#f4b400] text-[#f4b400]' : ''}`} />
                 </Button>
               )}
+              {!panelOpen && (
+                <Button type="button" variant="ghost" size="icon" onClick={() => togglePanel(true)} title="Show lead" aria-label="Show lead" className={iconBtn}>
+                  <PanelRight className="size-[18px]" />
+                </Button>
+              )}
             </div>
 
             <div ref={scrollRef} className="flex-1 overflow-y-auto">
@@ -508,6 +555,26 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
           </>
         )}
       </div>
+
+      {/* ── Lead panel ── */}
+      {activeId && panelOpen && (
+        <aside className="fixed inset-0 z-40 lg:static lg:z-auto w-full lg:w-80 shrink-0 lg:border-l bg-card flex flex-col min-h-0">
+          <div className="px-4 h-14 border-b flex items-center justify-between shrink-0">
+            <p className="text-sm font-semibold">Lead</p>
+            <Button type="button" variant="ghost" size="icon" onClick={() => togglePanel(false)} title="Hide panel" aria-label="Hide panel" className={`-mr-2 ${iconBtn}`}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4">
+            {detail && detail.id === activeId ? (
+              <ChatLeadSection channel="email" conversationId={detail.id} leadId={detail.leadId} assignedToId={detail.assignedTo?.id ?? null}
+                onChanged={() => { loadDetail(detail.id); loadConversations() }} />
+            ) : (
+              <div className="flex justify-center pt-8"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+            )}
+          </div>
+        </aside>
+      )}
 
       <ComposeDialog open={compose.open} resetKey={compose.key} initial={compose.initial}
         onOpenChange={open => setCompose(prev => ({ ...prev, open }))}
@@ -586,6 +653,12 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+/** Plain-text bodies from template mails (Freshsales automations etc.) arrive as runs of blank /
+ *  &nbsp;-only lines; collapse them so already-stored messages don't render mostly as gaps. */
+function tidyBlankLines(s: string) {
+  return s.replace(/ /g, ' ').split(/\r?\n/).map(l => l.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 /** One message in the thread — collapsed to a one-line snippet, click to expand. */
 function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
   m: Message
@@ -645,7 +718,7 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
         <div className="text-sm overflow-x-auto">
           {m.bodyHtml
             ? <div className={`break-words ${EMAIL_BODY_CLASSES}`} dangerouslySetInnerHTML={{ __html: m.bodyHtml }} />
-            : m.body && <p className="whitespace-pre-wrap break-words leading-relaxed">{m.body}</p>}
+            : m.body && <p className="whitespace-pre-wrap break-words leading-relaxed">{tidyBlankLines(m.body)}</p>}
         </div>
         {/* Server-rendered by renderEmailSignatureHtml at send time (all values escaped) */}
         {m.signatureHtml && <div className="overflow-x-auto" dangerouslySetInnerHTML={{ __html: m.signatureHtml }} />}

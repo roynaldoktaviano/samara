@@ -94,7 +94,7 @@ WITH base AS (
   SELECT s.id, s.cur,
     CASE
       WHEN s.manual IS NOT NULL THEN s.manual
-      WHEN split_part(s.source, '_', 1) IN ('WHATSAPP', 'INSTAGRAM', 'MESSENGER') THEN split_part(s.source, '_', 1)
+      WHEN split_part(s.source, '_', 1) IN ('WHATSAPP', 'INSTAGRAM', 'MESSENGER', 'EMAIL') THEN split_part(s.source, '_', 1)
       -- The ERP's own form inquiries are direct evidence, so they beat Freshsales' tags.
       WHEN s.meta THEN 'INSTANT_FORM'
       WHEN s.cf7 THEN 'WEBSITE_FORM'

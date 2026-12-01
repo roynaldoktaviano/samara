@@ -454,7 +454,7 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
         <WhatsAppThread key={selected.id} conversationId={selected.id} onConversationUpdate={load} salesUsers={salesUsers}
           onOpenBooking={onOpenBooking} onOpenChat={id => setSelected({ channel: 'whatsapp', id })} onBack={closeThread} />
       ) : (
-        <InstagramThread key={selected.id} conversationId={selected.id} onConversationUpdate={load} onBack={closeThread} />
+        <InstagramThread key={selected.id} conversationId={selected.id} onConversationUpdate={load} salesUsers={salesUsers} onBack={closeThread} />
       )}
     </div>
   )

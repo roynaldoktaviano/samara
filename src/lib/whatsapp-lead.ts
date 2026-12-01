@@ -1,5 +1,6 @@
 import type { LeadAssignmentReason, Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
+import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { sendPushToUser } from '@/lib/push'
 import { recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { findChatLeadByName } from '@/lib/lead-name-match'
@@ -40,7 +41,8 @@ export async function recordLeadOwner(db: PrismaClient, leadId: string, toUserId
 
 // Chat owner = lead owner when a chat gets linked to a Lead: a Lead that already has an
 // owner pulls the chat to that owner (the rep already working this person keeps them);
-// an unowned Lead takes the chat's holder.
+// an unowned Lead takes the chat's holder. An inactive owner (resigned / deactivated in
+// Freshsales, e.g. Helena) can't open the chat, so it stays with whoever the pool gave it to.
 async function reconcileOwnership(db: PrismaClient, conversationId: string, leadId: string): Promise<void> {
   const [lead, conv] = await Promise.all([
     db.lead.findUnique({ where: { id: leadId }, select: { ownerId: true } }),
@@ -48,6 +50,7 @@ async function reconcileOwnership(db: PrismaClient, conversationId: string, lead
   ])
   if (!lead || !conv) return
   if (lead.ownerId && lead.ownerId !== conv.assignedToId) {
+    if (conv.assignedToId && !(await isSalesUserStillEmployed(db, lead.ownerId))) return
     await db.whatsappConversation.update({ where: { id: conversationId }, data: { assignedToId: lead.ownerId } })
   } else if (!lead.ownerId && conv.assignedToId) {
     await recordLeadOwner(db, leadId, conv.assignedToId, 'AUTO_DISTRIBUTION')

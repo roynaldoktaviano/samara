@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { chatRole } from '@/lib/role-utils'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { getDb } from '@/lib/get-db'
+import { emitTenantEvent } from '@/lib/realtime-bus'
+import { sendPushToUser } from '@/lib/push'
+import { setLeadOwner } from '@/lib/whatsapp-lead'
+import { chatLink, chatPushUrl } from '@/lib/chat-link'
+
+// Instagram/Messenger counterpart of /api/whatsapp/conversations/[id]/assign.
+//   ADMIN: `{ assignedToId: <SALES user id> }` to (re)assign, `{ assignedToId: null }` to release.
+//   SALES: `{ assignedToId: <own id> }` only, and only while the chat is unassigned (claim).
+// Chat owner = lead owner: a linked Lead (and its other chats) moves with the chat.
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await getServerSession(authOptions)
+  const role = chatRole((session?.user as { role?: string })?.role)
+  if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { id } = await params
+  const { assignedToId } = await req.json() as { assignedToId?: string | null }
+  const db = await getDb(session)
+
+  const conversation = await db.instagramConversation.findUnique({
+    where: { id }, select: { id: true, platform: true, displayName: true, igUsername: true, assignedToId: true, leadId: true },
+  })
+  if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+  if (role === 'SALES') {
+    if (assignedToId !== session.user.id) return NextResponse.json({ error: 'Sales can only claim a chat for themselves' }, { status: 403 })
+    const { count } = await db.instagramConversation.updateMany({ where: { id, assignedToId: null }, data: { assignedToId: session.user.id } })
+    if (count === 0 && conversation.assignedToId !== session.user.id) {
+      return NextResponse.json({ error: 'This chat is already handled by another sales rep' }, { status: 409 })
+    }
+    if (conversation.leadId) await setLeadOwner(db, conversation.leadId, session.user.id, 'CLAIM', true).catch(() => {})
+    emitTenantEvent(session.user.tenantId, 'chat')
+    return NextResponse.json({ ok: true })
+  }
+
+  if (assignedToId !== null) {
+    if (typeof assignedToId !== 'string') return NextResponse.json({ error: 'assignedToId is required' }, { status: 400 })
+    const target = await db.user.findFirst({ where: { id: assignedToId, role: 'SALES' }, select: { id: true } })
+    if (!target) return NextResponse.json({ error: 'Selected user is not a sales rep' }, { status: 400 })
+  }
+
+  await db.instagramConversation.update({ where: { id }, data: { assignedToId } })
+  if (conversation.leadId) await setLeadOwner(db, conversation.leadId, assignedToId, 'MANUAL').catch(() => {})
+  emitTenantEvent(session.user.tenantId, 'chat')
+
+  if (assignedToId && assignedToId !== conversation.assignedToId && assignedToId !== session.user.id) {
+    const channel = conversation.platform === 'MESSENGER' ? 'Messenger' : 'Instagram'
+    const who = conversation.displayName || (conversation.igUsername ? `@${conversation.igUsername}` : `${channel} user`)
+    const title = `${channel} chat assigned to you: ${who}`
+    const body = `Assigned by ${session.user.name ?? session.user.email ?? 'Admin'}`
+    db.notification.create({ data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink('instagram', id) } }).catch(() => {})
+    sendPushToUser(db, assignedToId, { title, body, url: chatPushUrl('instagram', id) }).catch(() => {})
+  }
+
+  return NextResponse.json({ ok: true })
+}

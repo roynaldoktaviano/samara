@@ -13,6 +13,8 @@ import { CONSENT_BANNER_REGIONS, isEeaUkChNationality, isRealGrant, manualConsen
 //   INV_PC / INV_OT  deal reaches Send Invoice 1 — deal amount + currency. Only that stage: a deal
 //                    that goes Booking Confirmation → Won without an invoice stage gets no INV row (Roy, 23 Nov)
 //   BOOKING          deal first reaches Send Booking Confirmation or later — booking value
+//   QL_PC / QL_OT    sales ticked "Qualified lead" on the deal (chat lead panel, Deal.qualifiedLeadAt) — the
+//                    kind of lead we want more of, Won or Lost; same value as AC (Roy, 1 Dec 2026)
 //   Conversion time = the DealStageChange timestamp (parity C2). No trip type → "Stage unknown".
 // Never written (Exclusions tab): 1 consent denied anywhere · 2 deal on the never-upload list ·
 //   3 EU/EEA/UK/CH (nationality, consent region, phone prefix, email TLD) without a real banner grant ·
@@ -28,7 +30,7 @@ export const FEED_COLUMNS = [
   'Event_Source', 'IP_Address',
 ] as const
 export type FeedRow = Record<(typeof FEED_COLUMNS)[number], string | number>
-export type GoogleAction = 'AC_PC' | 'AC_OT' | 'INV_PC' | 'INV_OT' | 'BOOKING'
+export type GoogleAction = 'AC_PC' | 'AC_OT' | 'INV_PC' | 'INV_OT' | 'BOOKING' | 'QL_PC' | 'QL_OT'
 
 /** Conversion actions per brand account (Stage → Action tab). Otium / Mischief IDs: TBD (Jay). */
 export const GOOGLE_ACCOUNTS: Record<WhatsappBrand, { account: string; actions: Partial<Record<GoogleAction, string>> }> = {
@@ -129,13 +131,13 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
   const since = new Date(now.getTime() - FEED_WINDOW_MS)
   const deals = await db.deal.findMany({
     where: {
-      OR: [{ stageChanges: { some: { changedAt: { gte: since } } } }, { stageUpdatedAt: { gte: since } }],
+      OR: [{ stageChanges: { some: { changedAt: { gte: since } } } }, { stageUpdatedAt: { gte: since } }, { qualifiedLeadAt: { gte: since } }],
       // Only these deals (live Meta send right after a stage change — meta-capi.ts)
       ...(opts.dealIds && { id: { in: opts.dealIds } }),
     },
     select: {
       id: true, orderId: true, freshsalesDealId: true, brand: true, tripType: true, stage: true, stageUpdatedAt: true,
-      amount: true, currency: true, neverUpload: true, isTest: true, bookingType: true, deletedAt: true, leadId: true, customerId: true,
+      amount: true, currency: true, neverUpload: true, isTest: true, bookingType: true, deletedAt: true, leadId: true, customerId: true, qualifiedLeadAt: true,
       stageChanges: { select: { toStage: true, changedAt: true }, orderBy: { changedAt: 'asc' } },
       booking: { select: { totalPrice: true, currency: true, agentId: true } },
       lead: { select: { email: true, phoneE164: true, nationality: true, freshsalesContactId: true, adConsent: true } },
@@ -194,8 +196,8 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
       // Migrated deal without history: its current stage's timestamp.
       return !d.stageChanges.length && stages.includes(d.stage) && d.stageUpdatedAt ? d.stageUpdatedAt : null
     }
-    const acAt = firstAt(AC_STAGES), invAt = firstAt(INV_STAGES), bookAt = firstAt(BOOKING_STAGES)
-    if (!acAt && !invAt && !bookAt) continue
+    const acAt = firstAt(AC_STAGES), invAt = firstAt(INV_STAGES), bookAt = firstAt(BOOKING_STAGES), qlAt = d.qualifiedLeadAt
+    if (!acAt && !invAt && !bookAt && !qlAt) continue
 
     const person = d.lead ?? d.customer
     const email = d.lead?.email ?? d.customer?.email ?? null
@@ -267,6 +269,7 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
     const suffix = tt === 'PRIVATE_CHARTER' ? 'PC' : tt === 'OPEN_TRIP' ? 'OT' : null
     if (acAt) events.push({ action: suffix ? (`AC_${suffix}` as GoogleAction) : null, at: acAt, value: tt ? AC_DEFAULT_VALUE[tt] : null, currency: 'IDR', stageLabel: suffix ? `AC_${suffix}` : '' })
     if (invAt) events.push({ action: suffix ? (`INV_${suffix}` as GoogleAction) : null, at: invAt, value: d.amount, currency: d.currency, stageLabel: suffix ? `INV_${suffix}` : '' })
+    if (qlAt) events.push({ action: suffix ? (`QL_${suffix}` as GoogleAction) : null, at: qlAt, value: tt ? AC_DEFAULT_VALUE[tt] : null, currency: 'IDR', stageLabel: suffix ? `QL_${suffix}` : '' })
     if (bookAt) events.push({ action: 'BOOKING', at: bookAt, value: d.booking?.totalPrice ?? d.amount, currency: d.booking?.currency ?? d.currency, stageLabel: 'BOOKING' })
 
     for (const ev of events) {

@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { emailConversationScope } from '@/lib/email-inbox'
+import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -18,7 +19,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     include: { messages: { orderBy: { createdAt: 'asc' } }, assignedTo: { select: { id: true, name: true } } },
   })
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json(conversation)
+  // The thread's Lead (matched by the sender's address) for the lead panel beside it.
+  const leadId = await findEmailThreadLeadId(db, conversation.fromEmail, conversation.assignedToId).catch(() => null)
+  return NextResponse.json({ ...conversation, leadId })
 }
 
 // No body = mark as read; { starred: boolean } = star/unstar.

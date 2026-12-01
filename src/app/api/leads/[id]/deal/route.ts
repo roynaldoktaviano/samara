@@ -11,7 +11,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 
 // "Create deal" in the chat lead panel: opens a deal for this lead from the lead's own data (trip
 // type, yacht, dates, pax, amount) — used for chats that don't open one by themselves, e.g. a guest
-// who WhatsApps the number directly (src/lib/deal-chat.ts). Body: { channel: 'whatsapp' | 'instagram',
+// who WhatsApps the number directly (src/lib/deal-chat.ts). Body: { channel: 'whatsapp' | 'instagram' | 'email',
 // conversationId } — the chat decides the brand and the deal's channel.
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -26,7 +26,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const body = await request.json().catch(() => ({})) as { channel?: string; conversationId?: string }
     let brand: WhatsappBrand = 'SAMARA'
-    let channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'MANUAL' = 'MANUAL'
+    let channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'EMAIL' | 'MANUAL' = 'MANUAL'
     let whatsappConversationId: string | null = null
     if (body.channel === 'whatsapp' && body.conversationId) {
       const conv = await db.whatsappConversation.findFirst({ where: { id: body.conversationId, leadId: id }, select: { id: true, brand: true } })
@@ -39,6 +39,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (!conv) return NextResponse.json({ error: 'Chat not linked to this lead' }, { status: 400 })
       brand = conv.brand ?? 'SAMARA'
       channel = conv.platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM'
+    } else if (body.channel === 'email' && body.conversationId) {
+      // Email threads link their Lead by the sender's address (src/lib/email-inbox-lead.ts).
+      const conv = await db.emailInboxConversation.findUnique({ where: { id: body.conversationId }, select: { fromEmail: true } })
+      const linked = conv && await db.lead.count({ where: { id, email: { equals: conv.fromEmail, mode: 'insensitive' } } })
+      if (!linked) return NextResponse.json({ error: 'Email not linked to this lead' }, { status: 400 })
+      channel = 'EMAIL'
     }
 
     const r = await createDealFromLead(db, { leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id })

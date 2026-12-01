@@ -36,8 +36,11 @@ const TRIAGE_SHORT: Record<Exclude<WhatsappChatCategory, 'UNSORTED'>, string> = 
 const STAGNANT_HOURS = 24
 const UNOWNED = '__unowned__'
 
-type Channel = 'website' | 'whatsapp' | 'instagram' | 'manual'
-const CHANNEL_LABEL: Record<Channel, string> = { whatsapp: 'WhatsApp', website: 'Website form', instagram: 'Instagram / Messenger', manual: 'Manual' }
+type Channel = 'all' | 'website' | 'whatsapp' | 'instagram' | 'manual'
+const CHANNEL_LABEL: Record<Channel, string> = { all: 'All channels', whatsapp: 'WhatsApp', website: 'Website form', instagram: 'Instagram / Messenger', manual: 'Manual' }
+// Won / Lost period (API `closed`): last 90 days, one year, or everything back to 2020
+type ClosedPeriod = 'recent' | 'all' | string
+const closedPeriodLabel = (p: ClosedPeriod, days: number) => p === 'recent' ? `Last ${days} days` : p === 'all' ? 'All time' : p
 
 interface PipelineChat {
   id: string; brand: WhatsappBrand; lastMessageAt: string; lastMessagePreview: string | null; unreadCount: number
@@ -47,6 +50,8 @@ interface DealNote { id: string; kind: string; body: string; createdAt: string; 
 // One card = one DEAL (src/lib/deal-maker.ts); `id` is the deal id, `leadId` / `customerId` the person.
 interface PipelineLead {
   id: string; leadId: string | null; customerId: string | null; orderId: string | null; freshsalesDealId: string | null
+  // Freshsales deal name of a history deal with no person (Freshsales deal without contact)
+  fsDealName: string | null
   brand: WhatsappBrand; channel: string | null; notes: DealNote[]
   paymentStatus: DealPaymentStatus | null
   stageChanges: { id: string; fromStage: LeadStage | null; toStage: LeadStage; changedAt: string; source: string }[]
@@ -177,7 +182,17 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   const [columns, setColumns] = useState<Column[]>([])
   const [unsorted, setUnsorted] = useState<UnsortedChat[]>([])
   const [newLookbackDays, setNewLookbackDays] = useState(30)
-  const [loading, setLoading] = useState(true)
+  const [closedLookbackDays, setClosedLookbackDays] = useState(90)
+  const [closedPeriod, setClosedPeriod] = useState<ClosedPeriod>('recent')
+  const [closedYears, setClosedYears] = useState<number[]>([])
+  // Cards per column ("Load more" raises one column by a page) — only for the filters it was set
+  // under; any other filter starts every column back at one page
+  const [limitState, setLimitState] = useState<{ key: string; map: Partial<Record<LeadStage, number>> }>({ key: '', map: {} })
+  const [paging, setPaging] = useState({ size: 200, max: 2000 })
+  const [loadingMore, setLoadingMore] = useState<LeadStage | null>(null)
+  // Filters the board on screen was loaded for — a different filter shows the spinner until its
+  // data is in; "Load more" and the 20 s refresh refetch in place
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [channel, setChannel] = useState<Channel>('whatsapp')
   const [brand, setBrand] = useState<WhatsappBrand>('SAMARA')
   const brands = useTenantBrands()
@@ -204,23 +219,36 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
     return () => clearTimeout(t)
   }, [searchInput])
 
+  const filterKey = [channel, brand, owner, search, closedPeriod].join('|')
   const load = useCallback(async () => {
     const params = new URLSearchParams()
-    params.set('channel', channel)
+    if (channel !== 'all') params.set('channel', channel)
     params.set('brand', brand)
     if (isAdmin && owner !== 'all') params.set('ownerId', owner)
     if (search) params.set('q', search)
+    if (closedPeriod !== 'recent') params.set('closed', closedPeriod)
+    const limits = limitState.key === filterKey ? limitState.map : {}
+    for (const [stage, n] of Object.entries(limits)) params.set(`limit.${stage}`, String(n))
     const res = await fetch(`/api/sales-pipeline?${params}`)
     if (res.ok) {
       const data = await res.json()
       setColumns(data.columns)
       setUnsorted(data.unsorted)
       setNewLookbackDays(data.newLookbackDays)
+      setClosedLookbackDays(data.closedLookbackDays)
+      setClosedYears(data.closedYears ?? [])
+      if (data.pageSize) setPaging({ size: data.pageSize, max: data.maxPerColumn })
     }
-    setLoading(false)
-  }, [channel, brand, owner, search, isAdmin])
+    setLoadedKey(filterKey)
+    setLoadingMore(null)
+  }, [channel, brand, owner, search, isAdmin, closedPeriod, filterKey, limitState])
 
-  useEffect(() => { setLoading(true); load() }, [load])
+  const loadMore = (stage: LeadStage, shown: number) => {
+    setLoadingMore(stage)
+    setLimitState(s => ({ key: filterKey, map: { ...(s.key === filterKey ? s.map : {}), [stage]: Math.min(paging.max, shown + paging.size) } }))
+  }
+
+  useEffect(() => { load() }, [load])
   useEffect(() => {
     const t = setInterval(load, 20000)
     return () => clearInterval(t)
@@ -316,6 +344,29 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
     if (lead) changeStage(lead, stage)
   }
   const isClosed = (s: LeadStage) => s === 'CLOSED_WON' || s === 'CLOSED_LOST'
+  const cardTitle = (l: PipelineLead) => l.fsDealName ?? leadDealName(l)
+
+  // Won / Lost period picker — in both closed column headers (and the phone stage view)
+  const periodPicker = (className?: string) => (
+    <Select value={closedPeriod} onValueChange={setClosedPeriod}>
+      <SelectTrigger size="sm" aria-label="Won / Lost period"
+        className={cn('data-[size=sm]:h-5 gap-0.5 border-0 bg-transparent dark:bg-transparent px-1.5 py-0 text-[11px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:hover:bg-muted focus-visible:ring-1 [&_svg]:size-3', className)}>
+        <SelectValue>{closedPeriodLabel(closedPeriod, closedLookbackDays)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="recent">Last {closedLookbackDays} days</SelectItem>
+        {closedYears.map(y => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
+        <SelectItem value="all">All time</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+  // Column footer: "Load more" while the column holds more than it shows
+  const loadMoreButton = (stage: LeadStage, shown: number, total: number) => shown < total && shown < paging.max ? (
+    <Button type="button" variant="ghost" size="sm" className="w-full h-8 text-xs text-muted-foreground"
+      disabled={loadingMore === stage} onClick={() => loadMore(stage, shown)}>
+      {loadingMore === stage ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : `Load more (${(total - shown).toLocaleString('en-US')} left)`}
+    </Button>
+  ) : null
 
   // One deal card — shared by the desktop board columns and the phone single-stage list.
   const renderCard = (l: PipelineLead, stage: LeadStage) => {
@@ -336,7 +387,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                           overdue && 'border-destructive/40 bg-destructive/5',
                           dragId === l.id && 'opacity-50')}>
                         <div className="flex items-start justify-between gap-2">
-                          <p className={cn('text-sm font-medium leading-tight line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-primary')} title={leadDealName(l)}>{leadDealName(l)}</p>
+                          <p className={cn('text-sm font-medium leading-tight line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-primary')} title={cardTitle(l)}>{cardTitle(l)}</p>
                           <span className="flex items-center gap-1.5 shrink-0">
                             {unread > 0 && <span className="rounded-full px-1.5 text-[10px] font-semibold text-white" style={{ backgroundColor: WA_GREEN }}>{unread}</span>}
                             <ChannelIcons lead={l} />
@@ -375,7 +426,10 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                         </div>
                         {inConversation && chat?.lastMessagePreview && <p className="text-xs text-muted-foreground line-clamp-2">{chat.lastMessagePreview}</p>}
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span className="truncate">{isAdmin && l.owner ? (l.owner.name ?? l.owner.email) : (chat ? `Chat ${relTime(chat.lastMessageAt)}` : `Received ${relTime(l.createdAt)}`)}</span>
+                          <span className="truncate">{isAdmin && l.owner ? (l.owner.name ?? l.owner.email) : isClosed(stage) ? (l.owner?.name ?? '') : (chat ? `Chat ${relTime(chat.lastMessageAt)}` : `Received ${relTime(l.createdAt)}`)}</span>
+                          {isClosed(stage) && l.stageUpdatedAt && (
+                            <span className="shrink-0 tabular-nums" title={`${stage === 'CLOSED_WON' ? 'Won' : 'Lost'} on`}>{formatDate(l.stageUpdatedAt)}</span>
+                          )}
                           {waiting !== null && (
                             <span className={cn('flex items-center gap-0.5 font-medium shrink-0', waiting >= STAGNANT_HOURS ? 'text-destructive' : 'text-warning')}
                               title="Guest's last message has no reply yet">
@@ -476,7 +530,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
       )}
 
       {/* Board */}
-      {loading ? (
+      {loadedKey !== filterKey ? (
         <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       ) : (
         <>
@@ -511,10 +565,11 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
             const usdTotal = items.reduce((sum, l) => { const v = dealValue(l); return v && v.currency === 'USD' ? sum + v.amount : sum }, 0)
             return (
               <>
-                <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-                  <span>
-                    {col && col.total > items.length ? `${items.length} of ${col.total}` : items.length} deal{items.length === 1 ? '' : 's'}
+                <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1 min-w-0">
+                    {col && col.total > items.length ? `${items.length} of ${col.total.toLocaleString('en-US')}` : items.length} deal{items.length === 1 ? '' : 's'}
                     {mobileStage === 'NEW' && ` · last ${newLookbackDays} days`}
+                    {isClosed(mobileStage) && <>{' · '}{periodPicker('-ml-1 data-[size=sm]:h-7 text-xs')}</>}
                   </span>
                   {usdTotal > 0 && <span className="font-medium text-foreground tabular-nums">{money(usdTotal, 'USD')}</span>}
                 </div>
@@ -527,7 +582,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) stepStage(dx < 0 ? 1 : -1)
                   }}>
                   {items.map(l => renderCard(l, mobileStage))}
-                  {items.length === 0 && <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">No deals in this stage</p>}
+                  {items.length === 0 && <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">{isClosed(mobileStage) ? `No ${LEAD_STAGE_LABEL[mobileStage]} deals in this period` : 'No deals in this stage'}</p>}
+                  {loadMoreButton(mobileStage, items.length, col?.total ?? 0)}
                 </div>
               </>
             )
@@ -549,18 +605,23 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                 <div className="px-3 py-2.5 border-b space-y-0.5">
                   <div className="flex items-center justify-between">
                     <Badge className={`${LEAD_STAGE_COLOR[stage]} border-transparent`}>{LEAD_STAGE_LABEL[stage]}</Badge>
-                    <span className="text-xs text-muted-foreground">
-                      {col && col.total > items.length ? `${items.length} / ${col.total}` : items.length}
+                    <span className="text-xs text-muted-foreground tabular-nums" title={col && col.total > items.length ? `${items.length} shown of ${col.total}` : undefined}>
+                      {(col?.total ?? items.length).toLocaleString('en-US')}
                     </span>
                   </div>
-                  <p className="text-[10px] text-muted-foreground">
-                    {usdTotal > 0 ? money(usdTotal, 'USD') : '\u00a0'}
-                    {stage === 'NEW' && ` · last ${newLookbackDays} days`}
-                  </p>
+                  {/* Same height in every column, so the boards line up */}
+                  <div className="flex items-center justify-between gap-1 h-5">
+                    <span className="text-[10px] text-muted-foreground truncate">
+                      {usdTotal > 0 ? money(usdTotal, 'USD') : '\u00a0'}
+                      {stage === 'NEW' && ` · last ${newLookbackDays} days`}
+                    </span>
+                    {isClosed(stage) && periodPicker('-mr-1.5')}
+                  </div>
                 </div>
                 <div className="flex-1 overflow-y-auto p-2 space-y-2">
                   {items.map(l => renderCard(l, stage))}
-                  {items.length === 0 && <p className="text-xs text-muted-foreground text-center py-4">—</p>}
+                  {items.length === 0 && <p className="text-xs text-muted-foreground text-center py-4">{isClosed(stage) ? 'None in this period' : '—'}</p>}
+                  {loadMoreButton(stage, items.length, col?.total ?? 0)}
                 </div>
               </div>
             )
@@ -580,7 +641,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
               <div className="divide-y">
                 {/* Deal header — same name as on the card, the guest page and booking history */}
                 <div className="px-5 pt-5 pb-4 pr-12 space-y-2">
-                  <SheetTitle className="text-base font-semibold leading-snug text-primary break-words">{leadDealName(selected)}</SheetTitle>
+                  <SheetTitle className="text-base font-semibold leading-snug text-primary break-words">{cardTitle(selected)}</SheetTitle>
                   <p className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2">
                     <span>{WHATSAPP_BRAND_LABELS[selected.brand]}</span>
                     {selected.orderId && <span className="font-mono" title={selected.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>Order ID {selected.orderId}</span>}
@@ -793,7 +854,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
       <LeadEditSheet open={!!editLeadId} leadId={editLeadId} dealId={editDealId} onClose={() => { setEditLeadId(null); setEditDealId(null) }} onSaved={() => { setEditLeadId(null); setEditDealId(null); load() }} />
       <WonPaymentDialog
         open={!!wonTarget}
-        dealName={wonTarget ? leadDealName(wonTarget) : undefined}
+        dealName={wonTarget ? cardTitle(wonTarget) : undefined}
         amount={wonTarget?.tripAmount}
         currency={wonTarget?.tripAmountCurrency}
         busy={busy}

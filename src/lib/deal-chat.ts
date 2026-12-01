@@ -136,7 +136,7 @@ export type CreateDealResult = { ok: true; dealId: string; created: boolean } | 
 export async function createDealFromLead(db: PrismaClient, p: {
   leadId: string
   brand: WhatsappBrand
-  channel: Extract<DealChannel, 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'MANUAL'>
+  channel: Extract<DealChannel, 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'EMAIL' | 'MANUAL'>
   whatsappConversationId?: string | null
   /** Who pressed "Create deal" — null from a backfill script (the deal owner is then notified). */
   actingUserId: string | null

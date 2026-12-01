@@ -17,6 +17,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     where: { id },
     include: {
       lead: { select: { id: true, name: true, stage: true } },
+      assignedTo: { select: { id: true, name: true, email: true } },
       messages: {
         orderBy: { createdAt: 'asc' },
         include: { replyTo: { select: { id: true, body: true, direction: true, mediaType: true } } },

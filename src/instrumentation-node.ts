@@ -200,9 +200,9 @@ export async function startNodeInstrumentation() {
           const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
           await mirrorFreshchatToErpChats(db, { apply: true, log })
         }
-        // Lead owner = the Sales rep who actually chats (ERP only — Freshsales is never written)
-        const { reconcileChatOwners } = await import('@/lib/lead-chat-owner')
-        await reconcileChatOwners(db, log)
+        // Chats copied from Freshchat are held by their Freshchat assignee (ERP only — never written back)
+        const { syncChatAssigneesFromFreshchat } = await import('@/lib/lead-chat-owner')
+        await syncChatAssigneesFromFreshchat(db, log)
         // Re-derive each lead's source (Leads page tabs) now that new chats / details are in.
         const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
         const changed = await refreshLeadEntrySources(db)

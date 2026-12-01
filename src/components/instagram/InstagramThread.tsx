@@ -3,7 +3,13 @@
 import { ChatText } from '@/components/chat/ChatText'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { uploadToR2 } from '@/lib/r2-client'
-import { Loader2, Image as ImageIcon, Heart, Reply, X, ArrowLeft, AlertCircle, Clock, RotateCcw, PanelRight } from 'lucide-react'
+import { Loader2, Image as ImageIcon, Heart, Reply, X, ArrowLeft, AlertCircle, Clock, RotateCcw, PanelRight, UserPlus } from 'lucide-react'
+import { useSession } from 'next-auth/react'
+import { toast } from 'sonner'
+import { chatRole } from '@/lib/role-utils'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Button } from '@/components/ui/button'
+import type { SalesUserOption } from '@/components/whatsapp/WhatsAppThread'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { isHttpUrl } from '@/lib/url-safety'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
@@ -45,6 +51,7 @@ interface ConversationDetail {
   externalUserId: string | null
   ourAccountUsername: string | null
   assignedToId: string | null
+  assignedTo: { id: string; name: string | null; email: string } | null
   leadId: string | null
   lead: { id: string; name: string; stage: LeadStage } | null
   messages: Message[]
@@ -89,7 +96,17 @@ function quoteSnippet(q: QuotedMessage) {
  * (src/components/chat/UnifiedInbox.tsx) can drop it into its own right-hand pane next to a
  * shared conversation list, instead of Instagram needing its own separate screen.
  */
-export default function InstagramThread({ conversationId, onConversationUpdate, onBack }: { conversationId: string; onConversationUpdate: () => void; onBack?: () => void }) {
+const UNASSIGNED = '__unassigned__'
+
+export default function InstagramThread({ conversationId, onConversationUpdate, salesUsers = [], onBack }: {
+  conversationId: string; onConversationUpdate: () => void
+  // ADMIN only — the reps a chat can be assigned to from the header.
+  salesUsers?: SalesUserOption[]
+  onBack?: () => void
+}) {
+  const { data: session } = useSession()
+  const isAdmin = chatRole((session?.user as { role?: string })?.role) === 'ADMIN'
+  const [assigning, setAssigning] = useState(false)
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(true)
   const [draft, setDraft] = useState('')
@@ -133,6 +150,24 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
       if (res.ok) setDetail(await res.json())
     } catch { /* offline — keep what's on screen */ }
   }, [conversationId])
+
+  // ADMIN: assign/reassign/release. SALES: claim an unassigned chat for themselves.
+  async function assignTo(assignedToId: string | null) {
+    setAssigning(true)
+    try {
+      const res = await fetch(`/api/instagram/conversations/${conversationId}/assign`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assignedToId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(data?.error ?? 'Failed to update assignment'); return }
+      await loadDetail()
+      onConversationUpdate()
+    } catch {
+      toast.error('No connection — assignment not changed')
+    } finally {
+      setAssigning(false)
+    }
+  }
 
   // Lead panel on the right — open by default on desktop (remembered per browser, shared with
   // the WhatsApp thread); a full-screen overlay on a phone, so it starts closed there.
@@ -305,6 +340,22 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
             To: <span className="font-medium text-foreground">{detail.brand ? WHATSAPP_BRAND_LABELS[detail.brand] : `@${detail.ourAccountUsername}`}</span>
           </p>
         )}
+        {detail && isAdmin && (
+          <Select value={detail.assignedToId ?? UNASSIGNED} onValueChange={v => assignTo(v === UNASSIGNED ? null : v)} disabled={assigning}>
+            <SelectTrigger aria-label="Sales rep handling this chat" title="Sales rep handling this chat"
+              className={`h-8 w-36 md:w-48 shrink-0 text-xs ${detail.assignedToId ? '' : 'border-warning text-warning'}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={UNASSIGNED}>Unassigned</SelectItem>
+              {/* Keep the current holder selectable even if they've since lost the SALES role. */}
+              {detail.assignedTo && !salesUsers.some(u => u.id === detail.assignedToId) && (
+                <SelectItem value={detail.assignedTo.id}>{detail.assignedTo.name ?? detail.assignedTo.email}</SelectItem>
+              )}
+              {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
         {!panelOpen && (
           <button type="button" onClick={() => togglePanel(true)} title="Show lead" aria-label="Show lead"
             className="h-8 w-8 shrink-0 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -312,6 +363,15 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
           </button>
         )}
       </div>
+
+      {detail && !isAdmin && detail.assignedToId === null && (
+        <div className="px-5 py-2 bg-warning/10 border-b text-xs flex items-center justify-between gap-2 shrink-0">
+          <span className="text-warning">No sales rep is handling this chat yet. Take it to add it to your list (replying also takes it automatically).</span>
+          <Button size="sm" variant="outline" className="h-7 shrink-0" loading={assigning} onClick={() => session?.user?.id && assignTo(session.user.id)}>
+            {!assigning && <UserPlus className="size-3.5" />} Take chat
+          </Button>
+        </div>
+      )}
 
       <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-3 md:px-6 py-4 space-y-2.5">
         {detailLoading ? (

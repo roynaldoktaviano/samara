@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { BRAND_TAB, computeOfflineFeed, feedTime, type FeedCandidate, type GoogleAction } from '@/lib/ad-offline-feed'
-import { BRAND_SHEETS, sheetDealId, sheetOrderId, SHEET_BRANDS, type SheetBrand, type SheetSkip } from '@/lib/ad-offline-sheets'
+import { BRAND_SHEETS, fixedValueUsd, sheetDealId, sheetOrderId, SHEET_BRANDS, type SheetBrand, type SheetSkip } from '@/lib/ad-offline-sheets'
 import { usdRate } from '@/lib/deal-classify'
 import { logSheetSyncRun } from '@/lib/sheet-sync-log'
 
@@ -12,7 +12,8 @@ import { logSheetSyncRun } from '@/lib/sheet-sync-log'
 //   AC              AC          brand's fixed AC value (BRAND_SHEETS.acValueUsd) Order ID of the AC row in the Google sheet
 //   Invoice         Invoice     invoice amount                                   Order ID of the INV row
 //   Booking won     Purchase    booking amount                                   bare deal ID (= Google Booking sheet)
-//   Qualified Lost  QualifiedLead — LATER, waits for clean lost-reason data
+//   Qualified lead  QualifiedLead  brand's fixed AC value                        Order ID of the QL row ({brand}-{dealID}-{PC|OT}-QL)
+//                   — sales ticked "Qualified lead" in the chat lead panel (Deal.qualifiedLeadAt), Won or Lost (Roy, 1 Dec 2026)
 //   action_source "system_generated", currency "USD", custom_data: event_source "crm", lead_event_source
 //   "Samara Yachting ERP", brand, product (PC / OT), stage (AC_PC, INV_OT, …). Dataset = the deal's brand.
 //
@@ -37,6 +38,8 @@ export const META_EVENT_NAME: Record<GoogleAction, string> = {
   INV_PC: 'Invoice',
   INV_OT: 'Invoice',
   BOOKING: 'Purchase',
+  QL_PC: 'QualifiedLead',
+  QL_OT: 'QualifiedLead',
 }
 
 /** Dataset (pixel) per brand — the brand is decided by the dataset the event is posted to. META_CAPI_PIXEL_<BRAND> overrides. */
@@ -57,6 +60,9 @@ export interface MetaConversion {
   eventName: string
   /** = the Google sheet Order ID (AC / INV: {brand}-{dealID}-{PC|OT}-{AC|INV}; Booking: bare deal ID) */
   eventId: string
+  /** custom_data.order_id — the bare deal ID (Freshsales format, sheetDealId), the same for every event
+   *  of one deal (AC / Invoice / Purchase), so Meta sees one order per deal. Dedup stays on eventId. */
+  orderId: string
   dealId: string
   product: 'PC' | 'OT' | null
   at: Date
@@ -86,16 +92,15 @@ async function metaConversions(db: PrismaClient, candidates: FeedCandidate[], br
     if (m.eea) { skipped.push({ orderId, action: c.action, reason: 'EU/EEA/UK/CH guest — never sent to Meta' }); continue }
     if (!(m.fbc || m.fbp || m.leadId || m.em || m.ph)) { skipped.push({ orderId, action: c.action, reason: 'No Meta identifier (only Google click IDs)' }); continue }
     if (now.getTime() - c.conversionTime.getTime() > CAPI_MAX_AGE_MS) { skipped.push({ orderId, action: c.action, reason: 'Older than 7 days (Meta rejects it)' }); continue }
-    let valueUsd: number
-    if (c.action === 'AC_PC' || c.action === 'AC_OT') valueUsd = cfg.acValueUsd[c.action]
-    else {
+    let valueUsd = fixedValueUsd(cfg, c.action)
+    if (valueUsd == null) {
       const v = Number(c.row.Conversion_Value), cur = String(c.row.Conversion_Currency || 'USD').toUpperCase()
       const rate = await rateOf(cur)
       if (!(v > 0) || rate == null) { skipped.push({ orderId, action: c.action, reason: rate == null ? `No USD rate for ${cur}` : 'No amount' }); continue }
       valueUsd = v * rate
     }
     events.push({
-      brand, stage: c.action, eventName: META_EVENT_NAME[c.action], eventId: orderId, dealId: c.dealId, product: c.tripSuffix,
+      brand, stage: c.action, eventName: META_EVENT_NAME[c.action], eventId: orderId, orderId: sheetDealId(c.orderId)!, dealId: c.dealId, product: c.tripSuffix,
       at: c.conversionTime, valueUsd: round2(valueUsd), ids: m, userAgent: String(c.row.User_Agent ?? ''),
     })
   }
@@ -118,19 +123,19 @@ export function metaCapiEvent(e: MetaConversion) {
       ...(e.userAgent && { client_user_agent: e.userAgent }),
     },
     custom_data: {
-      value: e.valueUsd, currency: 'USD', order_id: e.eventId,
+      value: e.valueUsd, currency: 'USD', order_id: e.orderId,
       event_source: 'crm', lead_event_source: LEAD_EVENT_SOURCE,
       brand: BRAND_TAB[e.brand] ?? e.brand, ...(e.product && { product: e.product }), stage: e.stage,
     },
   }
 }
 
-export const META_CAPI_COLUMNS = ['dataset', 'brand', 'event_name', 'event_time', 'event_id', 'stage', 'product', 'value', 'currency', 'em', 'ph', 'fbc', 'fbp', 'lead_id'] as const
+export const META_CAPI_COLUMNS = ['dataset', 'brand', 'event_name', 'event_time', 'event_id', 'order_id', 'stage', 'product', 'value', 'currency', 'em', 'ph', 'fbc', 'fbp', 'lead_id'] as const
 /** Flat preview row (offline-feed sheet "Meta (draft)" tab / CSV). */
 export function metaCapiRow(e: MetaConversion): Record<(typeof META_CAPI_COLUMNS)[number], string | number> {
   return {
     dataset: metaDatasetId(e.brand) ?? '', brand: BRAND_TAB[e.brand] ?? e.brand, event_name: e.eventName, event_time: feedTime(e.at),
-    event_id: e.eventId, stage: e.stage, product: e.product ?? '', value: e.valueUsd, currency: 'USD',
+    event_id: e.eventId, order_id: e.orderId, stage: e.stage, product: e.product ?? '', value: e.valueUsd, currency: 'USD',
     em: e.ids.em, ph: e.ids.ph, fbc: e.ids.fbc, fbp: e.ids.fbp, lead_id: e.ids.leadId,
   }
 }
@@ -147,12 +152,12 @@ export async function buildMetaCapiEvents(db: PrismaClient, brands: readonly str
   return { events, skipped }
 }
 
-/** Deals whose stage changed in the last `windowMs` (history row or migrated deal's stageUpdatedAt). */
+/** Deals whose stage changed (history row or migrated deal's stageUpdatedAt) or that were ticked Qualified lead in the last `windowMs`. */
 export async function recentlyChangedDealIds(db: PrismaClient, windowMs: number) {
   const since = new Date(Date.now() - windowMs)
   const [changes, deals] = await Promise.all([
     db.dealStageChange.findMany({ where: { createdAt: { gte: since } }, select: { dealId: true }, distinct: ['dealId'] }),
-    db.deal.findMany({ where: { stageUpdatedAt: { gte: since } }, select: { id: true } }),
+    db.deal.findMany({ where: { OR: [{ stageUpdatedAt: { gte: since } }, { qualifiedLeadAt: { gte: since } }] }, select: { id: true } }),
   ])
   return [...new Set([...changes.map(c => c.dealId), ...deals.map(d => d.id)])]
 }

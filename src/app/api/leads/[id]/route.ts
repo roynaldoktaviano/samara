@@ -48,6 +48,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       select: {
         id: true, orderId: true, brand: true, tripType: true, productInterest: true, stage: true, stageUpdatedAt: true, amount: true, currency: true,
         travelStartDate: true, travelEndDate: true, guestCount: true, channel: true, createdAt: true, lostReason: true, isTest: true, bookingType: true, enquiryChannel: true, enquiryTripType: true,
+        qualifiedLeadAt: true,
         owner: { select: { id: true, name: true } }, booking: { select: { id: true, bookingCode: true } },
       },
     })
@@ -70,7 +71,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       travelStartDate: d.travelStartDate ?? lead.travelStartDate, travelEndDate: d.travelEndDate ?? lead.travelEndDate,
       destination: lead.destination, booking: d.booking?.id && lead.booking?.id === d.booking.id ? lead.booking : null,
     }) }))
-    return NextResponse.json({ ...lead, ...overlay, dealName: leadDealName({ ...lead, ...overlay }), guestId, deals: named, dealId: focus?.id ?? null, hasOpenDeal: !!openDeal, dealIsTest: explicit ? explicit.isTest : null })
+    return NextResponse.json({ ...lead, ...overlay, dealName: leadDealName({ ...lead, ...overlay }), guestId, deals: named, dealId: focus?.id ?? null, dealQualifiedAt: focus?.qualifiedLeadAt ?? null, hasOpenDeal: !!openDeal, dealIsTest: explicit ? explicit.isTest : null })
   } catch (error) {
     console.error('Error fetching lead:', error)
     return NextResponse.json({ error: 'Failed to fetch lead' }, { status: 500 })

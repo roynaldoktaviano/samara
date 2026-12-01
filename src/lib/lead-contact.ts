@@ -1,5 +1,6 @@
 import type { LeadContactChannel, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { recordLeadOwner } from '@/lib/whatsapp-lead'
+import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { findChatLeadByName } from '@/lib/lead-name-match'
 
 // Every chat that reaches us becomes (or joins) a Lead, and each time that person contacts us
@@ -54,7 +55,8 @@ export async function ensureLeadForMetaDm(db: PrismaClient, conversationId: stri
     if (count === 0) return { leadId: (await db.instagramConversation.findUnique({ where: { id: conversationId }, select: { leadId: true } }))?.leadId ?? null, created: false }
     // Joined by name — remember the handle so this account matches by @handle from now on.
     if (handle) await db.lead.updateMany({ where: { id: existing.id, instagram: null }, data: { instagram: handle } })
-    if (existing.ownerId && existing.ownerId !== conv.assignedToId) {
+    // An inactive owner (resigned / deactivated in Freshsales, e.g. Helena) can't open the DM → it stays put
+    if (existing.ownerId && existing.ownerId !== conv.assignedToId && (!conv.assignedToId || await isSalesUserStillEmployed(db, existing.ownerId))) {
       await db.instagramConversation.update({ where: { id: conversationId }, data: { assignedToId: existing.ownerId } })
     } else if (!existing.ownerId && conv.assignedToId) {
       await recordLeadOwner(db, existing.id, conv.assignedToId, 'AUTO_DISTRIBUTION')

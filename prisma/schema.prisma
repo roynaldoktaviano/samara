@@ -571,6 +571,11 @@ model Deal {
   // Test / dummy deal (Abel, Ursula Wastian, "Test" …): left out of every report and every Google /
   // Meta upload. src/lib/deal-quality.ts
   isTest           Boolean             @default(false)
+  // Sales ticked "Qualified lead" (chat lead panel) — the kind of lead we want more of, Won or Lost.
+  // Sent once as QL_PC / QL_OT to Google (offline sheets) and QualifiedLead to Meta CAPI
+  // (src/lib/ad-offline-feed.ts). Null = not ticked.
+  qualifiedLeadAt   DateTime?
+  qualifiedLeadById String?
   // Direct / Agent / Repeat — detected when the deal is made (src/lib/deal-quality.ts
   // detectBookingType), sales can change it. Agent revenue is left out of ad ROAS.
   bookingType      DealBookingType?
@@ -2281,6 +2286,9 @@ model Notification {
   orderId         String?
   requestId       String?
   legalDocumentId String?
+  // Chat this notice is about — "whatsapp:<id>" | "instagram:<id>" | "email:<id>" (src/lib/chat-link.ts);
+  // clicking the bell row / toast / OS push opens that conversation.
+  link            String?
   isRead          Boolean          @default(false)
   createdAt       DateTime         @default(now())
   payment         Payment?         @relation(fields: [paymentId], references: [id], onDelete: SetNull)

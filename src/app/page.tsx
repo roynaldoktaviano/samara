@@ -11,6 +11,7 @@ import { getTenantBranding } from '@/lib/tenant-branding'
 import { formatRelative } from '@/lib/format'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
+import { parseChatLink } from '@/lib/chat-link'
 import { SidebarProvider, Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarHeader, SidebarFooter, SidebarTrigger } from '@/components/ui/sidebar'
 import { Anchor, Calendar, LogOut, ChevronDown, Ship, UserCog, CreditCard, Bell, CheckCheck, Clock, CheckCircle2, XCircle, Briefcase, Tag, Shield, TrendingUp, TrendingDown, Building2, UserPen, Eye, EyeOff, ShoppingCart, ClipboardList, Boxes, ArrowRightLeft, Package, MapPin, IdCard, Wallet, Banknote, Compass, Send, LayoutTemplate, UserPlus, Globe, Image, FileText, MessageCircle, Mail, Receipt, Percent, PackagePlus, CalendarCheck, CalendarOff, HandCoins } from 'lucide-react'
 import { chatRole, roleMatches } from '@/lib/role-utils'
@@ -192,6 +193,7 @@ interface Notification {
   orderId: string | null
   requestId: string | null
   legalDocumentId: string | null
+  link: string | null
   createdAt: string
 }
 
@@ -312,8 +314,12 @@ export default function Home() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const { trigger: triggerTransition } = usePageTransition()
+  // Tapping a chat push on a phone/desktop lands on /?open=<link> (public/sw.js) — read once
+  // here so the first render already shows that conversation.
+  const [openParam] = useState(() => typeof window === 'undefined' ? null : parseChatLink(new URLSearchParams(window.location.search).get('open')))
   const [currentView, setCurrentView] = useState<View>(() => {
     if (typeof window === 'undefined') return 'calendar'
+    if (openParam) return openParam.channel === 'email' ? 'chat-email' : 'chat-inbox'
     return (localStorage.getItem('lastView') as View | null) ?? 'calendar'
   })
   // Remembers the last section visited so a browser refresh lands back where the
@@ -326,9 +332,34 @@ export default function Home() {
   // Set when an email row is clicked in the "All Chats" unified inbox — WhatsApp/Instagram
   // open inline in that same screen, but Email is still its own separate page (deliberately
   // not chat-bubble UI), so this tells it which conversation to auto-open once it mounts.
-  const [emailDeepLinkId, setEmailDeepLinkId] = useState<string | null>(null)
-  const [whatsappDeepLinkId, setWhatsappDeepLinkId] = useState<string | null>(null)
-  const [instagramDeepLinkId, setInstagramDeepLinkId] = useState<string | null>(null)
+  const [emailDeepLinkId, setEmailDeepLinkId] = useState<string | null>(openParam?.channel === 'email' ? openParam.id : null)
+  const [whatsappDeepLinkId, setWhatsappDeepLinkId] = useState<string | null>(openParam?.channel === 'whatsapp' ? openParam.id : null)
+  const [instagramDeepLinkId, setInstagramDeepLinkId] = useState<string | null>(openParam?.channel === 'instagram' ? openParam.id : null)
+  // Bumped on every notification-driven chat open: the inbox screens only read their deep-link
+  // prop on mount, so re-keying them makes a click work even while that screen is already open.
+  const [chatNavKey, setChatNavKey] = useState(0)
+  // Opens the conversation a notice points at (Notification.link / `?open=` from an OS push).
+  const openChatLink = useCallback((link: string | null | undefined) => {
+    const target = parseChatLink(link)
+    if (!target) return false
+    if (target.channel === 'email') {
+      setEmailDeepLinkId(target.id)
+      setCurrentView('chat-email')
+    } else {
+      setWhatsappDeepLinkId(target.channel === 'whatsapp' ? target.id : null)
+      setInstagramDeepLinkId(target.channel === 'instagram' ? target.id : null)
+      setCurrentView('chat-inbox')
+    }
+    setChatNavKey(k => k + 1)
+    return true
+  }, [])
+  // `?open=` was consumed by the initial state above — drop it so a refresh doesn't reopen it.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has('open')) return
+    url.searchParams.delete('open')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+  }, [])
   // Lets Item by Location's "click PO number" deep-link into a specific PO's
   // detail view on the Purchase Orders page — there's no URL routing between
   // top-level views in this app, so this is the plain state-lifting equivalent.
@@ -359,7 +390,7 @@ export default function Home() {
   const [bellShake, setBellShake] = useState(false)
   const notifRef    = useRef<HTMLDivElement>(null)
   const userMenuRef = useRef<HTMLDivElement>(null)
-  const prevUnread  = useRef(-1) // -1 = not yet initialised
+  const seenNotifIds = useRef<Set<string> | null>(null) // null = not yet initialised
 
   const fetchNotifications = useCallback(async () => {
     try {
@@ -368,29 +399,29 @@ export default function Home() {
       const data: Notification[] = await res.json()
       setNotifications(data)
 
-      const newCount = data.filter(n => !n.isRead).length
-
-      // Only fire sound + toast when truly new notifications arrive (not on first load)
-      if (prevUnread.current >= 0 && newCount > prevUnread.current) {
+      // "New" = an unread id we haven't seen before — NOT a rise in the unread count: the API
+      // returns only the newest 50, so anyone sitting on 50+ unread (most Sales reps) would
+      // never see the count rise and so never get the toast/chime. Nothing fires on first load.
+      const newOnes = seenNotifIds.current ? data.filter(n => !n.isRead && !seenNotifIds.current!.has(n.id)) : []
+      seenNotifIds.current = new Set(data.map(n => n.id))
+      if (newOnes.length) {
         playChime()
         setBellShake(true)
         setTimeout(() => setBellShake(false), 700)
 
         // Show a toast for each new unread notification
-        const newOnes = data.filter(n => !n.isRead).slice(0, newCount - prevUnread.current)
         newOnes.slice(0, 3).forEach(n => {
           if (n.type === 'PAYMENT_CONFIRMED')          toast.success(n.title, { description: n.body })
           else if (n.type === 'PAYMENT_REJECTED')      toast.error(n.title,   { description: n.body })
           else if (n.type === 'DEPOSIT_DUE_H0')        toast.error(n.title,   { description: n.body })
           else if (n.type === 'DEPOSIT_DUE_H1')        toast.warning(n.title, { description: n.body })
           else if (n.type === 'PR_VERIFY_REMINDER')    toast.warning(n.title, { description: n.body })
+          else if (parseChatLink(n.link))             toast.info(n.title, { description: n.body, action: { label: 'Open', onClick: () => { fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x)); openChatLink(n.link) } } })
           else                                          toast.info(n.title,    { description: n.body })
         })
       }
-
-      prevUnread.current = newCount
     } catch { /* silent */ }
-  }, [])
+  }, [openChatLink])
 
   const generateReminders = useCallback(async () => {
     try {
@@ -788,7 +819,9 @@ export default function Home() {
   const handleNotifClick = async (n: Notification) => {
     markOneRead(n.id)
     setNotifOpen(false)
-    if (n.type.startsWith('TASK_')) {
+    if (openChatLink(n.link)) {
+      // Chat notice (WhatsApp / Instagram / Messenger / Email) → straight into that conversation.
+    } else if (n.type.startsWith('TASK_')) {
       setCurrentView('my-works')
     } else if (n.type === 'RECRUITMENT_REQUESTED' || n.type === 'RECRUITMENT_USER_INTERVIEW_RESULT') {
       setCurrentView('hr-recruitment')
@@ -908,9 +941,9 @@ export default function Home() {
       case 'customers':    return <Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
       case 'leads':        return <Leads onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'calendar':     return <CalendarView />
-      case 'chat-inbox':   return <UnifiedInbox onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
+      case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
       case 'sales-pipeline': return <SalesPipeline onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
-      case 'chat-email':   return <EmailInboxPage initialConversationId={emailDeepLinkId ?? undefined} />
+      case 'chat-email':   return <EmailInboxPage key={chatNavKey} initialConversationId={emailDeepLinkId ?? undefined} />
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
       case 'chat-whatsapp-profile': return <WhatsappProfileSettings />

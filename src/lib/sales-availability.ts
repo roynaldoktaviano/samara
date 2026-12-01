@@ -4,9 +4,23 @@ import type { PrismaClient } from '@prisma/client'
 // skipped"; "inactive owner → round-robin fallback"). A sales rep is unavailable when:
 //  - their Leads Distribution "Away" switch is on (User.salesAway),
 //  - their employee record is inactive / resigned (Employee.isActive = false or resignedAt passed),
+//  - their Freshsales user is deactivated (e.g. Helena — an ERP account only so owners match Freshsales),
+//    or they're on the ERP's own inactive list (SystemSetting INACTIVE_SALES_KEY, e.g. Philippe Benoist
+//    the sales rep, still active in Freshsales — Roy, 1 Dec 2026),
 //  - they are on approved LEAVE or SICK leave today (WITA calendar day). WFH still counts as working.
 // A user with no employee record is treated as available (most sales logins have one, but the
 // rule must not lock out an account HR hasn't set up).
+
+export const INACTIVE_SALES_KEY = 'inactive_sales_user_ids'
+
+/** ERP users treated as gone sales reps: deactivated in Freshsales, or listed in INACTIVE_SALES_KEY (comma-separated user ids). */
+export async function inactiveSalesUserIds(db: PrismaClient): Promise<Set<string>> {
+  const [fs, setting] = await Promise.all([
+    db.freshsalesUser.findMany({ where: { isActive: false, userId: { not: null } }, select: { userId: true } }),
+    db.systemSetting.findUnique({ where: { key: INACTIVE_SALES_KEY }, select: { textValue: true } }),
+  ])
+  return new Set([...fs.map(f => f.userId!), ...(setting?.textValue ?? '').split(',').map(s => s.trim()).filter(Boolean)])
+}
 
 const WITA_OFFSET_MS = 8 * 60 * 60 * 1000
 
@@ -41,10 +55,11 @@ export async function unavailableSalesUsers(db: PrismaClient, userIds: string[],
   })
   const found = new Set(users.map(u => u.id))
   for (const id of ids) if (!found.has(id)) out.set(id, 'user not found')
+  const fsInactive = await inactiveSalesUserIds(db)
   for (const u of users) {
     const emp = u.employeeProfile
     // Inactive first: a resigned rep who left "Away" on must still read as gone (isSalesUserStillEmployed).
-    if (emp && (!emp.isActive || (emp.resignedAt && emp.resignedAt <= at))) { out.set(u.id, 'inactive'); continue }
+    if (fsInactive.has(u.id) || (emp && (!emp.isActive || (emp.resignedAt && emp.resignedAt <= at)))) { out.set(u.id, 'inactive'); continue }
     if (u.salesAway) { out.set(u.id, 'away'); continue }
     if (emp?.leaveRequests.length) out.set(u.id, 'on leave')
   }

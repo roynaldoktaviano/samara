@@ -12,6 +12,7 @@ import { ensureLeadForMetaDm, fillLeadContactFromText, isNewContactSession, reco
 import { runChatDealMaker } from '@/lib/deal-chat'
 import { recordLeadInbound, recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { IG_GRAPH, getIgLoginToken } from '@/lib/instagram-login'
+import { chatLink, chatPushUrl } from '@/lib/chat-link'
 
 // Facebook Messenger + Instagram Direct, both through the Messenger Platform (one Meta
 // App, each brand's Facebook Page with its linked Instagram account). Inbound events come
@@ -564,14 +565,14 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         const title = isNew ? `New ${label} DM: ${who}` : `${label}: ${who}`
         const notifBody = preview || 'New message'
         if (conversation.assignedToId && !isViewing(tenantId, conversation.assignedToId, conversation.id)) {
-          db.notification.create({ data: { userId: conversation.assignedToId, type: 'WHATSAPP_MESSAGE', title, body: notifBody } }).catch(() => {})
-          sendPushToUser(db, conversation.assignedToId, { title, body: notifBody, url: '/' }).catch(() => {})
+          db.notification.create({ data: { userId: conversation.assignedToId, type: 'WHATSAPP_MESSAGE', title, body: notifBody, link: chatLink('instagram', conversation.id) } }).catch(() => {})
+          sendPushToUser(db, conversation.assignedToId, { title, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})
         } else if (!conversation.assignedToId && isNew) {
           const unassignedTitle = `Unassigned ${label} DM: ${who}`
           db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).then(admins => {
             for (const a of admins) {
-              db.notification.create({ data: { userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody } }).catch(() => {})
-              sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: '/' }).catch(() => {})
+              db.notification.create({ data: { userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody, link: chatLink('instagram', conversation.id) } }).catch(() => {})
+              sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})
             }
           }).catch(() => {})
         }

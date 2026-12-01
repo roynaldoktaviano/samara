@@ -198,12 +198,15 @@ export async function syncUsers(db: PrismaClient, fs: FreshsalesClient) {
     const users: Json[] = data?.users ?? []
     const erp = await db.user.findMany({ select: { id: true, email: true } })
     const byEmail = new Map(erp.map(u => [u.email.toLowerCase(), u.id]))
+    // An ERP user already linked by hand is kept — e.g. Philippe the sales rep shares his Freshsales
+    // email with Philippe the cruise director but has his own ERP account (Roy, 1 Dec 2026).
+    const linked = new Map((await db.freshsalesUser.findMany({ where: { userId: { not: null } }, select: { id: true, userId: true } })).map(f => [f.id, f.userId]))
     for (const u of users) {
       const row = {
         name: str(u.display_name),
         email: str(u.email),
         isActive: u.is_active !== false,
-        userId: u.email ? byEmail.get(String(u.email).toLowerCase()) ?? null : null,
+        userId: linked.get(String(u.id)) ?? (u.email ? byEmail.get(String(u.email).toLowerCase()) ?? null : null),
       }
       await retryDb(db, () => db.freshsalesUser.upsert({ where: { id: String(u.id) }, create: { id: String(u.id), ...row }, update: row }))
     }

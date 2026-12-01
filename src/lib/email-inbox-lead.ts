@@ -1,0 +1,63 @@
+import type { PrismaClient } from '@prisma/client'
+import { recordLeadOwner } from '@/lib/whatsapp-lead'
+
+// An email thread has no leadId column — its Lead is the one with the sender's address
+// (the inbound webhook routes and moves pipeline stages by that same match, see
+// src/app/api/webhooks/email-inbox/route.ts). So changing the lead's email in the panel
+// unlinks it from this thread.
+
+/** The thread's Lead: same email, preferring one held by the thread's owner, else the newest. */
+export async function findEmailThreadLeadId(db: PrismaClient, fromEmail: string, assignedToId: string | null): Promise<string | null> {
+  const email = fromEmail.trim()
+  if (!email) return null
+  const where = { deletedAt: null, email: { equals: email, mode: 'insensitive' as const } }
+  const own = assignedToId
+    ? await db.lead.findFirst({ where: { ...where, ownerId: assignedToId }, orderBy: { updatedAt: 'desc' }, select: { id: true } })
+    : null
+  if (own) return own.id
+  const any = await db.lead.findFirst({ where, orderBy: { updatedAt: 'desc' }, select: { id: true } })
+  return any?.id ?? null
+}
+
+/**
+ * The email panel's "Create lead": reuses a Lead with the sender's address, otherwise makes one
+ * from the From name/address, owned by whoever holds the thread (as for WA/IG chats).
+ */
+export async function ensureLeadForEmailConversation(db: PrismaClient, conversationId: string): Promise<string | null> {
+  const conv = await db.emailInboxConversation.findUnique({
+    where: { id: conversationId },
+    select: { fromEmail: true, fromName: true, assignedToId: true },
+  })
+  if (!conv) return null
+
+  const existingId = await findEmailThreadLeadId(db, conv.fromEmail, conv.assignedToId)
+  if (existingId) {
+    const lead = await db.lead.findUnique({ where: { id: existingId }, select: { ownerId: true } })
+    if (lead && !lead.ownerId && conv.assignedToId) await recordLeadOwner(db, existingId, conv.assignedToId, 'AUTO_DISTRIBUTION')
+    return existingId
+  }
+
+  // "Rina Tan" → Rina / Tan; no display name → the address' local part ("rina.tan") as first name.
+  const displayName = conv.fromName?.trim().replace(/^["']|["']$/g, '') || null
+  const parts = displayName?.split(/\s+/) ?? []
+  const firstName = displayName ? parts[0] : conv.fromEmail.split('@')[0]
+  const lead = await db.lead.create({
+    data: {
+      name: displayName || conv.fromEmail,
+      firstName,
+      lastName: displayName && parts.length > 1 ? parts.slice(1).join(' ') : null,
+      email: conv.fromEmail.toLowerCase(),
+      source: 'EMAIL_SAMARA',
+      entrySource: 'EMAIL',
+      ownerId: conv.assignedToId,
+      ownerAssignedAt: conv.assignedToId ? new Date() : null,
+      stage: 'NEW',
+      stageUpdatedAt: new Date(),
+    },
+    select: { id: true },
+  })
+  if (conv.assignedToId) {
+    await db.leadAssignmentLog.create({ data: { leadId: lead.id, toUserId: conv.assignedToId, reason: 'AUTO_DISTRIBUTION' } })
+  }
+  return lead.id
+}

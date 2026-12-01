@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
 import { WON_CURRENCY_OPTIONS } from '@/components/leads/WonPaymentDialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useConfirm } from '@/components/ui/confirm-dialog'
@@ -27,7 +28,8 @@ export const CHAT_LEAD_PANEL_KEY = 'chat-lead-panel-open'
  * stage up top, the full Lead form below, saved with one button. No sheet to open: the rep
  * keeps the conversation and the lead side by side while they talk.
  *
- * A chat with no Lead yet gets one via POST /api/{whatsapp|instagram}/conversations/[id]/lead.
+ * A chat with no Lead yet gets one via POST /api/{whatsapp|instagram}/conversations/[id]/lead
+ * (email: /api/email-inbox/conversations/[id]/lead — an email thread's Lead is matched by address).
  * A lead with no open deal (an Instagram / Messenger DM, or a WhatsApp lead whose last deal is
  * closed — src/lib/deal-chat.ts) gets "Create deal": the deal is built from the lead's fields below and
  * its name is formatted from them (src/lib/deal-name.ts), never typed.
@@ -35,7 +37,7 @@ export const CHAT_LEAD_PANEL_KEY = 'chat-lead-panel-open'
  * without overwriting unsaved edits in the form.
  */
 export default function ChatLeadSection({ channel, conversationId, leadId, assignedToId, onChanged }: {
-  channel: 'whatsapp' | 'instagram'
+  channel: 'whatsapp' | 'instagram' | 'email'
   conversationId: string
   leadId: string | null | undefined
   assignedToId: string | null | undefined
@@ -55,6 +57,10 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   const [hasDeals, setHasDeals] = useState(false)
   const [hasOpenDeal, setHasOpenDeal] = useState(true)
   const [creatingDeal, setCreatingDeal] = useState(false)
+  // The deal shown (open, else newest — may be Won / Lost) and its "Qualified lead" tick (Deal.qualifiedLeadAt)
+  const [dealId, setDealId] = useState<string | null>(null)
+  const [qualifiedAt, setQualifiedAt] = useState<string | null>(null)
+  const [qualBusy, setQualBusy] = useState(false)
   const [form, setForm] = useState<LeadFormState>(LEAD_FORM_EMPTY)
   const [saved, setSaved] = useState<LeadFormState>(LEAD_FORM_EMPTY)
   const [loading, setLoading] = useState(false)
@@ -90,6 +96,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       setDealName(data.dealName ?? null)
       setHasDeals(Array.isArray(data.deals) && data.deals.length > 0)
       setHasOpenDeal(!!data.hasOpenDeal)
+      setDealId(data.dealId ?? null)
+      setQualifiedAt(data.dealQualifiedAt ?? null)
       const next = toLeadFormState(data)
       setSaved(next)
       // Never wipe what the rep is typing — a background refresh only fills a clean form.
@@ -102,7 +110,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   useEffect(() => {
     setLostPending(false)
     setWonPending(false)
-    if (!leadId) { setStage(null); setForm(LEAD_FORM_EMPTY); setSaved(LEAD_FORM_EMPTY); return }
+    if (!leadId) { setStage(null); setDealId(null); setQualifiedAt(null); setForm(LEAD_FORM_EMPTY); setSaved(LEAD_FORM_EMPTY); return }
     load(true)
   }, [leadId, load])
 
@@ -117,7 +125,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   async function createLead() {
     setCreating(true)
     try {
-      const res = await fetch(`/api/${channel}/conversations/${conversationId}/lead`, { method: 'POST' })
+      const base = channel === 'email' ? '/api/email-inbox' : `/api/${channel}`
+      const res = await fetch(`${base}/conversations/${conversationId}/lead`, { method: 'POST' })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || !body.leadId) { toast.error(body?.error ?? 'Could not create a lead for this chat'); return }
       toast.success('Lead created')
@@ -205,6 +214,23 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     }
   }
 
+  // Won or Lost, a lead like this is what we want more of — sent to Google (QL) and Meta (QualifiedLead).
+  async function setQualified(qualified: boolean) {
+    if (!leadId || !dealId) return
+    setQualBusy(true)
+    try {
+      const res = await fetch(`/api/leads/${leadId}/qualified`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, qualified }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(body?.error ?? 'Failed to update'); return }
+      setQualifiedAt(body.qualifiedLeadAt ?? null)
+      toast.success(qualified ? 'Marked as qualified lead' : 'Qualified lead removed')
+    } finally {
+      setQualBusy(false)
+    }
+  }
+
   async function moveStage(target: LeadStage, extra?: { lostReason: LeadLostReason; lostNote: string } | { paymentStatus: DealPaymentStatus; amount: number; currency: string }) {
     if (!leadId) return
     setStageBusy(true)
@@ -244,7 +270,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     return (
       <section className="space-y-2">
         <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"><UserRound className="h-3 w-3" /> Lead</h3>
-        <p className="text-xs text-muted-foreground">This chat isn&apos;t linked to a Lead yet.</p>
+        <p className="text-xs text-muted-foreground">{channel === 'email' ? 'No Lead with this email address yet.' : 'This chat isn\u2019t linked to a Lead yet.'}</p>
         {canEdit && (
           <Button size="sm" variant="outline" className="h-8 w-full text-xs" onClick={createLead} loading={creating}>
             {!creating && <UserPlus className="h-3.5 w-3.5" />} Create lead
@@ -255,7 +281,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   }
 
   if (noAccess) {
-    return <p className="text-xs text-muted-foreground">This chat&apos;s lead belongs to another sales rep.</p>
+    return <p className="text-xs text-muted-foreground">This {channel === 'email' ? 'email' : 'chat'}&apos;s lead belongs to another sales rep.</p>
   }
 
   if (loading) {
@@ -272,7 +298,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       {!hasOpenDeal && (
         <div className="rounded-md border border-dashed p-2.5 space-y-2">
           <p className="text-[11px] text-muted-foreground">
-            {hasDeals ? 'No open deal — the earlier one is closed.' : channel === 'whatsapp' ? 'No deal yet.' : 'No deal yet — this chat doesn\u2019t open one by itself.'}{' '}
+            {hasDeals ? 'No open deal — the earlier one is closed.' : channel === 'whatsapp' ? 'No deal yet.' : `No deal yet — ${channel === 'email' ? 'an email' : 'this chat'} doesn\u2019t open one by itself.`}{' '}
             Fill in trip type, yacht, dates and pax below, then create the deal. Its name is made from them.
           </p>
           {canEdit && (
@@ -340,6 +366,20 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
                 onClick={() => lostReason && moveStage('CLOSED_LOST', { lostReason, lostNote })}>Mark Lost</Button>
             </div>
           </div>
+        )}
+        {dealId && (
+          <label htmlFor={`ql-${conversationId}`} className="flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer has-disabled:cursor-default">
+            <Checkbox id={`ql-${conversationId}`} className="mt-0.5" checked={!!qualifiedAt} disabled={!canEdit || qualBusy}
+              onCheckedChange={v => setQualified(v === true)} />
+            <span className="min-w-0 space-y-0.5">
+              <span className="flex items-center gap-1.5 text-xs font-medium">Qualified lead {qualBusy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}</span>
+              <span className="block text-[11px] text-muted-foreground">
+                {qualifiedAt
+                  ? `Marked ${new Date(qualifiedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} — sent to Google & Meta Ads as a lead we want more of.`
+                  : 'The kind of lead we want, even if it ends Lost — sent to Google & Meta Ads.'}
+              </span>
+            </span>
+          </label>
         )}
       </div>
       )}
