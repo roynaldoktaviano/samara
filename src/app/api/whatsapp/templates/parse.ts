@@ -1,5 +1,4 @@
 import { countTemplateParams } from '@/lib/whatsapp-templates'
-import type { MetaTemplateContent, TemplateCategory } from '@/lib/whatsapp-template-meta'
 
 export interface TemplateInput { name: string; label: string; language: string; bodyText: string; paramLabels: string[] }
 
@@ -22,18 +21,4 @@ export function parseTemplateInput(body: Record<string, unknown>): TemplateInput
   while (paramLabels.length < paramCount) paramLabels.push(`Param {{${paramLabels.length + 1}}}`)
 
   return { name, label: label || name, language, bodyText, paramLabels }
-}
-
-/** Extra fields Meta needs when the template is created/edited from the ERP. */
-export function parseMetaContent(body: Record<string, unknown>, bodyText: string): MetaTemplateContent {
-  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-  const category = str(body.category).toUpperCase() as TemplateCategory
-  const examples = Array.isArray(body.bodyExamples) ? body.bodyExamples.map(v => (typeof v === 'string' ? v : '')) : []
-  return {
-    category,
-    headerText: str(body.headerText) || null,
-    bodyText,
-    footerText: str(body.footerText) || null,
-    bodyExamples: examples.slice(0, countTemplateParams(bodyText)),
-  }
 }

@@ -58,8 +58,7 @@ export const navigationItems: NavItem[] = [
   { id: 'chat-inbox',    label: 'Chat',           icon: MessageCircle, roles: ['ADMIN', 'SALES'],                      group: 'chat' },
   { id: 'chat-email',    label: 'Email',          icon: Mail,          roles: ['ADMIN', 'SALES'],                      group: 'chat' },
   { id: 'chat-whatsapp-distribution', label: 'Leads Distribution', icon: Shuffle, roles: ['ADMIN'], group: 'chat' },
-  // Marketing writes the templates and submits them to Meta from here (see canManageWhatsappTemplates).
-  { id: 'chat-whatsapp-templates', label: 'WhatsApp Templates', icon: FileText, roles: ['ADMIN', 'MARKETING'], group: 'chat' },
+  { id: 'chat-whatsapp-templates', label: 'WhatsApp Templates', icon: FileText, roles: ['ADMIN'], group: 'chat' },
   { id: 'chat-whatsapp-profile', label: 'WhatsApp Profile', icon: Store, roles: ['ADMIN'], group: 'chat' },
   { id: 'bookings',      label: 'Bookings',        icon: Calendar,   roles: ['ADMIN', 'SALES'],                         group: 'operations' },
   // Keep roles in sync with OPEN_TRIP_EDITOR_ROLES (src/lib/open-trip-access.ts) — the API gate.
