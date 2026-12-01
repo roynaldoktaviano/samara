@@ -1,21 +1,22 @@
 /**
- * Freshsales / Freshchat cutover (Roy, 1 Dec 2026: "putus sambungan antara ERP dan Freshsales,
- * aku mau migrasi ke ERP"). From this date the ERP is the sales system of record: nothing is
- * pulled from Freshsales or Freshchat any more, so ERP owners / stages / chats are never
- * overwritten again. The Freshsales* / Freshchat* tables stay as a read-only archive (history
- * panels, Freshchat chip, Freshsales Archive menu, attribution reports keep working on them).
+ * Freshsales / Freshchat connection switch.
  *
- * Every entry point that talks to the Freshsales / Freshchat API, or replays their data onto
- * ERP records, calls assertFreshsalesConnected(). A one-off manual run can still be forced with
- * FRESHSALES_CUTOVER_OVERRIDE=1 in the environment of that single command.
+ * Connected by default: the 15-min Freshsales → ERP sync, the archive crawl, the Freshchat
+ * import/mirror and the Freshchat-assignee chat sync all run (Freshsales = source of truth while
+ * sales still work there). Roy disconnected it on 2026-12-01 and asked to reconnect the same day
+ * ("jangan di putus dulu, sambungin lagi"), so the cutover is now a flag, not a code change:
+ *
+ *   FRESHSALES_DISCONNECTED=1   in the server .env (cp to .next/standalone/.env + pm2 restart)
+ *
+ * stops every job above, makes the live import routes answer 410 and makes the sync scripts
+ * refuse to write — ERP owners / stages / chats are then never overwritten again. The
+ * Freshsales* / Freshchat* tables stay as a read-only archive either way.
  */
-export const FRESHSALES_DISCONNECTED_AT = '2026-12-01'
-
 export const FRESHSALES_DISCONNECTED_MESSAGE =
-  `Freshsales/Freshchat were disconnected from the ERP on ${FRESHSALES_DISCONNECTED_AT} — the ERP is now the system of record.`
+  'Freshsales/Freshchat are disconnected from the ERP (FRESHSALES_DISCONNECTED=1) — the ERP is the system of record.'
 
 export function freshsalesDisconnected(): boolean {
-  return process.env.FRESHSALES_CUTOVER_OVERRIDE !== '1'
+  return process.env.FRESHSALES_DISCONNECTED === '1'
 }
 
 export function assertFreshsalesConnected(): void {

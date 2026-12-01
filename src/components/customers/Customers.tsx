@@ -15,6 +15,7 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Users, Plus, Edit, Search, Mail, Phone, Ship, ChevronRight, ChevronLeft, Trash2, X, CreditCard, Calendar, RotateCw, Download, Target } from 'lucide-react'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
+import FreshsalesImportModal from '@/components/shared/FreshsalesImportModal'
 import { isHttpUrl } from '@/lib/url-safety'
 import { DealAttributionList } from '@/components/shared/DealAttributionList'
 import { WebsiteJourney } from '@/components/shared/WebsiteJourney'
@@ -139,6 +140,7 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [sheetGuestId, setSheetGuestId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detail, setDetail] = useState<GuestDetail | null>(null)
@@ -308,6 +310,9 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
               Google Ads CSV
             </Button>
           )}
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Download className="h-4 w-4" /> Import from Freshsales
+          </Button>
           <Button onClick={() => { setSheetGuestId(null); setSheetOpen(true) }}>
             <Plus className="h-4 w-4" /> Add Guest
           </Button>
@@ -540,6 +545,7 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
         onSaved={() => fetchGuests()}
       />
 
+      <FreshsalesImportModal open={importOpen} onOpenChange={setImportOpen} onImported={() => fetchGuests()} />
 
       {/* ── Detail + Trip History (full page) ────────────────────────────── */}
       {detailOpen && (

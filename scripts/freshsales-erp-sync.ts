@@ -1,5 +1,7 @@
 /**
- * Freshsales → ERP sync (src/lib/freshsales-erp-sync.ts). Freshsales is the source of truth.
+ * Freshsales → ERP sync (src/lib/freshsales-erp-sync.ts).
+ *
+ * Refuses to write when FRESHSALES_DISCONNECTED=1 (src/lib/freshsales-cutover.ts); `dry` always works.
  *
  *   npx tsx scripts/freshsales-erp-sync.ts dry [outDir]   compare archive vs ERP, write nothing
  *                                                          (counts + changes.csv in outDir)
