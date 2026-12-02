@@ -1,5 +1,6 @@
 'use client'
 
+import { splitBookingTotal } from '@/lib/booking-vat'
 import { useEffect, useState, useRef } from 'react'
 import { useParams } from 'next/navigation'
 
@@ -139,8 +140,8 @@ export default function BookingConfirmationLetterPage() {
   const servicesTotal    = booking.services.reduce((s, x) => s + x.price * (x.quantity ?? 1), 0)
   const vatType           = booking.vatType === 'PERCENT' ? 'PERCENT' : 'FIXED'
   const vatValue           = booking.vatValue ?? 0
-  const subtotalBeforeVat = vatType === 'PERCENT' && vatValue ? booking.totalPrice / (1 + vatValue / 100) : booking.totalPrice - vatValue
-  const vatAmt             = booking.totalPrice - subtotalBeforeVat
+  // VAT is charged on the base (after discount) only, never on services — src/lib/booking-vat.ts.
+  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(booking.totalPrice, servicesTotal, vatType, vatValue)
   const discountAmt        = booking.discount || 0
   const baseAfterDisc      = subtotalBeforeVat - servicesTotal
   const baseRaw            = baseAfterDisc + discountAmt

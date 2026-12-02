@@ -1412,6 +1412,9 @@ model Booking {
   // flat USD amount; 'PERCENT' means vatValue is a percentage of that subtotal.
   vatType                       String?
   vatValue                      Float                     @default(0)
+  // Open Trip only: a negotiated base price (the cabins part, before services/discount/VAT) typed
+  // in by sales. When set, recalcOpenTripPrice uses it instead of the cabin rate card; null = follow the cabins.
+  basePriceOverride             Float?
   depositDueDate                DateTime?
   finalDueDate                  DateTime?
   // When set, the invoice PDF shows this date instead of the live depositDueDate/finalDueDate above —

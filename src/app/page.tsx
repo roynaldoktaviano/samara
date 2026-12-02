@@ -106,6 +106,7 @@ import ResponsiveTables from '@/components/ResponsiveTables'
 import WhatsappDistributionSettings from '@/components/whatsapp/WhatsappDistributionSettings'
 import WhatsappTemplateSettings from '@/components/whatsapp/WhatsappTemplateSettings'
 import WhatsappProfileSettings from '@/components/whatsapp/WhatsappProfileSettings'
+import ChatResponseTime from '@/components/chat/ChatResponseTime'
 import { PushNotificationSettings } from '@/components/PushNotificationSettings'
 import SalesPipeline from '@/components/leads/SalesPipeline'
 import FreshsalesArchive from '@/components/freshsales/FreshsalesArchive'
@@ -945,6 +946,7 @@ export default function Home() {
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
       case 'chat-whatsapp-profile': return <WhatsappProfileSettings />
+      case 'chat-response-time': return <ChatResponseTime />
       case 'open-trips':   return <OpenTrips />
       case 'expenses':     return <Expenses />
       case 'maintenance':  return <Maintenance />

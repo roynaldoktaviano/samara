@@ -1,3 +1,4 @@
+import { bookingTotal } from '@/lib/booking-vat'
 import { getDb } from '@/lib/get-db'
 
 type Db = Awaited<ReturnType<typeof getDb>>
@@ -18,7 +19,7 @@ export async function recalcOpenTripPrice(db: Db, bookingId: string) {
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
     select: {
-      tripType: true, status: true, isComplimentary: true, depositPaid: true, discount: true, discountType: true, discountValue: true, vatType: true, vatValue: true,
+      tripType: true, status: true, isComplimentary: true, depositPaid: true, discount: true, discountType: true, discountValue: true, vatType: true, vatValue: true, basePriceOverride: true,
       openTrip: { select: { startDate: true, endDate: true, pricePerCabin: true, destinationId: true } },
       guests:   { select: { cabinId: true } },
       services: { select: { price: true, quantity: true } },
@@ -52,6 +53,8 @@ export async function recalcOpenTripPrice(db: Db, bookingId: string) {
       ? tierTotal
       : uniqueCabinIds.length * (booking.openTrip.pricePerCabin ?? 0)
   }
+  // A base price typed in by sales (negotiated rate) wins over the rate card.
+  if (booking.basePriceOverride != null) cabinTotal = booking.basePriceOverride
   if (cabinTotal <= 0) return
 
   const servicesTotal = booking.services.reduce((sum, s) => sum + s.price * s.quantity, 0)
@@ -60,9 +63,8 @@ export async function recalcOpenTripPrice(db: Db, bookingId: string) {
   const discount = booking.discountType === 'PERCENT'
     ? cabinTotal * (booking.discountValue ?? 0) / 100
     : (booking.discount ?? 0)
-  const subtotal = Math.max(0, cabinTotal - discount) + servicesTotal
-  const vatAmount = booking.vatType === 'PERCENT' ? subtotal * ((booking.vatValue ?? 0) / 100) : (booking.vatValue ?? 0)
-  const newTotal = subtotal + vatAmount
+  // VAT is on the cabins (after discount) only — services aren't taxed (src/lib/booking-vat.ts).
+  const newTotal = bookingTotal(cabinTotal, servicesTotal, discount, booking.vatType, booking.vatValue)
   if (newTotal <= 0) return
 
   const newStatus = calcPaymentStatus(booking.depositPaid, newTotal)

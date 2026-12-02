@@ -60,7 +60,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { id } = await params
     const body   = await request.json()
-    const { status, totalPrice, totalPriceManualOverride, depositPaid, discount, discountType, discountValue, showDiscountOnInvoice, vatType, vatValue, notes, destination, destinationId, depositDueDate, finalDueDate, syncDepositDueToInvoice, syncFinalDueToInvoice, holdUntil, salesperson, startDate, endDate, guestCount, hasDiving, hasSurfing, hasPhotoPackage, rescheduleReason, openTripId, newCabinId, yachtId, agentContactId, useB2BCommission, services, currency, exchangeRate } = body
+    const { status, totalPrice, totalPriceManualOverride, depositPaid, discount, discountType, discountValue, showDiscountOnInvoice, vatType, vatValue, notes, destination, destinationId, depositDueDate, finalDueDate, syncDepositDueToInvoice, syncFinalDueToInvoice, holdUntil, salesperson, startDate, endDate, guestCount, hasDiving, hasSurfing, hasPhotoPackage, rescheduleReason, openTripId, newCabinId, yachtId, agentContactId, useB2BCommission, services, currency, exchangeRate, basePriceOverride } = body
 
     // A manual total-price override (bypassing the auto-calculated base+services-discount+VAT
     // total, and — for Open Trip — skipping the cabin-derived recalc below) is Admin-only.
@@ -127,6 +127,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       where: { id },
       data: {
         ...(totalPrice     !== undefined && { totalPrice:     newTotal }),
+        // Open Trip negotiated base price: a number sets it, null goes back to the cabin rate card.
+        ...(basePriceOverride !== undefined && existing.tripType === 'OPEN_TRIP' && {
+          basePriceOverride: basePriceOverride === null || basePriceOverride === '' ? null : Math.max(0, parseFloat(String(basePriceOverride)) || 0),
+        }),
         ...(depositPaid    !== undefined && { depositPaid:    newDeposit }),
         ...(discount       !== undefined && { discount:       parseFloat(discount) }),
         ...(discountType   !== undefined && { discountType:   discountType === 'PERCENT' ? 'PERCENT' : null }),
