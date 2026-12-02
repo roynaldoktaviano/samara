@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
+import { canMarkChatRead } from '@/lib/chat-read'
 import { uploadToR2 } from '@/lib/r2-client'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
@@ -252,7 +253,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  async function openConversation(c: Pick<ConversationSummary, 'id' | 'unreadCount'>) {
+  async function openConversation(c: Pick<ConversationSummary, 'id' | 'unreadCount'> & { assignedTo?: ConversationSummary['assignedTo'] }) {
     if (isMobile() && !activeId) window.history.pushState({ emailThread: true }, '')
     if (c.id !== activeId) { setExpanded(new Set()); setReplyOpen(false); replyFiles.reset() }
     setActiveId(c.id)
@@ -261,7 +262,8 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     setDetail(null)
     await loadDetail(c.id)
     setDetailLoading(false)
-    if (c.unreadCount > 0) {
+    // Only the rep holding the thread marks it read — an admin opening it leaves it unread (src/lib/chat-read.ts).
+    if (c.unreadCount > 0 && canMarkChatRead(c.assignedTo?.id, session?.user?.id)) {
       fetch(`/api/email-inbox/conversations/${c.id}`, { method: 'PATCH' }).catch(() => {})
       setConversations(prev => prev.map(p => p.id === c.id ? { ...p, unreadCount: 0 } : p))
     }

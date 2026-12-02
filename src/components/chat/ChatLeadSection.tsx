@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
-import { Checkbox } from '@/components/ui/checkbox'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WON_CURRENCY_OPTIONS } from '@/components/leads/WonPaymentDialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useConfirm } from '@/components/ui/confirm-dialog'
@@ -69,10 +70,11 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   const [saving, setSaving] = useState(false)
   const [creating, setCreating] = useState(false)
   const [stageBusy, setStageBusy] = useState(false)
-  // Lost needs a reason before the move goes through.
+  // Lost opens a dialog: a reason plus a required Yes / No on "Qualified lead" before the move goes through.
   const [lostPending, setLostPending] = useState(false)
   const [lostReason, setLostReason] = useState<LeadLostReason | ''>('')
   const [lostNote, setLostNote] = useState('')
+  const [lostQualified, setLostQualified] = useState<'yes' | 'no' | ''>('')
   // Won needs the payment status first (parity C3 — Won = deposit received).
   const [wonPending, setWonPending] = useState(false)
   const [wonPayment, setWonPayment] = useState<DealPaymentStatus | ''>('')
@@ -215,36 +217,45 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   }
 
   // Won or Lost, a lead like this is what we want more of — sent to Google (QL) and Meta (QualifiedLead).
-  async function setQualified(qualified: boolean) {
-    if (!leadId || !dealId) return
+  async function setQualified(qualified: boolean, quiet = false): Promise<boolean> {
+    if (!leadId || !dealId) return false
     setQualBusy(true)
     try {
       const res = await fetch(`/api/leads/${leadId}/qualified`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, qualified }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(body?.error ?? 'Failed to update'); return }
+      if (!res.ok) { toast.error(body?.error ?? 'Failed to update qualified lead'); return false }
       setQualifiedAt(body.qualifiedLeadAt ?? null)
-      toast.success(qualified ? 'Marked as qualified lead' : 'Qualified lead removed')
+      if (!quiet) toast.success(qualified ? 'Marked as qualified lead' : 'Marked as not qualified')
+      return true
     } finally {
       setQualBusy(false)
     }
   }
 
-  async function moveStage(target: LeadStage, extra?: { lostReason: LeadLostReason; lostNote: string } | { paymentStatus: DealPaymentStatus; amount: number; currency: string }) {
-    if (!leadId) return
+  // Lost dialog: stage first, then the Yes / No (the qualified route accepts closed deals too).
+  async function confirmLost() {
+    if (!lostReason || !lostQualified) return
+    const moved = await moveStage('CLOSED_LOST', { lostReason, lostNote })
+    if (moved) await setQualified(lostQualified === 'yes', true)
+  }
+
+  async function moveStage(target: LeadStage, extra?: { lostReason: LeadLostReason; lostNote: string } | { paymentStatus: DealPaymentStatus; amount: number; currency: string }): Promise<boolean> {
+    if (!leadId) return false
     setStageBusy(true)
     try {
       const res = await fetch(`/api/leads/${leadId}/stage`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: target, ...extra }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(body?.error ?? 'Failed to move stage'); return }
+      if (!res.ok) { toast.error(body?.error ?? 'Failed to move stage'); return false }
       setStage(target)
       setLostPending(false)
       setWonPending(false)
       toast.success(`Moved to ${LEAD_STAGE_LABEL[target]}`)
       onChanged()
+      return true
     } finally {
       setStageBusy(false)
     }
@@ -253,7 +264,12 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   function onPickStage(v: string) {
     const target = v as LeadStage
     if (target === stage) return
-    if (target === 'CLOSED_LOST') { setWonPending(false); setLostReason(''); setLostNote(''); setLostPending(true); return }
+    if (target === 'CLOSED_LOST') {
+      setWonPending(false); setLostReason(''); setLostNote('')
+      setLostQualified(qualifiedAt ? 'yes' : '')
+      setLostPending(true)
+      return
+    }
     if (target === 'CLOSED_WON') {
       setLostPending(false); setWonPayment('')
       setWonAmount(Number(form.tripAmount) > 0 ? form.tripAmount : '')
@@ -351,35 +367,53 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
         {closedStage && !lostPending && (
           <p className="text-[11px] text-muted-foreground">{LEAD_STAGE_LABEL[stage!]} deals are read-only{isAdmin ? ' — as admin you can still reopen it.' : '. A new enquiry opens a new deal.'}</p>
         )}
-        {lostPending && (
-          <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 space-y-2">
-            <Select value={lostReason || undefined} onValueChange={v => setLostReason(v as LeadLostReason)}>
-              <SelectTrigger aria-label="Lost reason" className="h-8 w-full text-xs"><SelectValue placeholder="Why was it lost?" /></SelectTrigger>
-              <SelectContent>
-                {LEAD_LOST_REASONS.map(r => <SelectItem key={r} value={r} className="text-xs">{LEAD_LOST_REASON_LABEL[r]}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Textarea value={lostNote} onChange={e => setLostNote(e.target.value)} rows={2} placeholder="Note (optional)" className="text-xs md:text-xs px-2 py-1.5" />
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" className="h-7 flex-1 text-xs" onClick={() => setLostPending(false)} disabled={stageBusy}>Cancel</Button>
-              <Button size="sm" variant="destructive" className="h-7 flex-1 text-xs" disabled={!lostReason} loading={stageBusy}
-                onClick={() => lostReason && moveStage('CLOSED_LOST', { lostReason, lostNote })}>Mark Lost</Button>
+        <Dialog open={lostPending} onOpenChange={v => { if (!v && !stageBusy) setLostPending(false) }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Mark as Lost{dealName ? ` — ${dealName}` : ''}</DialogTitle>
+              <DialogDescription>Lost deals become read-only. Tell us why, and whether it was still a lead we want.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Lost reason <span className="text-destructive">*</span></Label>
+                <Select value={lostReason || undefined} onValueChange={v => setLostReason(v as LeadLostReason)}>
+                  <SelectTrigger aria-label="Lost reason" className="h-9 w-full text-sm"><SelectValue placeholder="Why was it lost?" /></SelectTrigger>
+                  <SelectContent>
+                    {LEAD_LOST_REASONS.map(r => <SelectItem key={r} value={r}>{LEAD_LOST_REASON_LABEL[r]}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor={`lost-note-${conversationId}`} className="text-xs">Note</Label>
+                <Textarea id={`lost-note-${conversationId}`} value={lostNote} onChange={e => setLostNote(e.target.value)} rows={3} placeholder="Optional" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Qualified lead? <span className="text-destructive">*</span></Label>
+                <p className="text-[11px] text-muted-foreground">The kind of lead we want, even though it ended Lost. Yes is sent to Google &amp; Meta Ads.</p>
+                <QualifiedRadio id={`lost-ql-${conversationId}`} value={lostQualified} onChange={setLostQualified} disabled={stageBusy} />
+              </div>
             </div>
-          </div>
-        )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setLostPending(false)} disabled={stageBusy}>Cancel</Button>
+              <Button variant="destructive" disabled={!lostReason || !lostQualified} loading={stageBusy || qualBusy} onClick={confirmLost}>Mark Lost</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {dealId && (
-          <label htmlFor={`ql-${conversationId}`} className="flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer has-disabled:cursor-default">
-            <Checkbox id={`ql-${conversationId}`} className="mt-0.5" checked={!!qualifiedAt} disabled={!canEdit || qualBusy}
-              onCheckedChange={v => setQualified(v === true)} />
-            <span className="min-w-0 space-y-0.5">
-              <span className="flex items-center gap-1.5 text-xs font-medium">Qualified lead {qualBusy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}</span>
-              <span className="block text-[11px] text-muted-foreground">
-                {qualifiedAt
-                  ? `Marked ${new Date(qualifiedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} — sent to Google & Meta Ads as a lead we want more of.`
-                  : 'The kind of lead we want, even if it ends Lost — sent to Google & Meta Ads.'}
-              </span>
-            </span>
-          </label>
+          <div className="rounded-md border px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium">
+              Qualified lead {stage === 'CLOSED_LOST' && <span className="text-destructive">*</span>}
+              {qualBusy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+            </div>
+            <QualifiedRadio id={`ql-${conversationId}`} disabled={!canEdit || qualBusy}
+              value={qualifiedAt ? 'yes' : stage === 'CLOSED_LOST' ? 'no' : ''}
+              onChange={v => setQualified(v === 'yes')} />
+            <p className="text-[11px] text-muted-foreground">
+              {qualifiedAt
+                ? `Marked ${new Date(qualifiedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} — sent to Google & Meta Ads as a lead we want more of.`
+                : 'The kind of lead we want, even if it ends Lost — Yes is sent to Google & Meta Ads.'}
+            </p>
+          </div>
         )}
       </div>
       )}
@@ -397,5 +431,25 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
         </div>
       )}
     </section>
+  )
+}
+
+// Yes / No for "Qualified lead" — no default, so the rep has to pick one.
+function QualifiedRadio({ id, value, onChange, disabled }: {
+  id: string
+  value: 'yes' | 'no' | ''
+  onChange: (v: 'yes' | 'no') => void
+  disabled?: boolean
+}) {
+  return (
+    <RadioGroup value={value} onValueChange={v => onChange(v as 'yes' | 'no')} disabled={disabled} className="flex gap-2">
+      {(['yes', 'no'] as const).map(v => (
+        <label key={v} htmlFor={`${id}-${v}`}
+          className="flex flex-1 items-center gap-2 rounded-md border px-3 py-2 text-xs cursor-pointer has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5 has-disabled:cursor-default">
+          <RadioGroupItem id={`${id}-${v}`} value={v} />
+          {v === 'yes' ? 'Yes' : 'No'}
+        </label>
+      ))}
+    </RadioGroup>
   )
 }

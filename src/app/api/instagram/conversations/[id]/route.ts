@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { salesCanAccessConversation } from '@/lib/whatsapp-distribution'
+import { canMarkChatRead } from '@/lib/chat-read'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -31,7 +32,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   return NextResponse.json({ ...conversation, lastInboundAt })
 }
 
-// Marks a conversation as read (called when the admin opens it).
+// Marks a conversation as read (called when a chat is opened). Only the rep holding the chat
+// clears it — an admin opening a rep's chat leaves it unread for them (src/lib/chat-read.ts).
 export async function PATCH(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
   const role = chatRole((session?.user as { role?: string })?.role)
@@ -41,6 +43,7 @@ export async function PATCH(_req: NextRequest, { params }: { params: Promise<{ i
   const db = await getDb(session)
   const existing = await db.instagramConversation.findUnique({ where: { id }, select: { assignedToId: true } })
   if (!existing || (role === 'SALES' && !salesCanAccessConversation(existing, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!canMarkChatRead(existing.assignedToId, session.user.id)) return NextResponse.json({ marked: false })
   const conversation = await db.instagramConversation.update({ where: { id }, data: { unreadCount: 0 } }).catch(() => null)
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   emitTenantEvent(session.user.tenantId, 'chat')

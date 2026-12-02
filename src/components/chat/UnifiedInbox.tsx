@@ -3,6 +3,7 @@
 import { chatRole } from '@/lib/role-utils'
 import { useEffect, useState, useCallback, useRef, useId } from 'react'
 import { useSession } from 'next-auth/react'
+import { canMarkChatRead } from '@/lib/chat-read'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -208,7 +209,8 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
   function openItem(item: UnifiedInboxItem) {
     if (item.channel === 'email') { onOpenEmail(item.id); return }
     select({ channel: item.channel, id: item.id })
-    if (item.unreadCount > 0) {
+    // Only the rep holding the chat clears its unread — an admin peeking leaves it unread (src/lib/chat-read.ts).
+    if (item.unreadCount > 0 && canMarkChatRead(item.assignedToId, session?.user?.id)) {
       setItems(prev => prev.map(p => p.id === item.id && p.channel === item.channel ? { ...p, unreadCount: 0 } : p))
       // Optimistically clear this chat from the badges too; the next refresh confirms it.
       const platform: ChatPlatform = item.channel === 'whatsapp' ? 'whatsapp' : item.metaPlatform === 'MESSENGER' ? 'messenger' : 'instagram'
