@@ -18,6 +18,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { RupiahInput } from '@/components/ui/rupiah-input'
 import { MultiFilePicker } from '@/components/ui/file-preview'
+import { PhotoLightbox } from '@/components/purchasing/PhotoLightbox'
 import { uploadPrivateFile } from '@/lib/private-files-client'
 import { usePasswordGate } from '@/components/ui/password-gate'
 import { formatDate } from '@/lib/format'
@@ -388,6 +389,7 @@ function DetailDialog({ id, onClose, onChanged, onShare }: {
   const trackDocUpload = useCallback((up: boolean) => setDocUploads(n => Math.max(0, n + (up ? 1 : -1))), [])
   const uploadDoc = useCallback((file: File) => uploadPrivateFile(file, 'hr-employee'), [])
   const [tab, setTab] = useState<DetailTab>('review')
+  const [docPreview, setDocPreview] = useState<{ src: string; name: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [revisionOpen, setRevisionOpen] = useState(false)
   const [revisionNote, setRevisionNote] = useState('')
@@ -740,7 +742,10 @@ function DetailDialog({ id, onClose, onChanged, onShare }: {
                                   {files.map((f, i) => (
                                     <div key={i} className="flex items-center gap-3 border rounded-lg px-3 py-2">
                                       <FileText className="size-4 text-primary-strong" />
-                                      <span className="text-sm flex-1">{d.label}{files.length > 1 ? ` — file ${i + 1}` : ''}</span>
+                                      <button type="button" className="text-sm flex-1 text-left hover:underline underline-offset-2"
+                                        onClick={() => setDocPreview({ src: f, name: `${detail.fullName.replace(/[^a-z0-9]+/gi, '-')}-${d.key}-${i + 1}` })}>
+                                        {d.label}{files.length > 1 ? ` — file ${i + 1}` : ''}
+                                      </button>
                                       <Button variant="ghost" size="icon" className="size-7" aria-label={`Download ${d.label} ${i + 1}`}
                                         onClick={() => downloadDataUrl(f, `${detail.fullName.replace(/[^a-z0-9]+/gi, '-')}-${d.key}-${i + 1}.${extFromDataUrl(f)}`)}>
                                         <Download className="size-3.5" />
@@ -759,6 +764,7 @@ function DetailDialog({ id, onClose, onChanged, onShare }: {
                   )
                 )}
                 {gate.dialog}
+                {docPreview && <PhotoLightbox photoKey={docPreview.src} downloadName={docPreview.name} onClose={() => setDocPreview(null)} zIndexClass="z-70" />}
               </div>
 
               <DialogFooter className="px-6 py-4 border-t bg-muted/50 sm:justify-between gap-2 flex-wrap">
