@@ -3,9 +3,9 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 // Every existing consumer (Employees form/filter, request-order pickers, …) relies on
 // this defaulting to active-only, so retired roles don't show up as selectable. The
@@ -13,7 +13,7 @@ const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
 // roles too (to reactivate them), via ?all=1.
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const includeInactive = req.nextUrl.searchParams.get('all') === '1'
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const { title, locationId, jobDescription } = await req.json()

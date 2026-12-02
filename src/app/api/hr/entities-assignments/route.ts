@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireModuleAccess } from '@/lib/module-access'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 // Cross-tab of "who's legally employed under which PT" (legalEntityId) vs. "assigned to
 // operate where" (locationId) — the two dimensions already exist on Employee but never

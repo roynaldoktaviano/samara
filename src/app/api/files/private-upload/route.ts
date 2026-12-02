@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
+import { hrAccessRole } from '@/lib/role-utils'
 import { authOptions } from '@/lib/auth'
 import { isR2Configured } from '@/lib/r2'
 import { PRIVATE_FILE_MAX_SIZE, PRIVATE_FILE_SCOPES, PRIVATE_FILE_TYPES, type PrivateFileScope } from '@/lib/private-files'
@@ -11,7 +12,7 @@ import { canUploadPrivate, putPrivateFile } from '@/lib/private-files-server'
  */
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string } | undefined)?.role ?? ''
+  const role = hrAccessRole(session?.user) // HR files: OWNER/HR only, never plain ADMIN
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (!isR2Configured()) {
     return NextResponse.json({ error: 'File hosting is not configured (R2 env vars missing)' }, { status: 500 })

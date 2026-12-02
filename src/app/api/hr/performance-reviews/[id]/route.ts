@@ -3,19 +3,19 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { reviewFormData } from '../route'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 // HR filling in (from REQUESTED) or editing (already COMPLETED) the appraisal form —
 // always leaves the review COMPLETED.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
 

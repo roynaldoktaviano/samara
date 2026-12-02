@@ -3,12 +3,12 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { RECRUITMENT_REQUEST_INCLUDE } from '@/lib/hr/recruitment'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 type Action = 'approve' | 'reject' | 'close' | 'reopen'
 
@@ -17,7 +17,7 @@ type Action = 'approve' | 'reject' | 'close' | 'reopen'
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const { action, decisionNote } = await req.json() as { action?: Action; decisionNote?: string }

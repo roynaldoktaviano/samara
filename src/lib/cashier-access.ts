@@ -53,7 +53,7 @@ export async function resolveCashierSession(req: NextRequest): Promise<CashierSe
   if (!terminal || terminal.pinSetAt.getTime() !== p.pv) return null
 
   const user = await db.user.findUnique({ where: { id: terminal.pinSetById }, select: { id: true } })
-    ?? await db.user.findFirst({ where: { role: { in: ['SUPER_ADMIN', 'ADMIN'] } }, select: { id: true }, orderBy: { createdAt: 'asc' } })
+    ?? await db.user.findFirst({ where: { role: { in: ['SUPER_ADMIN', 'ADMIN', 'OWNER'] } }, select: { id: true }, orderBy: { createdAt: 'asc' } })
   if (!user) return null
 
   return { db, tenantId: p.tenantId, tenantSlug: p.tenantSlug, yachtId: p.yachtId, userId: user.id }

@@ -2,10 +2,11 @@ import { getDb } from '@/lib/get-db'
 import { Session } from 'next-auth'
 import { sendPushToUsers } from '@/lib/push'
 import { computePOGrandTotal, summarizePOPayments } from '@/lib/po-payment'
+import { withOwnerRole } from '@/lib/role-utils'
 
 type Db = Awaited<ReturnType<typeof getDb>>
 
-export const PURCHASING_ROLES = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
+export const PURCHASING_ROLES = ['PURCHASING', 'ADMIN', 'OWNER', 'SUPER_ADMIN']
 
 export async function notifyByRole(
   db: Db,
@@ -16,7 +17,7 @@ export async function notifyByRole(
   orderId: string,
 ) {
   const users = await db.user.findMany({
-    where: { role: { in: roles as never[] } },
+    where: { role: { in: withOwnerRole(roles) as never[] } },
     select: { id: true },
   })
   if (!users.length) return
@@ -52,7 +53,7 @@ export async function notifyByRoleForRequest(
   requestId: string,
 ) {
   const users = await db.user.findMany({
-    where: { role: { in: roles as never[] } },
+    where: { role: { in: withOwnerRole(roles) as never[] } },
     select: { id: true },
   })
   if (!users.length) return

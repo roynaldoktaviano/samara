@@ -6,7 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
-const HR_FALLBACK = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_FALLBACK = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 // Stage-1 approval for a BusinessTrip (requiresManagerApproval) — distinct from the HR
 // final decision in ../route.ts. Authorization here is identity-based (must be the

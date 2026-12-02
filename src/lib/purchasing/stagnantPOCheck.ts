@@ -13,7 +13,7 @@ const ESCALATION_AFTER_MS = 5 * 24 * 60 * 60 * 1000
 // src/app/api/notifications/reminders/route.ts.
 const RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
 
-const PURCHASING_ROLES = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
+const PURCHASING_ROLES = ['PURCHASING', 'ADMIN', 'OWNER', 'SUPER_ADMIN']
 
 /**
  * Nags whoever created a PO (the Purchasing staffer handling it) once it's gone

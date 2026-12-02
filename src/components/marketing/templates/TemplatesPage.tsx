@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useFileDrop } from '@/hooks/useFileDrop'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -9,11 +10,11 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Textarea } from '@/components/ui/textarea'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { Palette, Plus, Pencil, Trash2, Copy, Loader2, Code2, LayoutTemplate, Eye, EyeOff } from 'lucide-react'
+import { Palette, Plus, Pencil, Trash2, Copy, Loader2, Code2, LayoutTemplate, Eye, EyeOff, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/format'
 import EmailBuilder, { TEMPLATES } from '@/components/marketing/builder/EmailBuilder'
-import { createBlock, normalizeDesign, renderBlocksToHtml, DEFAULT_EMAIL_SETTINGS, type EmailBlock, type EmailSettings } from '@/lib/email-builder'
+import { createBlock, normalizeDesign, renderBlocksToHtml, isRawHtmlDesign, uniformPadding, DEFAULT_EMAIL_SETTINGS, type EmailBlock, type EmailSettings, type FooterBlock } from '@/lib/email-builder'
 
 const ACCENT = 'var(--primary)'
 
@@ -48,11 +49,34 @@ export default function TemplatesPage() {
   const [galleryOpen, setGalleryOpen] = useState(false)
   const [htmlMode, setHtmlMode] = useState(false)
   const [rawHtml, setRawHtml] = useState('')
+  // HTML mode still sends the fixed footer under the custom HTML — kept here so an
+  // existing template's edited footer (company name, address, links) survives a re-save.
+  const [htmlFooter, setHtmlFooter] = useState<FooterBlock>(() => createBlock('footer') as FooterBlock)
   const [showHtmlPreview, setShowHtmlPreview] = useState(false)
+  const htmlFileInput = useRef<HTMLInputElement>(null)
 
-  // A template is "HTML mode" if its whole design is a single raw-HTML block —
-  // that's how the HTML editor path saves, so re-detect it to reopen the same editor.
-  const isHtmlModeDesign = (b: EmailBlock[]) => b.length === 1 && b[0].type === 'html'
+  // Load a finished .html file (dropped onto the editor or picked via "Upload .html")
+  // into the HTML editor, replacing whatever is there.
+  const loadHtmlFile = async (files: File[]) => {
+    const file = files.find(f => /\.html?$/i.test(f.name) || f.type === 'text/html')
+    if (!file) { toast.error('Please drop an .html file'); return }
+    if (file.size > 2 * 1024 * 1024) { toast.error('HTML file is too large (max 2 MB)'); return }
+    const text = await file.text()
+    if (!text.trim()) { toast.error('That HTML file is empty'); return }
+    setRawHtml(text)
+    setShowHtmlPreview(true)
+    // Images exported next to the .html (src="images/x.png") don't travel with it —
+    // only absolute URLs survive into the sent email.
+    const relativeImg = /<img[^>]+src=["'](?!https?:|data:|cid:|\{\{)[^"']+["']/i.test(text)
+    if (relativeImg) toast.warning(`Loaded ${file.name} — some images use local paths and won't show in the email. Use full https:// image URLs.`)
+    else toast.success(`Loaded ${file.name}`)
+  }
+  const { isDragging: htmlDragging, dropProps: htmlDropProps } = useFileDrop(files => { void loadHtmlFile(files) })
+
+  // A template is "HTML mode" if its design is a single raw-HTML block (+ the fixed
+  // footer) — that's how the HTML editor path saves, so re-detect it to reopen the same editor.
+  const isHtmlModeDesign = isRawHtmlDesign
+  const htmlModeBlocks = (): EmailBlock[] => [{ ...createBlock('html'), code: rawHtml, padding: uniformPadding(0) } as EmailBlock, htmlFooter]
 
   const fetchTemplates = useCallback(async () => {
     setLoading(true)
@@ -98,6 +122,7 @@ export default function TemplatesPage() {
 
   const startHtmlMode = () => {
     setRawHtml('')
+    setHtmlFooter(createBlock('footer') as FooterBlock)
     setSettings(DEFAULT_EMAIL_SETTINGS)
     setHtmlMode(true)
     setShowHtmlPreview(false)
@@ -116,7 +141,9 @@ export default function TemplatesPage() {
     setSettings(design.settings)
     if (isHtmlModeDesign(design.blocks)) {
       setHtmlMode(true)
-      setRawHtml((design.blocks[0] as { code: string }).code)
+      const htmlBlock = design.blocks.find(b => b.type === 'html') as { code: string }
+      setRawHtml(htmlBlock.code)
+      setHtmlFooter((design.blocks.find(b => b.type === 'footer') as FooterBlock | undefined) ?? (createBlock('footer') as FooterBlock))
       setShowHtmlPreview(false)
     } else {
       setHtmlMode(false)
@@ -142,7 +169,7 @@ export default function TemplatesPage() {
     if (htmlMode && !rawHtml.trim()) { toast.error('HTML content is required'); return }
     setSaving(true)
     try {
-      const savedBlocks = htmlMode ? [{ ...createBlock('html'), code: rawHtml, padding: 0 }] : blocks
+      const savedBlocks = htmlMode ? htmlModeBlocks() : blocks
       const url = editingId ? `/api/marketing/templates/${editingId}` : '/api/marketing/templates'
       const res = await fetch(url, {
         method: editingId ? 'PUT' : 'POST',
@@ -241,8 +268,22 @@ export default function TemplatesPage() {
             {htmlMode ? (
               <div className="h-full flex flex-col p-4 gap-3">
                 <div className="flex items-center justify-between">
-                  <Label className="text-xs">HTML</Label>
+                  <div>
+                    <Label className="text-xs">HTML</Label>
+                    <p className="text-[11px] text-muted-foreground">The standard footer (logo, social links, address, unsubscribe) is added below your HTML automatically.</p>
+                  </div>
                   <div className="flex items-center gap-2">
+                    <input
+                      ref={htmlFileInput}
+                      type="file"
+                      accept=".html,.htm,text/html"
+                      className="hidden"
+                      onChange={e => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length) void loadHtmlFile(f) }}
+                    />
+                    <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={() => htmlFileInput.current?.click()}>
+                      <Upload className="h-3.5 w-3.5 mr-1" />
+                      Upload .html
+                    </Button>
                     <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={() => setShowHtmlPreview(v => !v)}>
                       {showHtmlPreview ? <EyeOff className="h-3.5 w-3.5 mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
                       {showHtmlPreview ? 'Hide preview' : 'View preview'}
@@ -254,17 +295,25 @@ export default function TemplatesPage() {
                   </div>
                 </div>
                 <div className={`flex-1 min-h-0 grid ${showHtmlPreview ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
-                  <Textarea
-                    value={rawHtml}
-                    onChange={e => setRawHtml(e.target.value)}
-                    placeholder="<table>...</table> or <div>...</div> — your template's full HTML"
-                    className="font-mono text-xs h-full resize-none"
-                  />
+                  <div {...htmlDropProps} className="relative h-full min-h-0">
+                    <Textarea
+                      value={rawHtml}
+                      onChange={e => setRawHtml(e.target.value)}
+                      placeholder={"<table>...</table> or <div>...</div> — your template's full HTML\n\nOr drag & drop a finished .html file here."}
+                      className="font-mono text-xs h-full resize-none"
+                    />
+                    {htmlDragging && (
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
+                        <Upload className="h-6 w-6" />
+                        Drop .html file to load it
+                      </div>
+                    )}
+                  </div>
                   {showHtmlPreview && (
                     <div className="border rounded-lg overflow-hidden bg-white">
                       <iframe
                         title="Template HTML preview"
-                        srcDoc={rawHtml || '<p style="color:#9ca3af;font-family:sans-serif;padding:12px">No content yet…</p>'}
+                        srcDoc={rawHtml ? renderBlocksToHtml(htmlModeBlocks(), settings) : '<p style="color:#9ca3af;font-family:sans-serif;padding:12px">No content yet…</p>'}
                         className="w-full h-full"
                         style={{ border: 'none' }}
                         sandbox="allow-same-origin"

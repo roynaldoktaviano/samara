@@ -5,9 +5,9 @@ import { getDb } from '@/lib/get-db'
 import { centralDb } from '@/lib/central-db'
 import bcrypt from 'bcryptjs'
 import { logActivity } from '@/lib/activity'
-import { chatRole } from '@/lib/role-utils'
+import { chatRole, HR_PRIVILEGED_ROLES, isOwnerAccount } from '@/lib/role-utils'
 
-const ALLOWED_ROLES = ['SALES', 'FINANCE', 'MARKETING', 'MARKETING_DIRECTOR', 'ADMIN', 'PURCHASING', 'WAREHOUSE', 'HR', 'SALES_MARKETING', 'FINANCE_DIRECTOR', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR', 'BOT']
+const ALLOWED_ROLES = ['SALES', 'FINANCE', 'MARKETING', 'MARKETING_DIRECTOR', 'ADMIN', 'OWNER', 'PURCHASING', 'WAREHOUSE', 'HR', 'SALES_MARKETING', 'FINANCE_DIRECTOR', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR', 'BOT']
 
 export async function GET() {
   const session = await getServerSession(authOptions)
@@ -48,6 +48,10 @@ export async function POST(req: Request) {
   // Only developer can create SUPER_ADMIN — never through this UI
   if (!ALLOWED_ROLES.includes(role)) {
     return NextResponse.json({ error: 'Cannot assign SUPER_ADMIN role through this interface' }, { status: 403 })
+  }
+  // Roles that can open People & HR (salaries) are handed out by an Owner only.
+  if ((HR_PRIVILEGED_ROLES as readonly string[]).includes(role) && !isOwnerAccount(session?.user)) {
+    return NextResponse.json({ error: 'Only an Owner can create an account with this role' }, { status: 403 })
   }
   if (purchasingDivision && !['BOAT_OPERATION', 'BUILDING_MATERIAL'].includes(purchasingDivision)) {
     return NextResponse.json({ error: 'Invalid purchasing division' }, { status: 400 })

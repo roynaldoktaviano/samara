@@ -4,23 +4,23 @@ import type { Prisma } from '@prisma/client'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { sendPushToUsers } from '@/lib/push'
 import { buildPayslipEntryDraft, computeTotals, countWeekdaysInRange, countTripDaysInPeriod, matchEmployeesToYachts, payrollPeriodRange, TRIP_BOOKING_STATUSES } from '@/lib/payroll'
 import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE']
+const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 // "Head of Finance" has no dedicated role/seniority field in this app — FINANCE_DIRECTOR
 // (the combined Purchasing+Finance+HR role) plus Admin/Super Admin is the codebase-native
 // stand-in, agreed with the user rather than inventing a new field.
-const APPROVER_ROLES = ['FINANCE_DIRECTOR', 'ADMIN', 'SUPER_ADMIN']
-const PAY_ROLES = ['FINANCE', 'FINANCE_DIRECTOR', 'ADMIN', 'SUPER_ADMIN']
+const APPROVER_ROLES = ['FINANCE_DIRECTOR', 'OWNER', 'SUPER_ADMIN']
+const PAY_ROLES = ['FINANCE', 'FINANCE_DIRECTOR', 'OWNER', 'SUPER_ADMIN']
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
@@ -42,7 +42,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
@@ -237,7 +237,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'approve') {
-    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Admin/Super Admin) can approve' }, { status: 403 })
+    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Owner) can approve' }, { status: 403 })
     if (period.status !== 'SUBMITTED') return NextResponse.json({ error: 'This period is not awaiting approval' }, { status: 409 })
     const updated = await db.payrollPeriod.update({
       where: { id },
@@ -247,7 +247,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'reject') {
-    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Admin/Super Admin) can reject' }, { status: 403 })
+    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Owner) can reject' }, { status: 403 })
     if (period.status !== 'SUBMITTED') return NextResponse.json({ error: 'This period is not awaiting approval' }, { status: 409 })
     const updated = await db.payrollPeriod.update({
       where: { id },

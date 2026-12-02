@@ -518,7 +518,7 @@ export interface EmailDesign {
   settings: EmailSettings
 }
 
-// Every design (except raw-HTML mode) gets exactly one footer, appended if
+// Every design — raw-HTML mode included — gets exactly one footer, appended if
 // missing. Its position/behavior is fixed — the builder UI never lets it be
 // dragged, duplicated, deleted, or pushed out of last place, and
 // normalizeDesign re-appends one on every load/save if it's ever missing —
@@ -542,9 +542,17 @@ function fixedFooterBlock(): FooterBlock {
   }
 }
 
+/**
+ * Raw-HTML authoring mode (Templates › "Use your own HTML") saves one freeform 'html'
+ * block plus the fixed footer. Footer is ignored when detecting it, so designs saved
+ * before the footer applied to this mode (a lone 'html' block) still reopen as HTML mode.
+ */
+export function isRawHtmlDesign(blocks: EmailBlock[]): boolean {
+  const body = blocks.filter(b => b.type !== 'footer')
+  return body.length === 1 && body[0].type === 'html'
+}
+
 function withFixedFooter(blocks: EmailBlock[]): EmailBlock[] {
-  // Raw-HTML authoring mode is a single freeform 'html' block — the fixed footer doesn't apply.
-  if (blocks.length === 1 && blocks[0].type === 'html') return blocks
   // Keep the existing footer's edited fields (company name, address, social
   // links) — only position/uniqueness is enforced here (moved to last, no
   // duplicates). migrateBlock already backfilled any missing fields on it.

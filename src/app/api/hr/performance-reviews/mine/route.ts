@@ -6,7 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
-const HR_FALLBACK = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_FALLBACK = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 // Self-service side for any manager (identity-based via Employee.managerId → their own
 // userId, not role-gated — a manager can hold any Role) to see their direct reports and

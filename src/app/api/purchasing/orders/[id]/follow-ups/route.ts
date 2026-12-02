@@ -6,7 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { roleMatches } from '@/lib/role-utils'
 
 const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN', 'WAREHOUSE']
-const WRITE_ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
+const WRITE_ALLOWED = ['PURCHASING', 'ADMIN', 'OWNER', 'SUPER_ADMIN']
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

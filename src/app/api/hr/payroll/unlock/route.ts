@@ -4,17 +4,17 @@ import bcrypt from 'bcryptjs'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { centralDb } from '@/lib/central-db'
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { isRateLimited, recordFailedAttempt, clearAttempts } from '@/lib/rate-limit'
 import { setPayrollUnlockCookie, clearPayrollUnlockCookie } from '@/lib/payroll-unlock'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE']
+const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 
 // Re-confirms the signed-in user's own password and unlocks the payroll API for them
 // (see src/lib/payroll-unlock.ts). DELETE locks it again.
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const rateKey = `payroll-unlock:${session.user.id}`

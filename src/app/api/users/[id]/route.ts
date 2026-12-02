@@ -4,8 +4,11 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import bcrypt from 'bcryptjs'
 import { logActivity } from '@/lib/activity'
+import { HR_PRIVILEGED_ROLES, isOwnerAccount } from '@/lib/role-utils'
 
-const ALLOWED_ROLES = ['SALES', 'FINANCE', 'MARKETING', 'MARKETING_DIRECTOR', 'ADMIN', 'PURCHASING', 'WAREHOUSE', 'HR', 'SALES_MARKETING', 'FINANCE_DIRECTOR', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR', 'BOT']
+const isHrPrivileged = (role: string | null | undefined) => !!role && (HR_PRIVILEGED_ROLES as readonly string[]).includes(role)
+
+const ALLOWED_ROLES = ['SALES', 'FINANCE', 'MARKETING', 'MARKETING_DIRECTOR', 'ADMIN', 'OWNER', 'PURCHASING', 'WAREHOUSE', 'HR', 'SALES_MARKETING', 'FINANCE_DIRECTOR', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR', 'BOT']
 
 export async function PUT(
   req: NextRequest,
@@ -39,6 +42,16 @@ export async function PUT(
 
   try {
     const db = await getDb(session)
+
+    // Accounts that can open People & HR (salaries) are managed by an Owner only — a plain
+    // ADMIN can neither promote anyone (incl. themselves) into such a role nor edit/reset the
+    // password of an account that holds one (that would be a back door into HR).
+    if (!isOwnerAccount(session?.user)) {
+      const target = await db.user.findUnique({ where: { id }, select: { role: true } })
+      if (isHrPrivileged(target?.role) || (role !== undefined && isHrPrivileged(role))) {
+        return NextResponse.json({ error: 'Only an Owner can manage accounts with this role' }, { status: 403 })
+      }
+    }
 
     if (assignedYachtId && !(await db.yacht.findUnique({ where: { id: assignedYachtId }, select: { id: true } }))) {
       return NextResponse.json({ error: 'Selected yacht was not found' }, { status: 400 })
@@ -95,7 +108,10 @@ export async function DELETE(
   }
 
   const db = await getDb(session!)
-  const target = await db.user.findUnique({ where: { id }, select: { name: true, email: true } })
+  const target = await db.user.findUnique({ where: { id }, select: { name: true, email: true, role: true } })
+  if (isHrPrivileged(target?.role) && !isOwnerAccount(session?.user)) {
+    return NextResponse.json({ error: 'Only an Owner can manage accounts with this role' }, { status: 403 })
+  }
   await db.user.delete({ where: { id } })
 
   logActivity({

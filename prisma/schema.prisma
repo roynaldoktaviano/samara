@@ -17,7 +17,8 @@ datasource db {
 
 enum Role {
   SUPER_ADMIN
-  ADMIN
+  ADMIN // every menu EXCEPT People & HR (salaries/personal docs) — see OWNER
+  OWNER // ADMIN + People & HR; acts as ADMIN in the session (src/lib/role-utils.ts effectiveSessionRole/hrAccessRole)
   SALES
   FINANCE
   MARKETING

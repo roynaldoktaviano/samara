@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useSession } from 'next-auth/react'
+import { HR_PRIVILEGED_ROLES, isOwnerAccount } from '@/lib/role-utils'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,7 +15,7 @@ import { toast } from 'sonner'
 import { Plus, Edit, Trash2, Eye, EyeOff, Search, IdCard } from 'lucide-react'
 import { formatDate } from '@/lib/format'
 
-type Role = 'ADMIN' | 'SUPER_ADMIN' | 'SALES' | 'FINANCE' | 'MARKETING' | 'MARKETING_DIRECTOR' | 'PURCHASING' | 'WAREHOUSE' | 'HR' | 'SALES_MARKETING' | 'FINANCE_DIRECTOR' | 'CREW' | 'BOAT_CAPTAIN' | 'CRUISE_DIRECTOR' | 'BOT'
+type Role = 'ADMIN' | 'OWNER' | 'SUPER_ADMIN' | 'SALES' | 'FINANCE' | 'MARKETING' | 'MARKETING_DIRECTOR' | 'PURCHASING' | 'WAREHOUSE' | 'HR' | 'SALES_MARKETING' | 'FINANCE_DIRECTOR' | 'CREW' | 'BOAT_CAPTAIN' | 'CRUISE_DIRECTOR' | 'BOT'
 type PurchasingDivision = 'BOAT_OPERATION' | 'BUILDING_MATERIAL'
 
 interface UserRecord {
@@ -183,9 +184,16 @@ const ROLES: { value: Role; label: string; desc: string; color: string; modules:
   {
     value: 'ADMIN',
     label: 'Admin',
-    desc: 'Full access',
+    desc: 'Full access except People & HR',
     color: 'bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300',
-    modules: 'All Modules',
+    modules: 'All Modules except People & HR (salaries, employee documents)',
+  },
+  {
+    value: 'OWNER',
+    label: 'Owner',
+    desc: 'Full access, including People & HR',
+    color: 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200',
+    modules: 'All Modules, including People & HR — only an Owner can assign this role',
   },
   {
     value: 'SUPER_ADMIN',
@@ -207,6 +215,10 @@ const roleMeta = (role: Role) =>
 
 export default function UsersPage() {
   const { data: session } = useSession()
+  // Roles that can open People & HR (salaries) are handed out / managed by Owners only —
+  // the server enforces the same rule in /api/users.
+  const canManageHrRoles = isOwnerAccount(session?.user)
+  const isLockedRole = (role: Role) => !canManageHrRoles && (HR_PRIVILEGED_ROLES as readonly string[]).includes(role)
   const [users, setUsers] = useState<UserRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [employees, setEmployees] = useState<EmployeeOption[]>([])
@@ -235,7 +247,8 @@ export default function UsersPage() {
   }
 
   const fetchEmployees = async () => {
-    const res = await fetch('/api/hr/employees')
+    // lite: id/name/number only — plain ADMIN has no People & HR access but still links logins
+    const res = await fetch('/api/hr/employees?lite=1')
     if (res.ok) setEmployees(await res.json())
   }
 
@@ -440,14 +453,16 @@ export default function UsersPage() {
                       <TableCell className="text-muted-foreground text-sm whitespace-nowrap">{formatDate(u.createdAt)}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" aria-label="Edit user" onClick={() => openEdit(u)}>
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <span className="inline-flex" title={isSelf ? 'Cannot delete your own account' : 'Delete user'}>
+                          <span className="inline-flex" title={isLockedRole(u.role) ? 'Only an Owner can manage this account' : 'Edit user'}>
+                            <Button variant="ghost" size="icon" aria-label="Edit user" disabled={isLockedRole(u.role)} onClick={() => openEdit(u)}>
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                          </span>
+                          <span className="inline-flex" title={isSelf ? 'Cannot delete your own account' : isLockedRole(u.role) ? 'Only an Owner can manage this account' : 'Delete user'}>
                             <Button
                               variant="ghost" size="icon"
                               className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                              disabled={isSelf}
+                              disabled={isSelf || isLockedRole(u.role)}
                               aria-label="Delete user"
                               onClick={() => handleDelete(u)}
                             >
@@ -530,7 +545,7 @@ export default function UsersPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ROLES.filter(r => r.value !== 'SUPER_ADMIN').map(r => (
+                  {ROLES.filter(r => r.value !== 'SUPER_ADMIN' && !isLockedRole(r.value)).map(r => (
                     <SelectItem key={r.value} value={r.value}>
                       <div className="flex items-center gap-2">
                         <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${r.color}`}>

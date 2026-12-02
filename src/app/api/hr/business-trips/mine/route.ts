@@ -9,7 +9,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 // Who a business trip request falls back to notifying when the requester's Employee
 // record has no manager (or no manager with a login) — same fallback list HR/Admin
 // already see the full queue under, at src/app/api/hr/business-trips/route.ts.
-const HR_FALLBACK = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_FALLBACK = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 // Self-service business trip: any logged-in user files/views business trips for their
 // own Employee record only (resolved via Employee.userId), unlike the HR-only

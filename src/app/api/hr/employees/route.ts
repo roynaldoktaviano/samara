@@ -3,11 +3,11 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { EMPLOYEE_DOC_KEYS, persistDocFields } from '@/lib/private-files-server'
 import { matchEmployeesToYachts } from '@/lib/payroll'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 function toFloatOrNull(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return null
@@ -22,9 +22,16 @@ async function generateEmployeeNumber(db: Awaited<ReturnType<typeof getDb>>) {
   return `${prefix}${String(seq).padStart(4, '0')}`
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
+  // ?lite=1 — just id/name/number, for linking a login to an employee in Users (an ADMIN
+  // screen). No salary/personal data, so plain ADMIN may read it without People & HR access.
+  if (req.nextUrl.searchParams.get('lite') === '1' && session?.user?.id && roleMatches(role, ['ADMIN', ...ALLOWED])) {
+    const db = await getDb(session)
+    const employees = await db.employee.findMany({ orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, employeeNumber: true } })
+    return NextResponse.json(employees)
+  }
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const employees = await db.employee.findMany({
@@ -56,7 +63,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const {

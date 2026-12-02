@@ -3,7 +3,8 @@ import { putToR2 } from '@/lib/r2'
 import { roleMatches } from '@/lib/role-utils'
 import { nameWithExt, privateRefFromKey, type PrivateFileScope } from '@/lib/private-files'
 
-const HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
+// Pass hrAccessRole(session.user) as `role`: OWNER accounts check as 'OWNER'; plain ADMIN has no HR access.
+const HR_ROLES = ['OWNER', 'HR']
 
 /** Who may upload into a scope. */
 export function canUploadPrivate(scope: PrivateFileScope, role: string | null | undefined): boolean {

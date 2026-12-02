@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { matchEmployeesToYachts } from '@/lib/payroll'
 import { resolveYachtCrewApprovers } from '@/lib/leave-request'
 
@@ -14,7 +14,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
-  const role = (session.user as { role?: string }).role ?? ''
+  const role = hrAccessRole(session.user)
 
   const r = await db.leaveRequest.findUnique({
     where: { id },
@@ -26,7 +26,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!r) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const me = session.user.id
-  let allowed = roleMatches(role, ['ADMIN', 'SUPER_ADMIN', 'HR'])
+  let allowed = roleMatches(role, ['OWNER', 'HR'])
     || r.employee.userId === me
     || r.employee.manager?.userId === me
   if (!allowed) {

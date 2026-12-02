@@ -369,7 +369,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         }).catch(() => {})
 
         // Notify Finance + Admin
-        db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'SUPER_ADMIN'] } }, select: { id: true } })
+        db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER', 'SUPER_ADMIN'] } }, select: { id: true } })
           .then(financeUsers => db.notification.createMany({
             data: financeUsers.map(u => ({
               userId:    u.id,

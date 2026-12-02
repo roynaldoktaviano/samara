@@ -202,7 +202,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       }
 
       // Notify all Finance + Admin that an invoice was generated (fire-and-forget)
-      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'SUPER_ADMIN'] } }, select: { id: true } })
+      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER', 'SUPER_ADMIN'] } }, select: { id: true } })
         .then(financeUsers => {
           const targets = financeUsers.filter(u => u.id !== actorId) // exclude self
           if (!targets.length) return
@@ -355,7 +355,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       }, db).catch(() => {})
 
       // Notify Finance + Admin (fire-and-forget)
-      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN'] } }, select: { id: true } })
+      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER'] } }, select: { id: true } })
         .then(financeUsers => {
           if (!financeUsers.length) return
           return db.notification.createMany({

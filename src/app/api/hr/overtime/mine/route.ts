@@ -7,7 +7,7 @@ import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
-const HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_ROLES = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 // Self-service overtime: any logged-in user files/views overtime claims for their own
 // Employee record only (resolved via Employee.userId), mirroring

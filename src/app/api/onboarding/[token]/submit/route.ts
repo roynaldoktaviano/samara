@@ -6,7 +6,7 @@ import { saveJoinerValues } from '@/lib/onboarding-save'
 
 import type { Role } from '@prisma/client'
 
-const HR_NOTIFY_ROLES: Role[] = ['HR', 'ADMIN', 'SUPER_ADMIN']
+const HR_NOTIFY_ROLES: Role[] = ['HR', 'OWNER', 'SUPER_ADMIN'] // owners, not plain ADMIN (HR is owner-only)
 
 // Saves the latest values, checks every required field/document, then hands the form to HR.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {

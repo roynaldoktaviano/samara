@@ -52,7 +52,7 @@ export async function runLeadStagnantCheck(db: PrismaClient): Promise<{ reassign
   }
 
   if (stagnant.size === 0) return { reassigned: 0, escalated: 0 }
-  const admins = await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } })
+  const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } })
   let reassigned = 0
   let escalated = 0
 

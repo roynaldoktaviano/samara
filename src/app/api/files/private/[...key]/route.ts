@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
+import { hrAccessRole } from '@/lib/role-utils'
 import { authOptions } from '@/lib/auth'
 import { presignDownload } from '@/lib/r2'
 import { canViewPrivate } from '@/lib/private-files-server'
@@ -11,7 +12,7 @@ import { canViewPrivate } from '@/lib/private-files-server'
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ key: string[] }> }) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string } | undefined)?.role ?? ''
+  const role = hrAccessRole(session?.user) // HR files: OWNER/HR only, never plain ADMIN
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { key: parts } = await params

@@ -14,7 +14,7 @@ import { toast } from 'sonner'
 import { parseChatLink } from '@/lib/chat-link'
 import { SidebarProvider, Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarHeader, SidebarFooter, SidebarTrigger } from '@/components/ui/sidebar'
 import { Anchor, Calendar, LogOut, ChevronDown, Ship, UserCog, CreditCard, Bell, CheckCheck, Clock, CheckCircle2, XCircle, Briefcase, Tag, Shield, TrendingUp, TrendingDown, Building2, UserPen, Eye, EyeOff, ShoppingCart, ClipboardList, Boxes, ArrowRightLeft, Package, MapPin, IdCard, Wallet, Banknote, Compass, Send, LayoutTemplate, UserPlus, Globe, Image, FileText, MessageCircle, Mail, Receipt, Percent, PackagePlus, CalendarCheck, CalendarOff, HandCoins } from 'lucide-react'
-import { chatRole, roleMatches } from '@/lib/role-utils'
+import { chatRole, hrAccessRole, HR_ACCESS_ROLES, roleMatches } from '@/lib/role-utils'
 import { type View, type NavItem, NAV_GROUPS, MARKETING_SUB_GROUPS, navigationItems } from '@/lib/nav-items'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -163,6 +163,7 @@ function FinanceTabView() {
 const roleBadgeColor: Record<string, string> = {
   SUPER_ADMIN: 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300',
   ADMIN:      'bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300',
+  OWNER:      'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200',
   SALES:      'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300',
   FINANCE:    'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
   MARKETING:  'bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300',
@@ -174,6 +175,7 @@ const roleBadgeColor: Record<string, string> = {
 const roleLabel: Record<string, string> = {
   SUPER_ADMIN: 'Super Admin',
   ADMIN:      'Admin',
+  OWNER:      'Owner',
   SALES:      'Sales',
   FINANCE:    'Finance',
   MARKETING:  'Marketing',
@@ -528,8 +530,7 @@ export default function Home() {
 
   const fetchPendingHrLeaveRequests = useCallback(async () => {
     try {
-      const role = (session?.user as { role?: string })?.role ?? ''
-      if (!['ADMIN', 'SUPER_ADMIN', 'HR'].includes(role)) return
+      if (!roleMatches(hrAccessRole(session?.user), HR_ACCESS_ROLES)) return
       const res = await fetch('/api/hr/leave-requests')
       if (res.ok) {
         const data = await res.json()
@@ -542,8 +543,7 @@ export default function Home() {
 
   const fetchPendingHrBusinessTrips = useCallback(async () => {
     try {
-      const role = (session?.user as { role?: string })?.role ?? ''
-      if (!['ADMIN', 'SUPER_ADMIN', 'HR'].includes(role)) return
+      if (!roleMatches(hrAccessRole(session?.user), HR_ACCESS_ROLES)) return
       const res = await fetch('/api/hr/business-trips')
       if (res.ok) {
         const data = await res.json()
@@ -556,8 +556,7 @@ export default function Home() {
 
   const fetchPendingHrRecruitment = useCallback(async () => {
     try {
-      const role = (session?.user as { role?: string })?.role ?? ''
-      if (!['ADMIN', 'SUPER_ADMIN', 'HR'].includes(role)) return
+      if (!roleMatches(hrAccessRole(session?.user), HR_ACCESS_ROLES)) return
       const res = await fetch('/api/hr/recruitment-requests')
       if (res.ok) {
         const data = await res.json()
@@ -579,8 +578,7 @@ export default function Home() {
 
   const fetchPendingHrOvertime = useCallback(async () => {
     try {
-      const role = (session?.user as { role?: string })?.role ?? ''
-      if (!['ADMIN', 'SUPER_ADMIN', 'HR'].includes(role)) return
+      if (!roleMatches(hrAccessRole(session?.user), HR_ACCESS_ROLES)) return
       const res = await fetch('/api/hr/overtime')
       if (res.ok) {
         const data = await res.json()
@@ -909,7 +907,7 @@ export default function Home() {
   const isFinance = userRole === 'FINANCE' || userRole === 'ADMIN'
   const tenantFeatures = (session.user as { tenantFeatures?: Record<string, boolean> }).tenantFeatures ?? {}
   const visibleNavItems = navigationItems.filter((item) =>
-    ((allowedModules ? allowedModules.includes(item.id) : roleMatches(userRole, item.roles)) &&
+    ((allowedModules ? allowedModules.includes(item.id) : roleMatches(hrAccessRole(session.user), item.roles)) &&
     (!item.feature || tenantFeatures[item.feature] === true) &&
     (item.id !== 'my-recruitment' || showMyRecruitment)) ||
     // Approvers can be any login (e.g. Recruitment Request approvers) — surface My Approvals

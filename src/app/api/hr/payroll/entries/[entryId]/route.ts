@@ -4,11 +4,11 @@ import type { Prisma } from '@prisma/client'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { computeTotals, OtherIncomeItem } from '@/lib/payroll'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE']
+const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 
 // Every earning/deduction figure a PATCH may override — kept in one place so the route
 // and the total-recompute step agree on exactly what's editable. otherIncomeSnap is
@@ -22,7 +22,7 @@ const EDITABLE_FIELDS = [
 export async function GET(_: NextRequest, { params }: { params: Promise<{ entryId: string }> }) {
   const { entryId } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
@@ -38,7 +38,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ entryI
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ entryId: string }> }) {
   const { entryId } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
@@ -91,7 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ en
 export async function DELETE(_: NextRequest, { params }: { params: Promise<{ entryId: string }> }) {
   const { entryId } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
