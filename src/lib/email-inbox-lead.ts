@@ -16,7 +16,18 @@ export async function findEmailThreadLeadId(db: PrismaClient, fromEmail: string,
     : null
   if (own) return own.id
   const any = await db.lead.findFirst({ where, orderBy: { updatedAt: 'desc' }, select: { id: true } })
-  return any?.id ?? null
+  if (any) return any.id
+  // A lead is archived once it becomes a booking, but its deal stays on the board until Won —
+  // show that lead (and its Booking Confirmation / Send Invoice 1 deal) rather than "Create lead".
+  const booked = await db.lead.findFirst({
+    where: {
+      deletedAt: { not: null }, bookingId: { not: null }, email: where.email,
+      deals: { some: { deletedAt: null, bookingId: { not: null }, stage: { in: ['BOOKING_CONFIRMATION', 'INVOICE_SENT'] } } },
+    },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+  })
+  return booked?.id ?? null
 }
 
 /**

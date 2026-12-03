@@ -44,7 +44,7 @@ import {
 } from './freshsales-archive'
 import { OWNER_EMAIL_OVERRIDE, freshchatAgentResolver } from './lead-chat-owner'
 import { inactiveSalesUserIds, unavailableSalesUsers } from './sales-availability'
-import { CONVERSATION_STAGES } from './lead-pipeline'
+import { BOOKING_STAGES, CONVERSATION_STAGES } from './lead-pipeline'
 import { yachtFromFreshsales } from './deal-product-interest'
 import { formatDealName } from './deal-name'
 import { sendPushToUser } from './push'
@@ -166,13 +166,15 @@ type LeadRow = Prisma.LeadGetPayload<{ select: typeof LEAD_SELECT }>
 const DEAL_SELECT = {
   id: true, freshsalesDealId: true, orderId: true, leadId: true, customerId: true, brand: true, tripType: true, productInterest: true, stage: true, stageUpdatedAt: true,
   lostReason: true, lostNote: true, amount: true, currency: true, travelStartDate: true, travelEndDate: true, guestCount: true,
-  ownerId: true, createdAt: true, deletedAt: true, channel: true, paymentStatus: true, neverUpload: true,
+  ownerId: true, createdAt: true, deletedAt: true, channel: true, paymentStatus: true, neverUpload: true, bookingId: true,
   bookingType: true, enquiryChannel: true, enquiryTripType: true, amountUsd: true, fxRate: true,
 } satisfies Prisma.DealSelect
 // Marketing classification is only filled in where the ERP deal has none — sales may have set it.
 const FILL_ONLY_DEAL_FIELDS = new Set(['bookingType', 'enquiryChannel', 'enquiryTripType'])
 type DealRow = Prisma.DealGetPayload<{ select: typeof DEAL_SELECT }>
 type DealWant = Partial<Omit<DealRow, 'id'>>
+// Trip facts of a deal on an ERP booking — the booking owns them, Freshsales doesn't overwrite.
+const BOOKED_DEAL_FIELDS = ['amount', 'currency', 'amountUsd', 'fxRate', 'travelStartDate', 'travelEndDate', 'guestCount'] as const satisfies readonly (keyof DealWant)[]
 
 // An ERP deal born during dual-write (website form / chat) is the same deal as the Freshsales one
 // the deal maker made for that enquiry when both were opened this close together — it then takes
@@ -333,9 +335,12 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
   }
 
   // Unlinked ERP records, for linking FS contacts that have no lead/guest yet
+  // Live leads first; then leads archived because they became a booking (POST /api/bookings archives
+  // them) — their deal lives on, so the Freshsales contact must join it rather than get a duplicate
+  // lead + deal (Roy, 3 Dec 2026: Leversteijn showed Booking Confirmation after Send Invoice 1).
   const freeLeadByEmail = new Map<string, LeadRow[]>(), freeLeadByPhone = new Map<string, LeadRow[]>()
-  for (const l of leads) {
-    if (l.freshsalesContactId || l.deletedAt || l.source === DEAL_CARD_SOURCE) continue
+  for (const l of [...leads.filter(x => !x.deletedAt), ...leads.filter(x => x.deletedAt && x.bookingId)]) {
+    if (l.freshsalesContactId || l.source === DEAL_CARD_SOURCE) continue
     const e = normEmail(l.email), p = normPhone(l.phone)
     if (e) freeLeadByEmail.set(e, [...(freeLeadByEmail.get(e) ?? []), l])
     if (p) freeLeadByPhone.set(p, [...(freeLeadByPhone.get(p) ?? []), l])
@@ -613,6 +618,22 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
       want = { ...want }
       delete want.stage; delete want.stageUpdatedAt; delete want.lostReason; delete want.lostNote
       inc('deal: ERP conversation stage ahead of Freshsales — kept')
+    }
+    // A deal on an ERP booking is moved by the booking itself (created → Booking Confirmation,
+    // invoice → Send Invoice 1, payment → Won; syncLeadStageFromBooking). Freshsales lags behind
+    // when sales don't drag the card there, so it may not pull such a deal back — only Lost
+    // (a manual call) still comes through.
+    const erpBookingRank = cur.bookingId ? BOOKING_STAGES.indexOf(cur.stage) : -1
+    if (want.stage && want.stage !== 'CLOSED_LOST' && erpBookingRank >= 0 && erpBookingRank > BOOKING_STAGES.indexOf(want.stage)) {
+      want = { ...want }
+      delete want.stage; delete want.stageUpdatedAt; delete want.lostReason; delete want.lostNote
+      inc('deal: ERP booking stage ahead of Freshsales — kept')
+    }
+    // Same for the trip facts: once booked, dates / pax / value are the booking's, not the
+    // enquiry's estimate in Freshsales (e.g. "15–23 May, flexible" vs the booked 19–21 May).
+    if (cur.bookingId) {
+      want = { ...want }
+      for (const k of BOOKED_DEAL_FIELDS) delete want[k]
     }
     const data: Json = {}
     const fields: Record<string, [unknown, unknown]> = {}

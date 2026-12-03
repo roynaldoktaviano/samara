@@ -23,7 +23,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const body = await request.json().catch(() => ({})) as { dealId?: unknown; qualified?: unknown }
     if (typeof body.dealId !== 'string' || typeof body.qualified !== 'boolean') return NextResponse.json({ error: 'dealId and qualified are required' }, { status: 400 })
 
-    const lead = await db.lead.findFirst({ where: { id, deletedAt: null, ...leadOwnerScope(role, session.user.id) }, select: { id: true, name: true } })
+    // A lead archived because it became a booking keeps its deal — that deal can still be ticked
+    const lead = await db.lead.findFirst({ where: { id, OR: [{ deletedAt: null }, { bookingId: { not: null } }], ...leadOwnerScope(role, session.user.id) }, select: { id: true, name: true } })
     if (!lead) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     const deal = await db.deal.findFirst({ where: { id: body.dealId, leadId: id, deletedAt: null }, select: { id: true, qualifiedLeadAt: true } })
     if (!deal) return NextResponse.json({ error: 'Deal not found on this lead' }, { status: 404 })
