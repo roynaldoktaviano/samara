@@ -5,6 +5,7 @@ import { putToR2 } from '@/lib/r2'
 import { resolveTenantBySlugFull } from '@/lib/resolve-tenant'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { notifyNewLead } from '@/lib/lead-notify'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
 import { autoLinkNewConversation } from '@/lib/whatsapp-lead'
 import { fillLeadContactFromText, isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
@@ -424,6 +425,9 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
               }
             })().catch(e => console.error('[whatsapp webhook] guest deal maker failed', e))
           }
+          // Brand-new Lead from this number → "New lead" notice + Leads badge. After the deal maker,
+          // so an owner it already told ("New enquiry: …") isn't told twice (src/lib/lead-notify.ts).
+          if (leadCreated && chatLeadId) await notifyNewLead(db, chatLeadId, { via: `WhatsApp (${brand})`, tenantId: tenant.id, push: false })
         }
       }
     }

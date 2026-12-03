@@ -17,3 +17,16 @@ export function parseChatLink(link: string | null | undefined): { channel: ChatL
   const m = link?.match(/^(whatsapp|instagram|email):(.+)$/)
   return m ? { channel: m[1] as ChatLinkChannel, id: m[2] } : null
 }
+
+// Same idea for a Lead ("lead:<id>") — the "New lead" notice (src/lib/lead-notify.ts) opens the
+// Leads page on that lead.
+export function leadLink(leadId: string): string {
+  return `lead:${leadId}`
+}
+
+export function parseLeadLink(link: string | null | undefined): string | null {
+  return link?.match(/^lead:(.+)$/)?.[1] ?? null
+}
+
+/** Unread notices that count toward the red badge on the Leads menu. */
+export const NEW_LEAD_NOTIFICATION_TYPES = ['LEAD_NEW', 'LEAD_ASSIGNED']

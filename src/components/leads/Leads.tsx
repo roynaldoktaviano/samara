@@ -224,7 +224,10 @@ const FAILURE_REASON_LABEL: Record<WebhookFailure['reason'], string> = {
 }
 
 /* ─── Main Component ─────────────────────────────────────────────────────── */
-export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
+export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
+  // "New lead" notice / push clicked → open that lead's detail once.
+  deepLinkId?: string | null
+  onDeepLinkHandled?: () => void
   // Hand-off to the Chat module once a follow-up is sent, so the rep lands in the thread.
   onOpenWhatsapp?: (conversationId: string) => void
   // Instagram / Messenger thread (Contact History card click).
@@ -387,6 +390,24 @@ export default function Leads({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onO
       .then(d => d && setDetail(cur => cur?.id === l.id ? { ...cur, dealName: d.dealName, guestId: d.guestId, bookingId: d.bookingId } : cur))
       .catch(() => {})
   }
+
+  // Deep link from a "New lead" notice: fetch that one row (same shape as the list) and open it.
+  useEffect(() => {
+    if (!deepLinkId) return
+    let cancelled = false
+    fetch(`/api/leads?id=${encodeURIComponent(deepLinkId)}&limit=1`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (cancelled) return
+        const row = (Array.isArray(d) ? d : d?.leads)?.[0] as Lead | undefined
+        if (row) openDetail(row)
+        else toast.error('Lead not found — it may have been reassigned or removed')
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) onDeepLinkHandled?.() })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkId])
 
   const closeDetail = () => { setDetailOpen(false); setDetail(null); setInquiries(null); setContacts(null); setPageViews(null) }
 

@@ -9,6 +9,7 @@ import { classifyLeadOrigin, LEAD_ORIGINS, LEAD_ORIGIN_SELECT, sourceLabel, type
 import { WHATSAPP_BRANDS, clampTenantBrand, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { isLeadEntrySource, refreshLeadEntrySources } from '@/lib/lead-entry-source'
 import { runDealMakerLocked } from '@/lib/deal-maker'
+import { notifyNewLead } from '@/lib/lead-notify'
 
 // New leads (webhooks, chats, the Freshsales sync) arrive without Lead.entrySource; classify them
 // before listing. Throttled per process — the 15-min Freshsales job re-checks every lead anyway.
@@ -48,6 +49,9 @@ export async function GET(request: NextRequest) {
 
     const where: Record<string, unknown> = { deletedAt: null, ...leadOwnerScope((session.user as { role?: string }).role, session.user.id) }
     if (stage) where.stage = stage
+    // One lead by id (the "New lead" notice deep link) — still inside the owner scope above.
+    const idParam = searchParams.get('id')
+    if (idParam) where.id = idParam
     if (search) {
       where.OR = [
         { name:  { contains: search, mode: 'insensitive' } },
@@ -215,6 +219,8 @@ export async function POST(request: NextRequest) {
     } catch (e) {
       console.error('[leads] deal maker failed', e)
     }
+    // Someone else entered it (admin → round-robin owner, or unowned → admins) — tell them.
+    await notifyNewLead(db, lead.id, { via: 'Manual entry', actorId: session.user.id, tenantId: session.user.tenantId })
 
     logActivity({
       userId:   session?.user?.id   ?? '',

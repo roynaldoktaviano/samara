@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import type { PrismaClient } from '@prisma/client'
+import { notifyNewLead } from '@/lib/lead-notify'
 import { resolveTenantBySlugFull } from '@/lib/resolve-tenant'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { logActivity } from '@/lib/activity'
@@ -191,7 +192,7 @@ function vesselFromNames(...names: string[]): string | null {
   return null
 }
 
-async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string): Promise<IngestResult> {
+async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string, tenantId?: string): Promise<IngestResult> {
   const f = lead.fields
   // Same identity rule as the website form: normalised email, exact E.164 (Meta sends "+62…").
   const email = normalizeEmail(f.email) ?? ''
@@ -235,8 +236,11 @@ async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string):
   // same person arriving from the form and an Instant Form at once is one Lead and one deal.
   const lockKeys = contactLockKeys(email, phoneE164)
 
+  // Set when this delivery created a brand-new Lead → "New lead" notice after commit.
+  let newLeadId: string | null = null
   const result = await db.$transaction(async (tx) => {
     await lockContact(tx, lockKeys)
+    newLeadId = null
 
     // Meta retries deliveries it didn't get a 200 for — the leadgen id makes that idempotent.
     if (lead.leadgenId) {
@@ -285,6 +289,7 @@ async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string):
         select: { id: true },
       })
       ownerId = created.id
+      newLeadId = created.id
     }
 
     const inquiry = await tx.inquiry.create({
@@ -342,6 +347,7 @@ async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string):
 
   if (!result.duplicate) {
     await flushDealPushes(db, result.pushes)
+    if (newLeadId) await notifyNewLead(db, newLeadId, { via: 'Meta lead form', tenantId })
     logActivity({
       userId: '', userName: 'Meta Lead Ads', userRole: 'SYSTEM',
       action: 'CREATE', entity: result.ownerType === 'customer' ? 'Customer' : 'Lead', entityId: result.ownerId,
@@ -460,7 +466,7 @@ export async function POST(request: NextRequest) {
             formNames.set(formId, str(form?.name))
           }
           const lead = toMetaLead({ ...graphLead, form_name: formNames.get(formId) ?? '' })
-          const result = await ingestLead(db, lead, tenant.slug)
+          const result = await ingestLead(db, lead, tenant.slug, tenant.id)
           if (!result.ok) logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: result.reason, rawPayload: lead.raw })
         } catch (error) {
           logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: 'exception', detail: String(error), rawPayload: toJsonSafe(value) })
@@ -486,7 +492,7 @@ export async function POST(request: NextRequest) {
     const results: (IngestResult & { id: string | null })[] = []
     for (const row of rows) {
       const lead = toMetaLead(row)
-      const result = await ingestLead(db, lead, tenant.slug)
+      const result = await ingestLead(db, lead, tenant.slug, tenant.id)
       if (!result.ok) logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: result.reason, rawPayload: lead.raw })
       results.push({ id: lead.leadgenId || null, ...result })
     }

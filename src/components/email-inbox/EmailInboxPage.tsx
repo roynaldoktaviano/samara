@@ -402,7 +402,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
               <Plus className="h-4 w-4" />
             </Button>
           </div>
-          <div role="group" aria-label="Folders" className="flex gap-1.5 overflow-x-auto">
+          <div role="group" aria-label="Folders" className="flex flex-wrap gap-1.5">
             {FOLDERS.map(f => (
               <button key={f.key} type="button" aria-pressed={folder === f.key} onClick={() => setFolder(f.key)}
                 className={`h-7 px-3 shrink-0 rounded-full text-xs font-medium transition-colors ${folder === f.key ? 'text-info-foreground' : 'bg-muted text-foreground/70 hover:bg-accent'}`}

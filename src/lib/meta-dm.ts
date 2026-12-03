@@ -5,6 +5,7 @@ import type { TenantSecretKey } from '@/lib/tenant-secrets-definitions'
 import { WHATSAPP_BRANDS, WHATSAPP_BRAND_LABELS, WHATSAPP_GRAPH_VERSION } from '@/lib/whatsapp-brands'
 import { isR2Configured, putToR2 } from '@/lib/r2'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { notifyNewLead } from '@/lib/lead-notify'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
 import { sendPushToUser } from '@/lib/push'
 import { isViewing } from '@/lib/chat-presence'
@@ -551,6 +552,8 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           if (leadId && !stale) await recordLeadInbound(db, leadId, now)
           // Email / phone typed in the DM → onto the lead (Meta doesn't share them otherwise).
           if (leadId) await fillLeadContactFromText(db, leadId, described.text)
+          // Brand-new Lead from this DM → "New lead" notice + Leads badge (src/lib/lead-notify.ts).
+          if (created && leadId && !stale) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
           // Linking to an existing lead may have handed the chat to that lead's owner.
           if (justLinked && !created) {
             conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })

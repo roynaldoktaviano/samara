@@ -1,5 +1,6 @@
 import type { PrismaClient, WhatsappBrand } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
+import { notifyNewLead } from '@/lib/lead-notify'
 import { resolveTenantBySlugFull } from '@/lib/resolve-tenant'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { logActivity } from '@/lib/activity'
@@ -221,8 +222,11 @@ export async function POST(request: NextRequest) {
       /siloina/.test(brandField) ? 'SILOINA' : /otium/.test(brandField) ? 'OTIUM' : /mischief/.test(brandField) ? 'MISCHIEF' : /samara/.test(brandField) ? 'SAMARA'
         : brandForInquiry(website, tripType, tenantDefaultBrand(tenant.slug)))
 
+    // Set when this submission created a brand-new Lead → "New lead" notice after commit.
+    let newLeadId: string | null = null
     const { ownerType, ownerId, duplicate, pushes } = await db.$transaction(async (tx) => {
       await lockContact(tx, lockKeys)
+      newLeadId = null
 
       let ownerType: 'customer' | 'lead'
       let ownerId: string
@@ -271,6 +275,7 @@ export async function POST(request: NextRequest) {
           select: { id: true },
         })
         ownerId = created.id
+        newLeadId = created.id
       }
 
       // Same submission already recorded moments ago → don't store a second copy.
@@ -352,6 +357,7 @@ export async function POST(request: NextRequest) {
 
     if (duplicate) return json({ ok: true, ownerType, ownerId, duplicate: true })
     await flushDealPushes(db, pushes)
+    if (newLeadId) await notifyNewLead(db, newLeadId, { via: 'Website form', tenantId: tenant.id })
 
     logActivity({
       userId: '', userName: 'Website CF7', userRole: 'SYSTEM',

@@ -11,7 +11,7 @@ import { getTenantBranding } from '@/lib/tenant-branding'
 import { formatRelative } from '@/lib/format'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
-import { parseChatLink } from '@/lib/chat-link'
+import { parseChatLink, parseLeadLink, NEW_LEAD_NOTIFICATION_TYPES } from '@/lib/chat-link'
 import { SidebarProvider, Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarHeader, SidebarFooter, SidebarTrigger } from '@/components/ui/sidebar'
 import { Anchor, Calendar, LogOut, ChevronDown, Ship, UserCog, CreditCard, Bell, CheckCheck, Clock, CheckCircle2, XCircle, Briefcase, Tag, Shield, TrendingUp, TrendingDown, Building2, UserPen, Eye, EyeOff, ShoppingCart, ClipboardList, Boxes, ArrowRightLeft, Package, MapPin, IdCard, Wallet, Banknote, Compass, Send, LayoutTemplate, UserPlus, Globe, Image, FileText, MessageCircle, Mail, Receipt, Percent, PackagePlus, CalendarCheck, CalendarOff, HandCoins } from 'lucide-react'
 import { chatRole, hrAccessRole, HR_ACCESS_ROLES, roleMatches } from '@/lib/role-utils'
@@ -320,9 +320,12 @@ export default function Home() {
   // Tapping a chat push on a phone/desktop lands on /?open=<link> (public/sw.js) — read once
   // here so the first render already shows that conversation.
   const [openParam] = useState(() => typeof window === 'undefined' ? null : parseChatLink(new URLSearchParams(window.location.search).get('open')))
+  // Same for a "New lead" push (`?open=lead:<id>`) → Leads page with that lead open.
+  const [openLeadParam] = useState(() => typeof window === 'undefined' ? null : parseLeadLink(new URLSearchParams(window.location.search).get('open')))
   const [currentView, setCurrentView] = useState<View>(() => {
     if (typeof window === 'undefined') return 'calendar'
     if (openParam) return openParam.channel === 'email' ? 'chat-email' : 'chat-inbox'
+    if (openLeadParam) return 'leads'
     return (localStorage.getItem('lastView') as View | null) ?? 'calendar'
   })
   // Remembers the last section visited so a browser refresh lands back where the
@@ -341,8 +344,18 @@ export default function Home() {
   // Bumped on every notification-driven chat open: the inbox screens only read their deep-link
   // prop on mount, so re-keying them makes a click work even while that screen is already open.
   const [chatNavKey, setChatNavKey] = useState(0)
-  // Opens the conversation a notice points at (Notification.link / `?open=` from an OS push).
+  // Generic version of the same idea, for every other notification-click deep link:
+  // holds which view the id belongs to (so a page only consumes it when it's actually
+  // the one being navigated to) and the record id itself.
+  const [deepLink, setDeepLink] = useState<{ view: View; id: string } | null>(() => openLeadParam ? { view: 'leads', id: openLeadParam } : null)
+  // Opens the conversation (or lead) a notice points at (Notification.link / `?open=` from an OS push).
   const openChatLink = useCallback((link: string | null | undefined) => {
+    const leadId = parseLeadLink(link)
+    if (leadId) {
+      setDeepLink({ view: 'leads', id: leadId })
+      setCurrentView('leads')
+      return true
+    }
     const target = parseChatLink(link)
     if (!target) return false
     if (target.channel === 'email') {
@@ -367,10 +380,6 @@ export default function Home() {
   // detail view on the Purchase Orders page — there's no URL routing between
   // top-level views in this app, so this is the plain state-lifting equivalent.
   const [pendingPoId, setPendingPoId] = useState<string | null>(null)
-  // Generic version of the same idea, for every other notification-click deep link:
-  // holds which view the id belongs to (so a page only consumes it when it's actually
-  // the one being navigated to) and the record id itself.
-  const [deepLink, setDeepLink] = useState<{ view: View; id: string } | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [showUserMenu, setShowUserMenu] = useState(false)
   const [profileOpen, setProfileOpen]   = useState(false)
@@ -419,7 +428,7 @@ export default function Home() {
           else if (n.type === 'DEPOSIT_DUE_H0')        toast.error(n.title,   { description: n.body })
           else if (n.type === 'DEPOSIT_DUE_H1')        toast.warning(n.title, { description: n.body })
           else if (n.type === 'PR_VERIFY_REMINDER')    toast.warning(n.title, { description: n.body })
-          else if (parseChatLink(n.link))             toast.info(n.title, { description: n.body, action: { label: 'Open', onClick: () => { fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x)); openChatLink(n.link) } } })
+          else if (parseChatLink(n.link) || parseLeadLink(n.link)) toast.info(n.title, { description: n.body, action: { label: 'Open', onClick: () => { fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x)); openChatLink(n.link) } } })
           else                                          toast.info(n.title,    { description: n.body })
         })
       }
@@ -714,6 +723,8 @@ export default function Home() {
       'hr-recruitment': () => { fetchPendingHrRecruitment(); fetchMyRecruitmentSummary(); fetchNotifications(); window.dispatchEvent(new Event('hr-recruitment-changed')) },
       'my-works': () => { fetchAssignedWorks(); fetchNotifications(); window.dispatchEvent(new Event('my-works-changed')) },
       // 'chat-changed' lets an open inbox/thread refresh instantly too (see UnifiedInbox / WhatsAppThread).
+      // New lead created (src/lib/lead-notify.ts) → bell toast + Leads badge.
+      'leads': fetchNotifications,
       'chat': () => { fetchUnreadWhatsapp(); fetchUnreadInstagram(); fetchUnreadEmailInbox(); fetchNotifications(); window.dispatchEvent(new Event('chat-changed')) },
     }
     const es = new EventSource('/api/realtime/events')
@@ -819,7 +830,10 @@ export default function Home() {
     markOneRead(n.id)
     setNotifOpen(false)
     if (openChatLink(n.link)) {
-      // Chat notice (WhatsApp / Instagram / Messenger / Email) → straight into that conversation.
+      // Chat notice (WhatsApp / Instagram / Messenger / Email) → straight into that conversation;
+      // "New lead" notice → Leads page with that lead open.
+    } else if (NEW_LEAD_NOTIFICATION_TYPES.includes(n.type)) {
+      setCurrentView('leads')
     } else if (n.type.startsWith('TASK_')) {
       setCurrentView('my-works')
     } else if (n.type === 'RECRUITMENT_REQUESTED' || n.type === 'RECRUITMENT_USER_INTERVIEW_RESULT') {
@@ -927,6 +941,15 @@ export default function Home() {
     setNotifications(prev => prev.map(n => n.type === 'INVOICE_READY' ? { ...n, isRead: true } : n))
   }
 
+  // Red badge on Leads: unread "New lead" / "New enquiry" notices; opening Leads clears it.
+  const newLeadsCount = notifications.filter(n => !n.isRead && NEW_LEAD_NOTIFICATION_TYPES.includes(n.type)).length
+  const markNewLeadsAsRead = () => {
+    const unread = notifications.filter(n => !n.isRead && NEW_LEAD_NOTIFICATION_TYPES.includes(n.type))
+    if (!unread.length) return
+    unread.forEach(n => fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}))
+    setNotifications(prev => prev.map(n => NEW_LEAD_NOTIFICATION_TYPES.includes(n.type) ? { ...n, isRead: true } : n))
+  }
+
   const isCurrentViewAllowed = visibleNavItems.some((item) => item.id === currentView)
   const activeView = isCurrentViewAllowed ? currentView : visibleNavItems[0]?.id ?? 'calendar'
 
@@ -938,7 +961,7 @@ export default function Home() {
       case 'destinations': return <Destinations />
       case 'bookings':     return <Bookings deepLinkId={deepLink?.view === 'bookings' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'customers':    return <Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
-      case 'leads':        return <Leads onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
+      case 'leads':        return <Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'calendar':     return <CalendarView />
       case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
       case 'sales-pipeline': return <SalesPipeline onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
@@ -1093,7 +1116,8 @@ export default function Home() {
                   (item.id === 'finance-delivery-fee-reimbursements' && pendingDeliveryFeeReimbursements > 0) ||
                   (item.id === 'finance-business-trip-reimbursements' && pendingBusinessTripReimbursements > 0) ||
                   (item.id === 'chat-email' && unreadEmailInbox > 0) ||
-                  (item.id === 'chat-inbox' && (unreadWhatsapp + unreadInstagram) > 0)
+                  (item.id === 'chat-inbox' && (unreadWhatsapp + unreadInstagram) > 0) ||
+                  (item.id === 'leads' && newLeadsCount > 0)
                 const dotCount =
                   item.id === 'payments' && isFinance ? pendingPayments + pendingRefunds :
                   item.id === 'bookings' && !isFinance ? invoiceReadyCount + pendingRefunds :
@@ -1114,6 +1138,7 @@ export default function Home() {
                   item.id === 'finance-business-trip-reimbursements' ? pendingBusinessTripReimbursements :
                   item.id === 'chat-email' ? unreadEmailInbox :
                   item.id === 'chat-inbox' ? unreadWhatsapp + unreadInstagram :
+                  item.id === 'leads' ? newLeadsCount :
                   0
                 const isItemActive = activeView === item.id
                 return (
@@ -1122,6 +1147,7 @@ export default function Home() {
                       onClick={() => {
                         setCurrentView(item.id)
                         if (item.id === 'bookings') markInvoiceReadyAsRead()
+                        if (item.id === 'leads') markNewLeadsAsRead()
                       }}
                       isActive={isItemActive}
                       className={`relative !py-3.5 !px-3 rounded-lg transition-colors ${asChild ? 'pl-8 text-xs' : 'text-[13px]'} ${
