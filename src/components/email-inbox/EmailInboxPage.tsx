@@ -7,7 +7,7 @@ import { canMarkChatRead } from '@/lib/chat-read'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Inbox,
-  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Plus, PanelRight,
+  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Plus, PanelRight, Archive, ArchiveRestore, Undo2,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -34,6 +34,10 @@ interface ConversationSummary {
   starred: boolean
   messageCount: number
   hasReply: boolean
+  // The contact has written at least once — a thread we started only reaches the Inbox once they reply
+  hasInbound: boolean
+  archivedAt: string | null
+  trashedAt: string | null
   attachmentUrls: string[]
   assignedTo: { id: string; name: string | null } | null
 }
@@ -48,21 +52,36 @@ interface Message {
   sentByName: string | null
   createdAt: string
 }
-interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'attachmentUrls'> {
+interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'hasInbound' | 'attachmentUrls'> {
   messages: Message[]
   // Lead with the sender's address (src/lib/email-inbox-lead.ts), edited in the panel beside the thread
   leadId: string | null
 }
-type Folder = 'inbox' | 'unread' | 'starred' | 'sent'
+type Folder = 'inbox' | 'unread' | 'starred' | 'sent' | 'archived' | 'trash'
 type Sort = 'newest' | 'oldest'
 
-// Views over the same thread list — "Sent" = threads we've replied to
+// Views over the same thread list, Gmail-style: Inbox = threads the contact has written in (an
+// email we sent stays in Sent only until they reply), Sent = threads we've written in, Archived /
+// Trash = threads put away with Archive / Delete (a new inbound email brings them back to Inbox).
 const FOLDERS: { key: Folder; label: string }[] = [
   { key: 'inbox', label: 'Inbox' },
   { key: 'unread', label: 'Unread' },
   { key: 'starred', label: 'Starred' },
   { key: 'sent', label: 'Sent' },
+  { key: 'archived', label: 'Archived' },
+  { key: 'trash', label: 'Trash' },
 ]
+function inFolder(c: Pick<ConversationSummary, 'unreadCount' | 'starred' | 'hasReply' | 'hasInbound' | 'archivedAt' | 'trashedAt'>, f: Folder) {
+  if (f === 'trash') return !!c.trashedAt
+  if (c.trashedAt) return false
+  switch (f) {
+    case 'inbox': return c.hasInbound && !c.archivedAt
+    case 'unread': return c.unreadCount > 0
+    case 'starred': return c.starred
+    case 'sent': return c.hasReply
+    case 'archived': return !!c.archivedAt
+  }
+}
 
 const iconBtn = 'size-8 text-muted-foreground hover:text-foreground'
 
@@ -268,6 +287,29 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     }
   }
 
+  /** Archive / Delete (and their undo) — the row leaves the current folder straight away. */
+  async function moveThread(id: string, change: { archived: boolean } | { trashed: boolean }, undoable = true) {
+    const now = new Date().toISOString()
+    const patch = 'archived' in change ? { archivedAt: change.archived ? now : null } : { trashedAt: change.trashed ? now : null }
+    const before = conversations.find(c => c.id === id)
+    setConversations(prev => prev.map(p => p.id === id ? { ...p, ...patch } : p))
+    if (id === activeId && before && !inFolder({ ...before, ...patch }, folder)) closeThread()
+    const res = await fetch(`/api/email-inbox/conversations/${id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+    }).catch(() => null)
+    if (!res?.ok) {
+      toast.error('Failed to update email')
+      loadConversations()
+      return
+    }
+    if (!undoable) return
+    const label = 'archived' in change
+      ? (change.archived ? 'Archived' : 'Moved to Inbox')
+      : (change.trashed ? 'Moved to Trash' : 'Restored')
+    const undo = 'archived' in change ? { archived: !change.archived } : { trashed: !change.trashed }
+    toast.success(label, { action: { label: 'Undo', onClick: () => moveThread(id, undo, false) } })
+  }
+
   async function sendReply() {
     if ((draft.isEmpty && pendingAttachments.length === 0) || !activeId) return
     setSending(true)
@@ -323,14 +365,12 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   useEffect(() => { sendReplyRef.current = sendReply })
 
   const q = search.trim().toLowerCase()
-  const inFolder = (c: ConversationSummary, f: Folder) =>
-    f === 'inbox' || (f === 'unread' ? c.unreadCount > 0 : f === 'starred' ? c.starred : c.hasReply)
   const filtered = conversations.filter(c =>
     inFolder(c, folder) &&
     (!q || (c.fromName ?? '').toLowerCase().includes(q) || c.fromEmail.toLowerCase().includes(q) ||
       c.subject.toLowerCase().includes(q) || (c.lastMessagePreview ?? '').toLowerCase().includes(q)))
   if (sort === 'oldest') filtered.reverse() // API returns newest first
-  const unreadTotal = conversations.filter(c => c.unreadCount > 0).length
+  const unreadTotal = conversations.filter(c => c.unreadCount > 0 && !c.trashedAt).length
   const folderCounts = Object.fromEntries(FOLDERS.map(f => [f.key, conversations.filter(c => inFolder(c, f.key)).length])) as Record<Folder, number>
   const folderLabel = FOLDERS.find(f => f.key === folder)!.label
   const activeIndex = filtered.findIndex(c => c.id === activeId)
@@ -388,7 +428,8 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
               <Inbox className="h-10 w-10 mx-auto mb-3 opacity-30" />
               {conversations.length === 0 ? 'No emails yet — inbound messages will show up here.'
                 : q ? 'No matches'
-                : folder === 'starred' ? 'No starred emails' : folder === 'unread' ? 'You’re all caught up' : folder === 'sent' ? 'No sent emails' : 'No matches'}
+                : folder === 'starred' ? 'No starred emails' : folder === 'unread' ? 'You’re all caught up' : folder === 'sent' ? 'No sent emails'
+                : folder === 'archived' ? 'No archived emails' : folder === 'trash' ? 'Trash is empty' : 'No emails in your inbox'}
             </div>
           ) : filtered.map(c => {
             const unread = c.unreadCount > 0
@@ -415,6 +456,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                       className={`shrink-0 text-muted-foreground/60 hover:text-muted-foreground transition-opacity ${c.starred ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}>
                       <Star className={`h-3.5 w-3.5 ${c.starred ? 'fill-[#f4b400] text-[#f4b400]' : ''}`} />
                     </button>
+                    <ThreadActions c={c} onMove={moveThread} className="h-3.5 w-3.5" buttonClass="shrink-0 text-muted-foreground/60 hover:text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" />
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2 break-words">{c.lastMessagePreview || '—'}</p>
                   {c.attachmentUrls.length > 0 && (
@@ -465,6 +507,10 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                   <Star className={`size-[18px] ${detail.starred ? 'fill-[#f4b400] text-[#f4b400]' : ''}`} />
                 </Button>
               )}
+              {detail && (() => {
+                const row = conversations.find(c => c.id === detail.id)
+                return row ? <ThreadActions c={row} onMove={moveThread} className="size-[18px]" asIconButtons /> : null
+              })()}
               {!panelOpen && (
                 <Button type="button" variant="ghost" size="icon" onClick={() => togglePanel(true)} title="Show lead" aria-label="Show lead" className={iconBtn}>
                   <PanelRight className="size-[18px]" />
@@ -566,8 +612,40 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
 
       <ComposeDialog open={compose.open} resetKey={compose.key} initial={compose.initial}
         onOpenChange={open => setCompose(prev => ({ ...prev, open }))}
-        onSent={async id => { await loadConversations(); setFolder('inbox'); openConversation({ id, unreadCount: 0 }) }} />
+        onSent={async id => { await loadConversations(); setFolder('sent'); openConversation({ id, unreadCount: 0 }) }} />
     </div>
+  )
+}
+
+/** Archive / Move to Inbox + Delete / Restore for one thread (list row hover and thread header). */
+function ThreadActions({ c, onMove, className, buttonClass, asIconButtons }: {
+  c: Pick<ConversationSummary, 'id' | 'archivedAt' | 'trashedAt'>
+  onMove: (id: string, change: { archived: boolean } | { trashed: boolean }) => void
+  className: string
+  buttonClass?: string
+  asIconButtons?: boolean
+}) {
+  const actions = c.trashedAt
+    ? [{ title: 'Restore', icon: Undo2, change: { trashed: false } }]
+    : [
+        c.archivedAt
+          ? { title: 'Move to Inbox', icon: ArchiveRestore, change: { archived: false } }
+          : { title: 'Archive', icon: Archive, change: { archived: true } },
+        { title: 'Delete', icon: Trash2, change: { trashed: true } },
+      ]
+  return (
+    <>
+      {actions.map(a => asIconButtons ? (
+        <Button key={a.title} type="button" variant="ghost" size="icon" title={a.title} aria-label={a.title} onClick={() => onMove(c.id, a.change)} className={iconBtn}>
+          <a.icon className={className} />
+        </Button>
+      ) : (
+        <button key={a.title} type="button" title={a.title} aria-label={a.title} className={buttonClass}
+          onKeyDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onMove(c.id, a.change) }}>
+          <a.icon className={className} />
+        </button>
+      ))}
+    </>
   )
 }
 

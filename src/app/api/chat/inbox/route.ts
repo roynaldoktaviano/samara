@@ -106,7 +106,7 @@ export async function GET(request: NextRequest) {
     }) : Promise.resolve([]),
     otherChannels ? db.emailInboxConversation.findMany({
       where: { AND: [
-        emailConversationScope(role, session.user.id), assigneeWhere, unreadWhere,
+        emailConversationScope(role, session.user.id), assigneeWhere, unreadWhere, { trashedAt: null },
         q ? { OR: [contains('fromName'), contains('fromEmail'), contains('subject'), contains('lastMessagePreview')] } : {},
       ] },
       orderBy: { lastMessageAt: 'desc' },

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   // `?unread=1` — just the unread rows' counts, for the sidebar badge (refetched on every
   // realtime 'chat' event, so it shouldn't drag the whole list along).
   if (req.nextUrl.searchParams.get('unread')) {
-    return NextResponse.json(await db.emailInboxConversation.findMany({ where: { AND: [emailConversationScope(role, session.user.id), { unreadCount: { gt: 0 } }] }, select: { id: true, unreadCount: true } }))
+    return NextResponse.json(await db.emailInboxConversation.findMany({ where: { AND: [emailConversationScope(role, session.user.id), { unreadCount: { gt: 0 }, trashedAt: null }] }, select: { id: true, unreadCount: true } }))
   }
   const conversations = await db.emailInboxConversation.findMany({
     where: emailConversationScope(role, session.user.id),
@@ -29,14 +29,19 @@ export async function GET(req: NextRequest) {
       messages: { where: { attachmentUrls: { isEmpty: false } }, orderBy: { createdAt: 'desc' }, take: 1, select: { attachmentUrls: true } },
     },
   })
-  const repliedIds = new Set((await db.emailInboxMessage.groupBy({
-    by: ['conversationId'],
-    where: { direction: 'OUT', conversationId: { in: conversations.map(c => c.id) } },
-  })).map(r => r.conversationId))
+  // Which threads have mail each way: Inbox = the contact has written (a thread we started stays
+  // in Sent only until they reply), Sent = we've written.
+  const directions = await db.emailInboxMessage.groupBy({
+    by: ['conversationId', 'direction'],
+    where: { conversationId: { in: conversations.map(c => c.id) } },
+  })
+  const repliedIds = new Set(directions.filter(r => r.direction === 'OUT').map(r => r.conversationId))
+  const inboundIds = new Set(directions.filter(r => r.direction === 'IN').map(r => r.conversationId))
   return NextResponse.json(conversations.map(({ _count, messages, ...c }) => ({
     ...c,
     messageCount: _count.messages,
     hasReply: repliedIds.has(c.id),
+    hasInbound: inboundIds.has(c.id),
     attachmentUrls: messages[0]?.attachmentUrls ?? [],
   })))
 }
@@ -65,7 +70,7 @@ export async function POST(req: NextRequest) {
   const db = await getDb(session)
   const existing = await db.emailInboxConversation.findFirst({ where: { fromEmail: to, assignedToId: session.user.id }, select: { id: true } })
   const conversation = existing
-    ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: { subject, lastMessageAt: new Date(), lastMessagePreview: text } })
+    ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: { subject, lastMessageAt: new Date(), lastMessagePreview: text, trashedAt: null } })
     : await db.emailInboxConversation.create({
         data: { fromEmail: to, fromName: name?.trim() || null, subject, lastMessageAt: new Date(), lastMessagePreview: text, assignedToId: session.user.id },
       })

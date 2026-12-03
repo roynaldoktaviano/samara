@@ -44,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     && !(await db.emailInboxConversation.findFirst({ where: { fromEmail: conversation.fromEmail, assignedToId: session.user.id }, select: { id: true } }))
   await db.emailInboxConversation.update({
     where: { id },
-    data: { lastMessageAt: new Date(), lastMessagePreview: text ?? '📎 Attachment', ...(claim ? { assignedToId: session.user.id } : {}) },
+    data: { lastMessageAt: new Date(), lastMessagePreview: text ?? '📎 Attachment', trashedAt: null, ...(claim ? { assignedToId: session.user.id } : {}) },
   })
 
   const lastInbound = await db.emailInboxMessage.findFirst({

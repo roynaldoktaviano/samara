@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
   const newlyAssigned = !!ownerId && !existing
 
   const preview = text || '📎 Attachment'
-  const bump = { fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: preview, unreadCount: { increment: 1 } }
+  const bump = { fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: preview, unreadCount: { increment: 1 }, archivedAt: null, trashedAt: null }
   const conversation = existing
     ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: bump })
     : await db.emailInboxConversation.create({
