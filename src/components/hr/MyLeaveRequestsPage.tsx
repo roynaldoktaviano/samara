@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Plus, CalendarDays, ClipboardList, ShieldAlert, Ship } from 'lucide-react'
+import { Plus, CalendarDays, ClipboardList, ShieldAlert, Ship, Pencil } from 'lucide-react'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -11,7 +11,8 @@ import { Label } from '@/components/ui/label'
 import { formatDateRange } from '@/lib/format'
 import { FreelanceRecommendationsField, type FreelanceRecommendation } from './FreelanceRecommendationsField'
 import { MultiFilePicker } from '@/components/ui/file-preview'
-import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, type LeaveType } from './leave-shared'
+import { toast } from 'sonner'
+import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
 
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
 interface LeaveRequest {
@@ -74,6 +75,8 @@ export default function MyLeaveRequestsPage() {
   const [requests, setRequests] = useState<LeaveRequest[]>([])
 
   const [modal, setModal] = useState(false)
+  // Set while editing a still-pending request (PUT /api/hr/leave-requests/[id]); null = new request.
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<{ type: LeaveType; startDate: string; endDate: string; reason: string; needsFreelance: boolean; freelanceRecommendations: FreelanceRecommendation[]; attachments: string[] }>({
     type: 'LEAVE', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [],
   })
@@ -112,19 +115,33 @@ export default function MyLeaveRequestsPage() {
   })() : 0
   const overBalance = form.type === 'LEAVE' && leaveBalance != null && days > leaveBalance
 
-  function openAdd() { setForm({ type: 'LEAVE', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [] }); setFormError(''); setModal(true) }
+  function openAdd() { setEditingId(null); setForm({ type: 'LEAVE', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [] }); setFormError(''); setModal(true) }
+
+  async function openEdit(r: LeaveRequest) {
+    setEditingId(r.id); setFormError('')
+    setForm({
+      type: r.type, startDate: r.startDate.slice(0, 10), endDate: r.endDate.slice(0, 10), reason: r.reason ?? '',
+      needsFreelance: r.needsFreelance, freelanceRecommendations: r.freelanceRecommendations, attachments: [],
+    })
+    setModal(true)
+    if (r.type === 'SICK') {
+      const files = await fetchLeaveAttachments(r.id)
+      setForm(f => ({ ...f, attachments: f.attachments.length ? f.attachments : files }))
+    }
+  }
 
   async function save() {
     if (!form.startDate || !form.endDate) { setFormError('Please select a date range'); return }
     if (overBalance) { setFormError(`You only have ${leaveBalance} day${leaveBalance !== 1 ? 's' : ''} of leave remaining`); return }
     setSaving(true); setFormError('')
-    const res = await fetch('/api/hr/leave-requests/mine', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(editingId ? `/api/hr/leave-requests/${editingId}` : '/api/hr/leave-requests/mine', {
+      method: editingId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...form, attachments: form.type === 'SICK' ? form.attachments : [] }),
     })
     const data = await res.json()
     if (!res.ok) { setFormError(data.error ?? 'An error occurred'); setSaving(false); return }
-    setModal(false); setSaving(false); load()
+    if (editingId) toast.success('Request updated')
+    setModal(false); setSaving(false); setEditingId(null); load()
   }
 
   if (loading) {
@@ -198,11 +215,12 @@ export default function MyLeaveRequestsPage() {
               <th className="text-left px-4 py-3 font-medium">Recommendation</th>
               <th className="text-center px-4 py-3 font-medium">Status</th>
               <th className="text-left px-4 py-3 font-medium">Decision Note</th>
+              <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {requests.length === 0 ? (
-              <tr><td colSpan={8} className="text-center py-12 text-muted-foreground text-sm">
+              <tr><td colSpan={9} className="text-center py-12 text-muted-foreground text-sm">
                 <ClipboardList className="h-8 w-8 mx-auto mb-2 opacity-20" />
                 You haven&apos;t requested any leave, sick leave or WFH yet.
               </td></tr>
@@ -253,6 +271,12 @@ export default function MyLeaveRequestsPage() {
                 <td className="px-4 py-3 text-muted-foreground text-xs max-w-48 truncate" title={r.decisionNote ?? r.managerDecisionNote ?? r.crewDecisionNote ?? undefined}>
                   {r.decisionNote ?? r.managerDecisionNote ?? r.crewDecisionNote ?? '—'}
                 </td>
+                <td className="px-4 py-3 text-right">
+                  {/* Editable until someone approves (or HR rejects) it. */}
+                  {(r.status === 'PENDING' || r.status === 'PENDING_HR_APPROVAL') && (
+                    <Button variant="ghost" size="sm" onClick={() => openEdit(r)}><Pencil /> Edit</Button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -263,7 +287,7 @@ export default function MyLeaveRequestsPage() {
         <DialogContent aria-describedby={undefined} className="sm:max-w-md p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col" onInteractOutside={e => e.preventDefault()}>
           <DialogHeader className="flex-row items-center gap-2 text-left px-6 py-4 border-b shrink-0">
             <CalendarDays className="h-4 w-4 text-primary-strong" />
-            <DialogTitle className="font-bold text-sm">{form.type === 'WFH' ? 'Request WFH' : form.type === 'SICK' ? 'Request Sick Leave' : 'Request Leave'}</DialogTitle>
+            <DialogTitle className="font-bold text-sm">{editingId ? 'Edit ' : 'Request '}{form.type === 'WFH' ? 'WFH' : form.type === 'SICK' ? 'Sick Leave' : 'Leave'}</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-5 space-y-4 overflow-y-auto">
             {formError && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{formError}</p>}
@@ -323,7 +347,7 @@ export default function MyLeaveRequestsPage() {
           <DialogFooter className="px-6 py-4 border-t bg-muted/50 shrink-0">
             <Button variant="outline" onClick={() => setModal(false)}>Cancel</Button>
             <Button onClick={save} loading={saving} disabled={overBalance} className="font-semibold">
-              {saving ? 'Submitting…' : 'Submit'}
+              {saving ? (editingId ? 'Saving…' : 'Submitting…') : editingId ? 'Save Changes' : 'Submit'}
             </Button>
           </DialogFooter>
         </DialogContent>

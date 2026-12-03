@@ -5,7 +5,6 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 import { putToR2, isR2Configured } from '@/lib/r2'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { parseAddress, repEmailForInboundAddress } from '@/lib/email-inbox'
-import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
 import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { sendPushToUser } from '@/lib/push'
 import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
@@ -18,13 +17,13 @@ import { chatLink, chatPushUrl } from '@/lib/chat-link'
 // The webhook only carries metadata — body and attachments are fetched from the
 // Receiving API. Attachments are re-hosted on R2 because Resend's download URLs expire.
 //
-// Routing for a thread with no owner yet, first match wins:
+// Owner routing — NO round-robin for email, first match wins:
 //   1. mail to rina@<reply domain> (a rep's personal Reply-To, or a Zoho forward from
-//      rina@samarayachting.com) → the user whose login email is rina@<from domain>
-//   2. the sender is already a Lead with an owner → that owner (lead owner = chat owner)
-//   3. otherwise (mail to the shared inquiry@ address) → next rep in the Email pool, on its
-//      own rotation (Chat › Leads Distribution)
-// A thread that already has an owner keeps it.
+//      rina@samarayachting.com) → the user whose login email is rina@<from domain>,
+//      even if the thread had another owner
+//   2. the thread already has an owner → keeps it
+//   3. the sender is already a Lead with an employed owner → that owner
+//   4. otherwise (mail to the shared inquiry@ address) → unassigned, admins notified
 
 function htmlToText(html: string): string {
   return html
@@ -121,21 +120,24 @@ export async function POST(request: NextRequest) {
   const rawText = email.text?.trim() || (email.html ? htmlToText(email.html) : '')
   const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
+  // Email is NOT round-robined (Roy, 3 Dec): the thread belongs to the rep whose own address the
+  // guest wrote to (rep@<reply domain>, or a Zoho forward from rep@ via received_for) — that rep
+  // wins even over an earlier owner. Mail to the shared inbox keeps the thread's current owner,
+  // else the lead owner by sender address, else stays unassigned and the admins are notified.
   const existing = await db.emailInboxConversation.findUnique({ where: { fromEmail }, select: { assignedToId: true } })
-  let ownerId: string | null = existing?.assignedToId ?? null
+  const repEmail = repEmailForInboundAddress([...(email.to ?? []), ...(email.received_for ?? [])], sharedFrom, sharedReplyTo)
+  const rep = repEmail
+    ? await db.user.findFirst({ where: { email: { equals: repEmail, mode: 'insensitive' } }, select: { id: true } })
+    : null
+  let ownerId: string | null = rep?.id ?? existing?.assignedToId ?? null
   if (!ownerId) {
-    const repEmail = repEmailForInboundAddress([...(email.to ?? []), ...(email.received_for ?? [])], sharedFrom, sharedReplyTo)
-    const rep = repEmail
-      ? await db.user.findFirst({ where: { email: { equals: repEmail, mode: 'insensitive' } }, select: { id: true } })
-      : null
-    const lead = rep ? null : await db.lead.findFirst({
+    const lead = await db.lead.findFirst({
       where: { deletedAt: null, email: { equals: fromEmail, mode: 'insensitive' }, ownerId: { not: null } },
       orderBy: { updatedAt: 'desc' },
       select: { ownerId: true },
     })
-    // A lead owner who's gone (resigned / deactivated in Freshsales, e.g. Helena) → round-robin instead
-    const leadOwner = lead?.ownerId && await isSalesUserStillEmployed(db, lead.ownerId) ? lead.ownerId : null
-    ownerId = rep?.id ?? leadOwner ?? await pickNextSalesUserId(db, 'SAMARA', 'EMAIL')
+    // A lead owner who's gone (resigned / deactivated in Freshsales, e.g. Helena) → unassigned
+    ownerId = lead?.ownerId && await isSalesUserStillEmployed(db, lead.ownerId) ? lead.ownerId : null
   }
   const newlyAssigned = !!ownerId && ownerId !== existing?.assignedToId
 
@@ -167,7 +169,7 @@ export async function POST(request: NextRequest) {
   // Bell + push to the thread's owner on EVERY inbound email (was only when the thread got a new
   // owner, so a customer's follow-up came in silently). The bell row is written before the
   // realtime ping so the client's refetch already finds it. A brand-new thread nobody could be
-  // given (empty Email pool) goes to the admins instead.
+  // given (shared-inbox mail, no rep/lead owner) goes to the admins instead.
   const who = sender.name ?? fromEmail
   const title = newlyAssigned ? `New email: ${who}` : `Email from ${who}`
   const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')

@@ -8,6 +8,7 @@ import { leadOwnerScope } from '@/lib/lead-access'
 import { chatRole } from '@/lib/role-utils'
 import { createDealFromLead } from '@/lib/deal-chat'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { recordLeadOwner } from '@/lib/whatsapp-lead'
 
 // "Create deal" in the chat lead panel: opens a deal for this lead from the lead's own data (trip
 // type, yacht, dates, pax, amount) — used for chats that don't open one by themselves, e.g. a guest
@@ -41,10 +42,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       channel = conv.platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM'
     } else if (body.channel === 'email' && body.conversationId) {
       // Email threads link their Lead by the sender's address (src/lib/email-inbox-lead.ts).
-      const conv = await db.emailInboxConversation.findUnique({ where: { id: body.conversationId }, select: { fromEmail: true } })
-      const linked = conv && await db.lead.count({ where: { id, email: { equals: conv.fromEmail, mode: 'insensitive' } } })
+      const conv = await db.emailInboxConversation.findUnique({ where: { id: body.conversationId }, select: { fromEmail: true, assignedToId: true } })
+      const linked = conv && await db.lead.findFirst({ where: { id, email: { equals: conv.fromEmail, mode: 'insensitive' } }, select: { ownerId: true } })
       if (!linked) return NextResponse.json({ error: 'Email not linked to this lead' }, { status: 400 })
       channel = 'EMAIL'
+      // Email isn't round-robined: an ownerless lead takes the thread's owner (the rep the guest
+      // wrote to) so the deal maker gives the deal to that rep, not the next one in a pool.
+      if (!linked.ownerId && conv.assignedToId) await recordLeadOwner(db, id, conv.assignedToId, 'AUTO_DISTRIBUTION')
     }
 
     const r = await createDealFromLead(db, { leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id })

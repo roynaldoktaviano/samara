@@ -42,7 +42,7 @@ import {
   DEAL_DETAIL_INCLUDE, FreshsalesClient, contactRow, dealDetailRow, dealIndexRow, linkContacts, retryDb,
   syncContactConversations, syncContactTimeline, upsertActivity, upsertContactRows,
 } from './freshsales-archive'
-import { OWNER_EMAIL_OVERRIDE } from './lead-chat-owner'
+import { OWNER_EMAIL_OVERRIDE, freshchatAgentResolver } from './lead-chat-owner'
 import { inactiveSalesUserIds, unavailableSalesUsers } from './sales-availability'
 import { CONVERSATION_STAGES } from './lead-pipeline'
 import { yachtFromFreshsales } from './deal-product-interest'
@@ -159,7 +159,7 @@ export type ReconcileResult = { counts: Record<string, number>; changes: SyncCha
 
 const LEAD_SELECT = {
   id: true, name: true, firstName: true, lastName: true, email: true, phone: true, freshsalesContactId: true, freshsalesDealId: true,
-  ownerId: true, source: true, deletedAt: true, bookingId: true,
+  ownerId: true, source: true, deletedAt: true, bookingId: true, instagram: true,
 } satisfies Prisma.LeadSelect
 type LeadRow = Prisma.LeadGetPayload<{ select: typeof LEAD_SELECT }>
 
@@ -187,6 +187,26 @@ export function dealBrandFromFs(d: Pick<ArchiveDeal, 'name' | 'customFields'>): 
   if (/otium/i.test(t)) return 'OTIUM'
   if (/mischief/i.test(t)) return 'MISCHIEF'
   return 'SAMARA'
+}
+
+/**
+ * Freshsales contacts that talked to us over Freshchat (WhatsApp / Instagram / Messenger / web chat):
+ * their latest Freshchat assignee (as an ERP user), the phone Freshchat saw and their Instagram handle.
+ * Most of them are contacts Freshchat itself created — no deal, no email — so without this they had no
+ * lead and their chats sat unlinked in the Chat inbox (Roy, 3 Dec 2026: "sambung + buat Lead").
+ */
+async function loadChatContacts(db: PrismaClient) {
+  const agentUser = await freshchatAgentResolver(db)
+  const rows = await retryDb(db, () => db.$queryRawUnsafe<{ cid: string; ag: string | null; un: string | null; ph: string | null; ig: string | null }[]>(`
+    SELECT DISTINCT ON (f."contactFsId") f."contactFsId" cid, f."assignedAgentName" ag, f."userName" un,
+           (SELECT g."userPhone" FROM "FreshchatConversation" g WHERE g."contactFsId" = f."contactFsId" AND g."userPhone" IS NOT NULL LIMIT 1) ph,
+           (SELECT g."userName" FROM "FreshchatConversation" g WHERE g."contactFsId" = f."contactFsId" AND g."channelSource" = 'INSTA' AND g."userName" IS NOT NULL LIMIT 1) ig
+      FROM "FreshchatConversation" f WHERE f."contactFsId" IS NOT NULL
+     ORDER BY f."contactFsId", (f."assignedAgentName" IS NULL), f."lastMessageAt" DESC NULLS LAST, f."fcUpdatedAt" DESC NULLS LAST`))
+  return new Map(rows.map(r => [r.cid, {
+    ownerId: agentUser(r.ag), name: r.un?.replace(/\s+/g, ' ').trim() || null, phone: r.ph,
+    instagram: r.ig?.replace(/^@/, '').trim().toLowerCase() || null,
+  }]))
 }
 
 export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; log?: Log }): Promise<ReconcileResult> {
@@ -320,6 +340,12 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     if (e) freeLeadByEmail.set(e, [...(freeLeadByEmail.get(e) ?? []), l])
     if (p) freeLeadByPhone.set(p, [...(freeLeadByPhone.get(p) ?? []), l])
   }
+  // Chat-only people (Freshchat, no deal / email) get a lead too — unless they are already a lead under
+  // another Freshsales contact (same phone / IG handle): linkFreshchatConversations then hangs their
+  // chats on that lead instead of a duplicate (src/lib/freshchat-import.ts).
+  const chatOf = await loadChatContacts(db)
+  const livePhones = new Set(leads.filter(l => !l.deletedAt).map(l => normPhone(l.phone)).filter((x): x is string => !!x))
+  const liveIg = new Set(leads.filter(l => !l.deletedAt && l.instagram).map(l => l.instagram!.replace(/^@/, '').trim().toLowerCase()))
   const custByFs = new Map(customers.filter(c => c.freshsalesContactId).map(c => [c.freshsalesContactId!, c]))
   const freeCustByEmail = new Map<string, (typeof customers)[number][]>(), freeCustByPhone = new Map<string, (typeof customers)[number][]>()
   for (const c of customers) {
@@ -378,7 +404,10 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
   // ── persons: one lead (+ guest link) per Freshsales contact ──
   const contactOwnerOf = new Map<string, string | null | undefined>()
   for (const c of contacts) {
+    const chat = chatOf.get(c.id)
     const emails = fsEmails(c), phones = fsPhones(c)
+    const chatPhone = normPhone(chat?.phone)
+    if (chatPhone && !phones.includes(chatPhone)) phones.push(chatPhone)
     const deal = mainDeal(c.id)
     const raw = (c.raw ?? {}) as Json
     const fsName = (c.name || [raw.first_name, raw.last_name].filter(Boolean).join(' ')).replace(/\s+/g, ' ').trim() || null
@@ -389,13 +418,18 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     const want: Partial<LeadRow> = {}
     // A contact "name" that is really a deal title (PC/Mischief/Raja Ampat/Guest) isn't copied over
     if (cleanName) { want.name = cleanName; want.firstName = raw.first_name?.trim() || null; want.lastName = raw.last_name?.trim() || null }
-    const ownerWanted = pickOwner(deal, contactOwner)
+    let ownerWanted = pickOwner(deal, contactOwner)
+    // Nobody owns them in Freshsales (Freshchat-made contacts) → whoever handles their chat in Freshchat
+    if (ownerWanted === null && !deal && chat?.ownerId) ownerWanted = chat.ownerId
     if (ownerWanted !== undefined) want.ownerId = ownerWanted
 
     let lead = leadByFs.get(c.id) ?? null
-    if (!lead && (deal || emails.length)) {
+    const chatOnly = !deal && !emails.length && !!chat
+    if (!lead && (deal || emails.length || chat)) {
       const free = pickFree(emails, phones, freeLeadByEmail, freeLeadByPhone, usedLead)
-      if (free) {
+      if (!free && chatOnly && (phones.some(p => livePhones.has(p)) || (chat?.instagram && liveIg.has(chat.instagram)))) {
+        inc('lead: chat-only contact is already a lead (same phone / IG) — chats linked to it')
+      } else if (free) {
         usedLead.add(free.id)
         lead = free
         leadUpdates.set(free.id, { freshsalesContactId: c.id })
@@ -403,15 +437,18 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
         inc('lead: linked existing ERP lead by email/phone')
       } else {
         const data: Prisma.LeadCreateManyInput = {
-          name: fsName ?? emails[0] ?? phones[0] ?? `Freshsales ${c.id}`,
+          name: fsName ?? chat?.name ?? emails[0] ?? phones[0] ?? `Freshsales ${c.id}`,
           firstName: want.firstName ?? null, lastName: want.lastName ?? null,
-          email: c.email ?? emails[0] ?? null, phone: c.phone ?? null, freshsalesContactId: c.id,
+          email: c.email ?? emails[0] ?? null, phone: c.phone ?? chat?.phone ?? null, freshsalesContactId: c.id,
+          ...(chat?.instagram ? { instagram: chat.instagram } : {}),
           ownerId: want.ownerId ?? null, ownerAssignedAt: want.ownerId ? now : null,
           ...(c.fsCreatedAt ? { createdAt: c.fsCreatedAt } : {}),
         }
         leadCreates.push(data)
         changes.push({ kind: 'lead', action: 'create', id: '', fsContactId: c.id, name: data.name, fields: { owner: [null, data.ownerId] } })
-        inc(deal ? 'lead: created (has FS deal)' : 'lead: created (FS contact with email, no deal)')
+        inc(deal ? 'lead: created (has FS deal)' : emails.length ? 'lead: created (FS contact with email, no deal)' : 'lead: created (Freshchat chat only)')
+        if (chatPhone) livePhones.add(chatPhone)
+        if (chat?.instagram) liveIg.add(chat.instagram)
       }
     }
     if (lead) {

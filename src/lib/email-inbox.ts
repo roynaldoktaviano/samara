@@ -83,7 +83,7 @@ export function repEmailForInboundAddress(recipients: string[], sharedFrom: stri
   return null
 }
 
-/** Sales see only their own threads (new mail is auto-distributed); ADMIN sees everything. */
+/** Sales see only their own threads (new mail goes to the rep it was addressed to); ADMIN sees everything. */
 export function emailConversationScope(role: string, userId: string) {
   return role === 'ADMIN' ? {} : { assignedToId: userId }
 }

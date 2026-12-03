@@ -43,6 +43,13 @@ export function leaveDaysHint(type: LeaveType, days: number, whose: 'your' | 'th
   return `${d} of leave`
 }
 
+/** A request's stored doctor's letters (for the edit form — list responses leave them out). */
+export async function fetchLeaveAttachments(requestId: string): Promise<string[]> {
+  const res = await fetch(`/api/hr/leave-requests/${requestId}/attachments`)
+  if (!res.ok) return []
+  return (await res.json().catch(() => ({}))).attachments ?? []
+}
+
 /** "View Doctor's Letter" — loads a sick leave's attachments on demand (they're not in list responses). */
 export function SickLetterButton({ requestId, employeeName, size = 'sm' }: { requestId: string; employeeName: string; size?: 'sm' | 'xs' }) {
   const [files, setFiles] = useState<string[] | null>(null)

@@ -102,12 +102,49 @@ export async function discoverFreshchatConversations(db: PrismaClient) {
   return inserted
 }
 
-/** contactFsId → Lead / Guest (via the Freshsales archive links). */
+// SQL twin of normPhone in src/lib/freshsales-erp-sync.ts: digits, "00…" / "0…" → 62…, last 10 digits
+const PHONE_KEY_SQL = (col: string) => `(SELECT CASE WHEN length(d) >= 8 THEN right(d, 10) END FROM (SELECT CASE
+  WHEN x LIKE '00%' THEN substr(x, 3) WHEN x LIKE '0%' THEN '62' || substr(x, 2) ELSE x END d
+  FROM (SELECT regexp_replace(COALESCE(${col}, ''), '\\D', '', 'g') x) a) b)`
+
+/**
+ * contactFsId → Lead / Guest (via the Freshsales archive links). A contact with no lead of its own —
+ * typically a second Freshsales contact Freshchat made for someone who is already a lead — is matched
+ * to the live lead with the same phone (normalised like normPhone) or Instagram handle — the one with a
+ * deal, else the oldest.
+ * Then every ERP WhatsApp / IG / Messenger thread copied from Freshchat that has no lead yet gets its
+ * conversation's lead, so the chat, the lead and its pipeline deal are connected.
+ */
 export async function linkFreshchatConversations(db: PrismaClient) {
   await db.$executeRawUnsafe(`
-    UPDATE "FreshchatConversation" fc SET "leadId" = l.id, "customerId" = c."customerId"
-    FROM "FreshsalesContact" c LEFT JOIN "Lead" l ON l."freshsalesContactId" = c.id
-    WHERE fc."contactFsId" = c.id AND (fc."leadId" IS DISTINCT FROM l.id OR fc."customerId" IS DISTINCT FROM c."customerId")`)
+    WITH live AS (
+      SELECT l.id, l."createdAt", ${PHONE_KEY_SQL('COALESCE(l."phoneE164", l.phone)')} k,
+             NULLIF(lower(trim(both '@ ' from l.instagram)), '') ig,
+             EXISTS (SELECT 1 FROM "Deal" d WHERE d."leadId" = l.id AND d."deletedAt" IS NULL) has_deal
+        FROM "Lead" l WHERE l."deletedAt" IS NULL),
+    lead_by_phone AS (
+      SELECT DISTINCT ON (k) k, id FROM live WHERE k IS NOT NULL ORDER BY k, has_deal DESC, "createdAt" ASC),
+    lead_by_ig AS (
+      SELECT DISTINCT ON (ig) ig, id FROM live WHERE ig IS NOT NULL ORDER BY ig, has_deal DESC, "createdAt" ASC),
+    want AS (
+      SELECT f.id, COALESCE(l.id, p.id, g.id) lead_id, c."customerId" cust_id
+        FROM "FreshchatConversation" f
+        JOIN "FreshsalesContact" c ON c.id = f."contactFsId"
+        LEFT JOIN "Lead" l ON l."freshsalesContactId" = c.id
+        LEFT JOIN lead_by_phone p ON l.id IS NULL AND p.k = ${PHONE_KEY_SQL('COALESCE(f."userPhone", c.phone)')}
+        LEFT JOIN lead_by_ig g ON l.id IS NULL AND f."channelSource" = 'INSTA' AND g.ig = NULLIF(lower(trim(both '@ ' from f."userName")), ''))
+    UPDATE "FreshchatConversation" fc SET "leadId" = w.lead_id, "customerId" = w.cust_id
+      FROM want w
+     WHERE fc.id = w.id AND (fc."leadId" IS DISTINCT FROM w.lead_id OR fc."customerId" IS DISTINCT FROM w.cust_id)`)
+  // Copied threads without a lead → their Freshchat conversation's lead (never overrides a set lead)
+  for (const [kind, table] of [['whatsapp', 'WhatsappConversation'], ['instagram', 'InstagramConversation']] as const) {
+    await db.$executeRawUnsafe(`
+      UPDATE "${table}" t SET "leadId" = f."leadId"
+        FROM (SELECT DISTINCT ON ("erpThreadId") "erpThreadId", "leadId" FROM "FreshchatConversation"
+               WHERE "erpThreadKind" = '${kind}' AND "leadId" IS NOT NULL
+               ORDER BY "erpThreadId", "lastMessageAt" DESC NULLS LAST) f
+       WHERE t.id = f."erpThreadId" AND t."leadId" IS NULL`)
+  }
 }
 
 // ─── one conversation ───────────────────────────────────────────────────────

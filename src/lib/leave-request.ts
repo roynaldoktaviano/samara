@@ -109,17 +109,18 @@ export const CREW_LEAVE_FYI_EMAILS = ['rosalina@samarayachting.com', 'galuh@sama
 // to HR with no earlier step.
 export async function notifyLeaveReachedHr(
   db: PrismaClient,
-  opts: { employeeName: string; type: LeaveType; days: number; startDate: Date; endDate: Date; approvedByLabel: string | null; isCrew: boolean; excludeUserIds?: string[] },
+  opts: { employeeName: string; type: LeaveType; days: number; startDate: Date; endDate: Date; approvedByLabel: string | null; isCrew: boolean; excludeUserIds?: string[]; edited?: boolean },
 ) {
   const kind = leaveKind(opts.type)
+  const requested = opts.edited ? 'changed their request to' : 'requested'
   const range = `${opts.startDate.toISOString().slice(0, 10)} to ${opts.endDate.toISOString().slice(0, 10)}`
   const exclude = new Set(opts.excludeUserIds ?? [])
   const hrUsers = (await db.user.findMany({ where: { role: { in: ['OWNER', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } })).filter(u => !exclude.has(u.id))
   if (hrUsers.length) {
-    const title = `${LEAVE_TYPE_LABEL[opts.type]} request needs your approval`
+    const title = `${LEAVE_TYPE_LABEL[opts.type]} request ${opts.edited ? 'updated — ' : ''}needs your approval`
     const body = opts.approvedByLabel
       ? `${opts.employeeName}'s ${kind} request (${opts.days} day${opts.days !== 1 ? 's' : ''}, ${range}) was approved by ${opts.approvedByLabel} and now needs HR sign-off.`
-      : `${opts.employeeName} requested ${opts.days} day${opts.days !== 1 ? 's' : ''} ${kind} (${range}) — needs HR approval.`
+      : `${opts.employeeName} ${requested} ${opts.days} day${opts.days !== 1 ? 's' : ''} ${kind} (${range}) — needs HR approval.`
     await db.notification.createMany({
       data: hrUsers.map(u => ({ id: crypto.randomUUID(), userId: u.id, type: 'LEAVE_APPROVAL_NEEDED', title, body })),
       skipDuplicates: true,
@@ -130,8 +131,8 @@ export async function notifyLeaveReachedHr(
     const hrIds = new Set(hrUsers.map(u => u.id))
     const fyi = (await db.user.findMany({ where: { email: { in: CREW_LEAVE_FYI_EMAILS } }, select: { id: true } })).filter(u => !hrIds.has(u.id) && !exclude.has(u.id))
     if (fyi.length) {
-      const title = `Crew ${kind} request — FYI`
-      const body = `${opts.employeeName} requested ${opts.days} day${opts.days !== 1 ? 's' : ''} ${kind} (${range})${opts.approvedByLabel ? `; approved by ${opts.approvedByLabel}` : ''}, now waiting on HR.`
+      const title = `Crew ${kind} request ${opts.edited ? 'updated ' : ''}— FYI`
+      const body = `${opts.employeeName} ${requested} ${opts.days} day${opts.days !== 1 ? 's' : ''} ${kind} (${range})${opts.approvedByLabel ? `; approved by ${opts.approvedByLabel}` : ''}, now waiting on HR.`
       await db.notification.createMany({
         data: fyi.map(u => ({ id: crypto.randomUUID(), userId: u.id, type: 'LEAVE_FYI', title, body })),
         skipDuplicates: true,
@@ -212,14 +213,17 @@ export function leaveRoutingFlags(r: LeaveRouting) {
 export async function notifyLeaveSubmitted(
   db: PrismaClient,
   routing: LeaveRouting,
-  opts: { employeeName: string; type: LeaveType; days: number; startDate: Date; endDate: Date },
+  // edited: the requester changed a still-pending request (PUT /api/hr/leave-requests/[id]) —
+  // same recipients, "updated" wording so nobody mistakes it for a second request.
+  opts: { employeeName: string; type: LeaveType; days: number; startDate: Date; endDate: Date; edited?: boolean },
 ) {
   const range = `${opts.startDate.toISOString().slice(0, 10)} to ${opts.endDate.toISOString().slice(0, 10)}`
   const what = `${opts.days} day${opts.days !== 1 ? 's' : ''} ${leaveOffLabel(opts.type)} (${range})`
+  const requested = opts.edited ? 'changed their request to' : 'requested'
   const supervisorIds = [routing.captainId, routing.cdId, routing.managerUserId].filter((x): x is string => !!x)
   if (supervisorIds.length) {
-    const title = `${routing.yachtId ? 'Crew ' : ''}${leaveKind(opts.type)} request needs your approval`.replace(/^./, c => c.toUpperCase())
-    const body = `${opts.employeeName} requested ${what}. You or HR can approve — the first approval finalizes it.`
+    const title = `${routing.yachtId ? 'Crew ' : ''}${leaveKind(opts.type)} request ${opts.edited ? 'updated — ' : ''}needs your approval`.replace(/^./, c => c.toUpperCase())
+    const body = `${opts.employeeName} ${requested} ${what}. You or HR can approve — the first approval finalizes it.`
     await db.notification.createMany({
       data: supervisorIds.map(userId => ({ id: crypto.randomUUID(), userId, type: 'LEAVE_APPROVAL_NEEDED', title, body })),
     }).catch(() => {})
@@ -227,8 +231,8 @@ export async function notifyLeaveSubmitted(
   }
   const fyiIds = routing.fyiUserIds.filter(id => !supervisorIds.includes(id))
   if (fyiIds.length) {
-    const title = `${LEAVE_TYPE_LABEL[opts.type]} request — FYI`
-    const body = `${opts.employeeName} requested ${what}. No action needed — HR approves.`
+    const title = `${LEAVE_TYPE_LABEL[opts.type]} request ${opts.edited ? 'updated ' : ''}— FYI`
+    const body = `${opts.employeeName} ${requested} ${what}. No action needed — HR approves.`
     await db.notification.createMany({
       data: fyiIds.map(userId => ({ id: crypto.randomUUID(), userId, type: 'LEAVE_FYI', title, body })),
     }).catch(() => {})
@@ -236,7 +240,7 @@ export async function notifyLeaveSubmitted(
   }
   await notifyLeaveReachedHr(db, {
     employeeName: opts.employeeName, type: opts.type, days: opts.days, startDate: opts.startDate, endDate: opts.endDate,
-    approvedByLabel: null, isCrew: !!routing.yachtId, excludeUserIds: [...supervisorIds, ...fyiIds],
+    approvedByLabel: null, isCrew: !!routing.yachtId, excludeUserIds: [...supervisorIds, ...fyiIds], edited: opts.edited,
   })
 }
 

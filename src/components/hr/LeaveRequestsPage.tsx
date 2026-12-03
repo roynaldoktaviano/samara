@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Plus, Search, X, CalendarDays, Check, ThumbsUp, ThumbsDown, ClipboardList, Ship, ArrowLeft, Home } from 'lucide-react'
+import { Plus, Search, X, CalendarDays, Check, ThumbsUp, ThumbsDown, ClipboardList, Ship, ArrowLeft, Home, Pencil } from 'lucide-react'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label'
 import { formatDate, formatDateRange } from '@/lib/format'
 import { FreelanceRecommendationsField, type FreelanceRecommendation } from './FreelanceRecommendationsField'
 import { MultiFilePicker } from '@/components/ui/file-preview'
-import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, type LeaveType } from './leave-shared'
+import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
 
 interface EmployeeLite { id: string; fullName: string; employeeNumber: string; leaveBalance: number | null; employmentStatus: string | null; isCrew: boolean }
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
@@ -122,6 +122,8 @@ export default function LeaveRequestsPage() {
   const [statusFilter, setStatusFilter] = useState<'All' | 'PENDING' | 'APPROVED' | 'REJECTED'>('All')
 
   const [modal, setModal] = useState(false)
+  // Set while editing a still-pending request (PUT /api/hr/leave-requests/[id]); null = new request.
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<{ type: LeaveType; employeeId: string; startDate: string; endDate: string; reason: string; needsFreelance: boolean; freelanceRecommendations: FreelanceRecommendation[]; attachments: string[] }>({
     type: 'LEAVE', employeeId: '', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [],
   })
@@ -168,20 +170,35 @@ export default function LeaveRequestsPage() {
   })() : 0
   const overBalance = form.type === 'LEAVE' && selectedEmployee?.leaveBalance != null && days > selectedEmployee.leaveBalance
 
-  function openAdd() { setForm({ type: 'LEAVE', employeeId: '', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [] }); setFormError(''); setModal(true) }
+  function openAdd() { setEditingId(null); setForm({ type: 'LEAVE', employeeId: '', startDate: '', endDate: '', reason: '', needsFreelance: false, freelanceRecommendations: [], attachments: [] }); setFormError(''); setModal(true) }
+
+  async function openEdit(r: LeaveRequest) {
+    setEditingId(r.id); setFormError('')
+    setForm({
+      type: r.type, employeeId: r.employee.id, startDate: r.startDate.slice(0, 10), endDate: r.endDate.slice(0, 10), reason: r.reason ?? '',
+      needsFreelance: r.needsFreelance, freelanceRecommendations: r.freelanceRecommendations, attachments: [],
+    })
+    setModal(true)
+    if (r.type === 'SICK') {
+      const files = await fetchLeaveAttachments(r.id)
+      setForm(f => ({ ...f, attachments: f.attachments.length ? f.attachments : files }))
+    }
+  }
 
   async function save() {
     if (!form.employeeId) { setFormError('Please select an employee'); return }
     if (!form.startDate || !form.endDate) { setFormError('Please select a date range'); return }
     if (overBalance) { setFormError(`${selectedEmployee!.fullName} only has ${selectedEmployee!.leaveBalance} day${selectedEmployee!.leaveBalance !== 1 ? 's' : ''} of leave remaining`); return }
     setSaving(true); setFormError('')
-    const res = await fetch('/api/hr/leave-requests', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(editingId ? `/api/hr/leave-requests/${editingId}` : '/api/hr/leave-requests', {
+      method: editingId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...form, attachments: form.type === 'SICK' ? form.attachments : [] }),
     })
     const data = await res.json()
     if (!res.ok) { setFormError(data.error ?? 'An error occurred'); setSaving(false); return }
-    setModal(false); setSaving(false); load()
+    setModal(false); setSaving(false); setEditingId(null)
+    const list = await load()
+    setSelected(prev => (prev && list.find(r => r.id === prev.id)) ?? null)
   }
 
   async function decide() {
@@ -338,6 +355,7 @@ export default function LeaveRequestsPage() {
             {(selected.status === 'PENDING' || selected.status === 'PENDING_HR_APPROVAL') && (
               <div className="flex flex-wrap items-center gap-2 px-5 py-4 border-t">
                 {convertError && <p className="w-full text-xs text-destructive">{convertError}</p>}
+                <Button variant="outline" onClick={() => openEdit(selected)}><Pencil /> Edit</Button>
                 <Button variant="outline" onClick={() => convertType(selected.type === 'LEAVE' ? 'WFH' : 'LEAVE')} loading={converting}
                   title={selected.type === 'SICK' ? 'Counts against annual leave instead' : undefined}>
                   {selected.type === 'LEAVE' ? <Home /> : <CalendarDays />} {selected.type === 'LEAVE' ? 'Convert to WFH' : 'Convert to Leave'}
@@ -450,7 +468,7 @@ export default function LeaveRequestsPage() {
         <DialogContent className="sm:max-w-md p-0 gap-0 overflow-hidden" aria-describedby={undefined} onInteractOutside={e => e.preventDefault()}>
           <DialogHeader className="flex-row items-center gap-2 px-6 py-4 pr-12 border-b text-left">
             <CalendarDays className="h-4 w-4 text-primary-strong" />
-            <DialogTitle className="text-sm font-bold">{form.type === 'WFH' ? 'New WFH Request' : form.type === 'SICK' ? 'New Sick Leave Request' : 'New Leave Request'}</DialogTitle>
+            <DialogTitle className="text-sm font-bold">{editingId ? 'Edit ' : 'New '}{form.type === 'WFH' ? 'WFH Request' : form.type === 'SICK' ? 'Sick Leave Request' : 'Leave Request'}</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-5 space-y-4">
             {formError && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{formError}</p>}
@@ -464,7 +482,14 @@ export default function LeaveRequestsPage() {
             </div>
             <div className="space-y-1.5">
               <Label id="leave-employee-label" htmlFor="leave-employee" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Employee</Label>
-              <EmployeeCombobox id="leave-employee" value={form.employeeId} options={employees} onChange={id => setForm(f => ({ ...f, employeeId: id }))} />
+              {editingId ? (
+                // The employee can't change on an existing request.
+                <p id="leave-employee" className="h-9 flex items-center px-3 rounded-md border bg-muted/40 text-sm">
+                  {requests.find(r => r.id === editingId)?.employee.fullName ?? '—'}
+                </p>
+              ) : (
+                <EmployeeCombobox id="leave-employee" value={form.employeeId} options={employees} onChange={id => setForm(f => ({ ...f, employeeId: id }))} />
+              )}
               {selectedEmployee && selectedEmployee.leaveBalance != null && (
                 <p className="text-xs text-muted-foreground">{selectedEmployee.leaveBalance} day{selectedEmployee.leaveBalance !== 1 ? 's' : ''} remaining</p>
               )}
@@ -510,7 +535,7 @@ export default function LeaveRequestsPage() {
           <DialogFooter className="px-6 py-4 border-t bg-muted/50">
             <Button variant="outline" onClick={() => setModal(false)}>Cancel</Button>
             <Button onClick={save} loading={saving} disabled={overBalance}>
-              {saving ? 'Submitting…' : 'Submit'}
+              {saving ? (editingId ? 'Saving…' : 'Submitting…') : editingId ? 'Save Changes' : 'Submit'}
             </Button>
           </DialogFooter>
         </DialogContent>

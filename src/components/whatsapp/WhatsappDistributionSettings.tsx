@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
-import { Save, Shuffle, Percent, MessageCircle, Mail, Instagram, Globe } from 'lucide-react'
+import { Save, Shuffle, Percent, MessageCircle, Instagram, Globe } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
@@ -21,7 +21,6 @@ type Channel = 'WHATSAPP' | 'EMAIL' | 'INSTAGRAM' | 'WEBSITE'
 
 const CHANNELS: { id: Channel; label: string; icon: typeof MessageCircle; hasBrands: boolean; noun: string }[] = [
   { id: 'WHATSAPP',  label: 'WhatsApp',     icon: MessageCircle, hasBrands: true,  noun: 'WhatsApp chats' },
-  { id: 'EMAIL',     label: 'Email',        icon: Mail,          hasBrands: false, noun: 'email threads' },
   { id: 'INSTAGRAM', label: 'Instagram',    icon: Instagram,     hasBrands: false, noun: 'Instagram DMs' },
   { id: 'WEBSITE',   label: 'Website Form', icon: Globe,         hasBrands: true,  noun: 'website form leads' },
 ]
