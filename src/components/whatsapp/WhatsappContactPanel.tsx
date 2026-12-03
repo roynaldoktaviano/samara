@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, X, Ship, MessageCircle } from 'lucide-react'
+import { Loader2, X, Ship, MessageCircle, Ban } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { WhatsappContactPanel as PanelData } from '@/app/api/whatsapp/conversations/[id]/contact/route'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
@@ -17,8 +17,10 @@ function label(s: string) { return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.
  * Customer) and the same number's chats on our other brands.
  * Data: GET /api/whatsapp/conversations/[id]/contact.
  */
-export default function WhatsappContactPanel({ conversationId, leadId, assignedToId, onLeadChanged, onClose, onOpenBooking, onOpenChat }: {
+export default function WhatsappContactPanel({ conversationId, leadId, assignedToId, spam = false, onLeadChanged, onClose, onOpenBooking, onOpenChat }: {
   conversationId: string
+  // Chat triaged Spam / wrong number — no lead, no deal: the whole panel is switched off.
+  spam?: boolean
   // Reloads when the chat gets (re)linked to a Lead, e.g. after categorising it as Sales.
   leadId: string | null
   assignedToId: string | null | undefined
@@ -46,7 +48,15 @@ export default function WhatsappContactPanel({ conversationId, leadId, assignedT
         <p className="text-sm font-semibold">Lead &amp; contact</p>
         <Button variant="ghost" size="icon" onClick={onClose} className="size-8 -mr-2 text-muted-foreground hover:text-foreground" title="Hide panel" aria-label="Hide panel"><X className="h-4 w-4" /></Button>
       </div>
-      {!data ? (
+      {spam ? (
+        <div className="flex-1 p-4">
+          <div className="rounded-md border border-dashed bg-muted/40 p-4 text-center space-y-2">
+            <Ban className="h-5 w-5 mx-auto text-muted-foreground" />
+            <p className="text-sm font-medium">Marked as Spam / wrong number</p>
+            <p className="text-xs text-muted-foreground">No lead or deal for this chat. Change the category to Sales to work it as a lead.</p>
+          </div>
+        </div>
+      ) : !data ? (
         <div className="flex justify-center pt-10"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
       ) : (
         <div className="flex-1 overflow-y-auto p-4 space-y-5">

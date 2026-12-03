@@ -750,7 +750,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
       </div>
     </div>
     {panelOpen && (
-      <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId}
+      <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId} spam={detail?.category === 'SPAM'}
         onLeadChanged={() => { loadDetail(); onConversationUpdate() }}
         onClose={() => togglePanel(false)} onOpenBooking={onOpenBooking} onOpenChat={onOpenChat} />
     )}

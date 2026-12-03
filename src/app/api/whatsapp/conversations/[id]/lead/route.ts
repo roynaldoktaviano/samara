@@ -16,10 +16,12 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { id } = await params
   const db = await getDb(session)
-  const conv = await db.whatsappConversation.findUnique({ where: { id }, select: { assignedToId: true } })
+  const conv = await db.whatsappConversation.findUnique({ where: { id }, select: { assignedToId: true, category: true } })
   if (!conv || (role === 'SALES' && !salesCanAccessConversation(conv, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   // SALES only edit their own Leads (lead-access.ts) — an unassigned chat must be claimed first
   if (role === 'SALES' && conv.assignedToId !== session.user.id) return NextResponse.json({ error: 'Claim this chat first' }, { status: 403 })
+  // Spam / wrong number: no lead — change the chat's category to Sales first
+  if (conv.category === 'SPAM') return NextResponse.json({ error: 'This chat is marked Spam / wrong number — set it to Sales first' }, { status: 409 })
   const leadId = await ensureLeadForConversation(db, id, session.user.id)
   if (!leadId) return NextResponse.json({ error: 'Could not create lead' }, { status: 500 })
   const waConv = await db.whatsappConversation.findUnique({ where: { id }, select: { brand: true } })

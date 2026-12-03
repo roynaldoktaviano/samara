@@ -167,13 +167,50 @@ export async function syncLeadOwner(db: PrismaClient, conversationId: string, re
 // along the pipeline (New Enquiry → Initial Message Sent → Follow-ups, see lead-stage-auto.ts).
 export async function recordStaffReply(db: PrismaClient, conversationId: string, userId: string): Promise<void> {
   const now = new Date()
-  const conv = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { firstResponseAt: true, leadId: true } })
+  const conv = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { firstResponseAt: true, leadId: true, category: true } })
   if (!conv) return
   await db.whatsappConversation.update({
     where: { id: conversationId },
     data: { lastOutboundAt: now, ...(conv.firstResponseAt ? {} : { firstResponseAt: now }) },
   })
-  if (conv.leadId) await recordLeadOutbound(db, conv.leadId, userId, now)
+  // A Spam / wrong-number chat moves no pipeline (retireSpamChatLead)
+  if (conv.leadId && conv.category !== 'SPAM') await recordLeadOutbound(db, conv.leadId, userId, now)
+}
+
+// Deal stages a spam chat's deal can be in — booked / Won / Lost deals are never touched.
+const SPAM_RETIRABLE_STAGES = ['NEW', 'INITIAL_MESSAGE_SENT', 'ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', 'FOLLOW_UP_2'] as const
+
+/**
+ * Chat triaged Spam / wrong number (Roy, 3 Dec 2026: no deal, off the pipeline, no lead panel):
+ * the open WhatsApp deals this chat opened for its brand are removed, and the Lead itself is
+ * archived when this chat was all it had (no other live chat, deal, booking or Freshsales contact).
+ * The chat keeps its leadId so moving it back to Sales restores the Lead (restoreChatLead).
+ */
+export async function retireSpamChatLead(db: PrismaClient, conversationId: string): Promise<{ deals: number; leadArchived: boolean }> {
+  const conv = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { leadId: true, brand: true } })
+  if (!conv?.leadId) return { deals: 0, leadArchived: false }
+  const leadId = conv.leadId
+  const now = new Date()
+  const { count: deals } = await db.deal.updateMany({
+    where: { leadId, brand: conv.brand, channel: 'WHATSAPP', deletedAt: null, bookingId: null, stage: { in: [...SPAM_RETIRABLE_STAGES] } },
+    data: { deletedAt: now },
+  })
+  const [lead, otherDeals, otherWa, ig] = await Promise.all([
+    db.lead.findUnique({ where: { id: leadId }, select: { deletedAt: true, bookingId: true, freshsalesContactId: true } }),
+    db.deal.count({ where: { leadId, deletedAt: null } }),
+    db.whatsappConversation.count({ where: { leadId, id: { not: conversationId }, category: { not: 'SPAM' } } }),
+    db.instagramConversation.count({ where: { leadId } }),
+  ])
+  const alone = !!lead && !lead.deletedAt && !lead.bookingId && !lead.freshsalesContactId && !otherDeals && !otherWa && !ig
+  if (alone) await db.lead.update({ where: { id: leadId }, data: { deletedAt: now } })
+  return { deals, leadArchived: alone }
+}
+
+/** Chat moved back out of Spam to Sales — its archived Lead (never a booked one) comes back. */
+export async function restoreChatLead(db: PrismaClient, conversationId: string): Promise<void> {
+  const conv = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { leadId: true } })
+  if (!conv?.leadId) return
+  await db.lead.updateMany({ where: { id: conv.leadId, deletedAt: { not: null }, bookingId: null }, data: { deletedAt: null } })
 }
 
 // The other direction of chat owner = lead owner: when a Lead changes hands (claimed or

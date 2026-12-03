@@ -340,7 +340,8 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           // unknown number gets a new Lead (see src/lib/whatsapp-lead.ts) — also for an older chat
           // still UNSORTED without one. Done BEFORE notifying: linking can hand the chat to the
           // lead's owner, and that's who must get the notice. Never blocks acking the webhook.
-          let chatLeadId: string | null = existing?.leadId ?? null
+          // A Spam / wrong-number chat has no lead for the pipeline — its messages move nothing
+          let chatLeadId: string | null = existing?.category === 'SPAM' ? null : existing?.leadId ?? null
           let chatLeadJustLinked = false
           let leadCreated = false
           try {
