@@ -578,7 +578,9 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     if (fixAmount != null) { want.amount = fixAmount; want.currency = fixes.get(d.id)?.currency ?? 'USD' }
     // USD value: Freshsales converts to its base currency (USD) itself; a USD correction is its own value
     const usd = fixAmount != null && (!fixes.get(d.id)?.currency || fixes.get(d.id)?.currency === 'USD') ? fixAmount : d.baseCurrencyAmount
-    if (usd != null) { want.amountUsd = usd; want.fxRate = want.amount ? usd / want.amount : null }
+    // fxRate rounded to 12 significant digits: the raw quotient comes back from Postgres a hair off
+    // (…37838 vs …378384) and was rewritten on ~240 deals every run
+    if (usd != null) { want.amountUsd = usd; want.fxRate = want.amount ? Number((usd / want.amount).toPrecision(12)) : null }
     const cls = classifyFsDeal(d)
     want.bookingType = cls.bookingType
     if (cls.enquiryChannel) want.enquiryChannel = cls.enquiryChannel
