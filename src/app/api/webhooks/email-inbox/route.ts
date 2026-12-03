@@ -4,8 +4,7 @@ import { resolveTenantBySlugFull } from '@/lib/resolve-tenant'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { putToR2, isR2Configured } from '@/lib/r2'
 import { emitTenantEvent } from '@/lib/realtime-bus'
-import { parseAddress, repEmailForInboundAddress } from '@/lib/email-inbox'
-import { isSalesUserStillEmployed } from '@/lib/sales-availability'
+import { parseAddress, inboundRecipientAddresses, matchRepUserForRecipients } from '@/lib/email-inbox'
 import { sendPushToUser } from '@/lib/push'
 import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
@@ -17,13 +16,11 @@ import { chatLink, chatPushUrl } from '@/lib/chat-link'
 // The webhook only carries metadata — body and attachments are fetched from the
 // Receiving API. Attachments are re-hosted on R2 because Resend's download URLs expire.
 //
-// Owner routing — NO round-robin for email, first match wins:
-//   1. mail to rina@<reply domain> (a rep's personal Reply-To, or a Zoho forward from
-//      rina@samarayachting.com) → the user whose login email is rina@<from domain>,
-//      even if the thread had another owner
-//   2. the thread already has an owner → keeps it
-//   3. the sender is already a Lead with an employed owner → that owner
-//   4. otherwise (mail to the shared inquiry@ address) → unassigned, admins notified
+// Owner routing — NO round-robin, only by the address the email was forwarded / sent to (Roy, 3 Dec):
+//   1. a recipient (To/Cc/received_for/Delivered-To…) is a user's login email, or rina@<reply
+//      domain> (a rep's personal Reply-To) → that user, even if the thread had another owner
+//   2. no match but the thread already has an owner → keeps it
+//   3. otherwise (e.g. only the shared inquiry@ address) → unassigned, admins notified
 
 function htmlToText(html: string): string {
   return html
@@ -120,25 +117,15 @@ export async function POST(request: NextRequest) {
   const rawText = email.text?.trim() || (email.html ? htmlToText(email.html) : '')
   const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
-  // Email is NOT round-robined (Roy, 3 Dec): the thread belongs to the rep whose own address the
-  // guest wrote to (rep@<reply domain>, or a Zoho forward from rep@ via received_for) — that rep
-  // wins even over an earlier owner. Mail to the shared inbox keeps the thread's current owner,
-  // else the lead owner by sender address, else stays unassigned and the admins are notified.
+  // Owner = the user whose registered email it was forwarded / sent to (see top of file). No
+  // match → the thread keeps its owner, or stays unassigned — never round-robin, never lead owner.
   const existing = await db.emailInboxConversation.findUnique({ where: { fromEmail }, select: { assignedToId: true } })
-  const repEmail = repEmailForInboundAddress([...(email.to ?? []), ...(email.received_for ?? [])], sharedFrom, sharedReplyTo)
-  const rep = repEmail
-    ? await db.user.findFirst({ where: { email: { equals: repEmail, mode: 'insensitive' } }, select: { id: true } })
-    : null
-  let ownerId: string | null = rep?.id ?? existing?.assignedToId ?? null
-  if (!ownerId) {
-    const lead = await db.lead.findFirst({
-      where: { deletedAt: null, email: { equals: fromEmail, mode: 'insensitive' }, ownerId: { not: null } },
-      orderBy: { updatedAt: 'desc' },
-      select: { ownerId: true },
-    })
-    // A lead owner who's gone (resigned / deactivated in Freshsales, e.g. Helena) → unassigned
-    ownerId = lead?.ownerId && await isSalesUserStillEmployed(db, lead.ownerId) ? lead.ownerId : null
-  }
+  const toAddrs = inboundRecipientAddresses(email as Parameters<typeof inboundRecipientAddresses>[0])
+  const candidates = toAddrs.length
+    ? await db.user.findMany({ where: { OR: toAddrs.map(a => ({ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } })) }, select: { id: true, email: true } })
+    : []
+  const rep = matchRepUserForRecipients(toAddrs, candidates, sharedFrom, sharedReplyTo)
+  const ownerId: string | null = rep?.id ?? existing?.assignedToId ?? null
   const newlyAssigned = !!ownerId && ownerId !== existing?.assignedToId
 
   const conversation = await db.emailInboxConversation.upsert({

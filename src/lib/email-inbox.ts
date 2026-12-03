@@ -83,6 +83,39 @@ export function repEmailForInboundAddress(recipients: string[], sharedFrom: stri
   return null
 }
 
+// Headers a forwarding mailbox (Zoho rule rep@ → <reply domain>) may leave the rep's own address in.
+const FORWARD_HEADERS = ['delivered-to', 'x-original-to', 'x-forwarded-to', 'x-forwarded-for', 'envelope-to']
+
+/** Every recipient address of a received email: To, Cc, received_for and forwarding headers. */
+export function inboundRecipientAddresses(email: { to?: string[] | null; cc?: string[] | null; received_for?: string[] | null; headers?: Record<string, unknown> | null }): string[] {
+  const headers = (email.headers ?? {}) as Record<string, unknown>
+  const raw = [
+    ...(email.to ?? []), ...(email.cc ?? []), ...(email.received_for ?? []),
+    ...FORWARD_HEADERS.flatMap(h => { const v = headers[h]; return v == null ? [] : Array.isArray(v) ? v.map(String) : String(v).split(',') }),
+  ]
+  return [...new Set(raw.map(r => parseAddress(r).email?.toLowerCase()).filter((a): a is string => !!a))]
+}
+
+/**
+ * The ERP user an inbound email was forwarded to / addressed to — email owner routing (no
+ * round-robin, Roy 3 Dec): an address that IS a user's login email, or name@<reply domain> →
+ * name@<from domain>. The shared From / Reply-To (inquiry@) never matches. Last match wins.
+ */
+export function matchRepUserForRecipients<U extends { email: string }>(addresses: string[], users: U[], sharedFrom: string | null, sharedReplyTo: string | null): U | null {
+  const byEmail = new Map(users.map(u => [u.email.toLowerCase(), u]))
+  const shared = new Set([parseAddress(sharedFrom).email, parseAddress(sharedReplyTo).email].filter(Boolean).map(a => a!.toLowerCase()))
+  const fromDomain = domainOf(parseAddress(sharedFrom).email)
+  const replyDomain = domainOf(parseAddress(sharedReplyTo).email)
+  let match: U | null = null
+  for (const a of addresses) {
+    if (shared.has(a)) continue
+    const u = byEmail.get(a)
+      ?? (replyDomain && fromDomain && domainOf(a) === replyDomain ? byEmail.get(`${localPartOf(a)}@${fromDomain}`) : undefined)
+    if (u) match = u
+  }
+  return match
+}
+
 /** Sales see only their own threads (new mail goes to the rep it was addressed to); ADMIN sees everything. */
 export function emailConversationScope(role: string, userId: string) {
   return role === 'ADMIN' ? {} : { assignedToId: userId }
