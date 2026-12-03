@@ -42,8 +42,8 @@ export async function GET(req: NextRequest) {
 }
 
 // Starts (or continues) a thread with someone who hasn't necessarily emailed in yet — used by
-// Leads' "Follow up by Email". Threads are keyed by the contact's address, so an existing one
-// is reused and its subject switched to this new one.
+// Leads' "Follow up by Email". Threads are per (contact, rep): the sender's own thread with this
+// address is reused (subject switched to this new one), another rep's thread is never touched.
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const role = chatRole((session?.user as { role?: string })?.role)
@@ -63,18 +63,12 @@ export async function POST(req: NextRequest) {
   if (!text) return NextResponse.json({ error: 'Message is required' }, { status: 400 })
 
   const db = await getDb(session)
-  const existing = await db.emailInboxConversation.findUnique({
-    where: { fromEmail: to },
-    select: { assignedToId: true, assignedTo: { select: { name: true } } },
-  })
-  if (role !== 'ADMIN' && existing?.assignedToId && existing.assignedToId !== session.user.id) {
-    return NextResponse.json({ error: `This contact's email thread belongs to ${existing.assignedTo?.name ?? 'another sales rep'}` }, { status: 409 })
-  }
-  const conversation = await db.emailInboxConversation.upsert({
-    where: { fromEmail: to },
-    update: { subject, lastMessageAt: new Date(), lastMessagePreview: text, ...(existing?.assignedToId ? {} : { assignedToId: session.user.id }) },
-    create: { fromEmail: to, fromName: name?.trim() || null, subject, lastMessageAt: new Date(), lastMessagePreview: text, assignedToId: session.user.id },
-  })
+  const existing = await db.emailInboxConversation.findFirst({ where: { fromEmail: to, assignedToId: session.user.id }, select: { id: true } })
+  const conversation = existing
+    ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: { subject, lastMessageAt: new Date(), lastMessagePreview: text } })
+    : await db.emailInboxConversation.create({
+        data: { fromEmail: to, fromName: name?.trim() || null, subject, lastMessageAt: new Date(), lastMessagePreview: text, assignedToId: session.user.id },
+      })
 
   const message = await db.emailInboxMessage.create({
     data: {

@@ -16,11 +16,12 @@ import { chatLink, chatPushUrl } from '@/lib/chat-link'
 // The webhook only carries metadata — body and attachments are fetched from the
 // Receiving API. Attachments are re-hosted on R2 because Resend's download URLs expire.
 //
-// Owner routing — NO round-robin, only by the address the email was forwarded / sent to (Roy, 3 Dec):
+// Owner routing — NO round-robin, only by the address the email was forwarded / sent to (Roy, 3 Dec).
+// Threads are per (sender, rep): reps never see each other's email, even from the same sender.
 //   1. a recipient (To/Cc/received_for/Delivered-To…) is a user's login email, or rina@<reply
-//      domain> (a rep's personal Reply-To) → that user, even if the thread had another owner
-//   2. no match but the thread already has an owner → keeps it
-//   3. otherwise (e.g. only the shared inquiry@ address) → unassigned, admins notified
+//      domain> (a rep's personal Reply-To) → that user's thread with this sender (created if new)
+//   2. no match and the sender has exactly one owned thread → that one (a reply in an ongoing chat)
+//   3. otherwise (e.g. only the shared inquiry@ address) → the unassigned thread, admins notified
 
 function htmlToText(html: string): string {
   return html
@@ -117,25 +118,32 @@ export async function POST(request: NextRequest) {
   const rawText = email.text?.trim() || (email.html ? htmlToText(email.html) : '')
   const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
-  // Owner = the user whose registered email it was forwarded / sent to (see top of file). No
-  // match → the thread keeps its owner, or stays unassigned — never round-robin, never lead owner.
-  const existing = await db.emailInboxConversation.findUnique({ where: { fromEmail }, select: { assignedToId: true } })
+  // Owner = the user whose registered email it was forwarded / sent to (see top of file) — never
+  // round-robin, never lead owner.
   const toAddrs = inboundRecipientAddresses(email as Parameters<typeof inboundRecipientAddresses>[0])
   const candidates = toAddrs.length
     ? await db.user.findMany({ where: { OR: toAddrs.map(a => ({ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } })) }, select: { id: true, email: true } })
     : []
   const rep = matchRepUserForRecipients(toAddrs, candidates, sharedFrom, sharedReplyTo)
-  const ownerId: string | null = rep?.id ?? existing?.assignedToId ?? null
-  const newlyAssigned = !!ownerId && ownerId !== existing?.assignedToId
+  const senderThreads = await db.emailInboxConversation.findMany({ where: { fromEmail }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, assignedToId: true } })
+  const owned = senderThreads.filter(t => t.assignedToId)
+  const ownerId: string | null = rep?.id ?? (owned.length === 1 ? owned[0].assignedToId : null)
+  const existing = senderThreads.find(t => t.assignedToId === ownerId) ?? null
+  // A rep's first email from this sender opens their own thread → "New email" + admins for unassigned
+  const newlyAssigned = !!ownerId && !existing
 
-  const conversation = await db.emailInboxConversation.upsert({
-    where: { fromEmail },
-    create: { fromEmail, fromName: sender.name, subject: email.subject || '(no subject)', lastMessagePreview: text || '📎 Attachment', unreadCount: 1, assignedToId: ownerId },
-    update: {
-      fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: text || '📎 Attachment', unreadCount: { increment: 1 },
-      ...(newlyAssigned ? { assignedToId: ownerId } : {}),
-    },
-  })
+  const preview = text || '📎 Attachment'
+  const bump = { fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: preview, unreadCount: { increment: 1 } }
+  const conversation = existing
+    ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: bump })
+    : await db.emailInboxConversation.create({
+        data: { fromEmail, fromName: sender.name, subject: email.subject || '(no subject)', lastMessagePreview: preview, unreadCount: 1, assignedToId: ownerId },
+      }).catch(async e => {
+        // Two emails from the same sender to the same rep landing at once — the other one created it
+        const again = await db.emailInboxConversation.findFirst({ where: { fromEmail, assignedToId: ownerId } })
+        if (!again) throw e
+        return db.emailInboxConversation.update({ where: { id: again.id }, data: bump })
+      })
 
   // Saved and pushed to the inbox right away — attachments are re-hosted in the background
   // below (several MB per file can take many seconds, and the bubble/notice shouldn't wait).

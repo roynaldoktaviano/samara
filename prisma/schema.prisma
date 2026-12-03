@@ -5439,9 +5439,11 @@ enum EmailInboxMessageStatus {
   FAILED
 }
 
+// One thread per (sender, sales rep): mail a guest sends to Efrinda lands in Efrinda's thread, mail
+// to Laika in Laika's — reps never see each other's email (src/app/api/webhooks/email-inbox).
 model EmailInboxConversation {
   id                 String   @id @default(cuid())
-  fromEmail          String   @unique
+  fromEmail          String
   fromName           String?
   subject            String
   lastMessageAt      DateTime @default(now())
@@ -5450,7 +5452,7 @@ model EmailInboxConversation {
   // Gmail-style star (one owner per thread, so a single flag is enough)
   starred            Boolean  @default(false)
   // Sales rep who owns the thread — emails go out From/Reply-To their own address and only
-  // they (plus ADMIN) see it. Null = shared pool, claimed by whoever replies first.
+  // they (plus ADMIN) see it. Null = unassigned (admins only), claimed by whoever replies first.
   assignedToId       String?
   assignedTo         User?    @relation("EmailInboxConversationAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
   createdAt          DateTime @default(now())
@@ -5458,6 +5460,9 @@ model EmailInboxConversation {
 
   messages EmailInboxMessage[]
 
+  // NULLs are distinct in Postgres, so this doesn't stop several unassigned threads — code reuses one via findFirst
+  @@unique([fromEmail, assignedToId])
+  @@index([fromEmail])
   @@index([lastMessageAt])
   @@index([assignedToId])
 }
