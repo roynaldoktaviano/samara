@@ -3,8 +3,9 @@
  * switched to "owner = the rep the guest wrote to". For every thread, re-reads each inbound email's
  * recipients from Resend and moves the thread to the ERP user it was forwarded / sent to — same
  * matching as the live webhook (matchRepUserForRecipients), latest inbound wins.
- * No match (shared inquiry@ only, or the email is gone from Resend) → FALLBACK_EMAIL — this one-off
- * only (Roy's call); new mail with no match stays unassigned.
+ * No inbound match (shared inquiry@ only, or the email is gone from Resend) → the rep who last SENT
+ * an email in the thread (OUT sentByUserId — they're clearly the one handling this guest) → else
+ * FALLBACK_EMAIL — this one-off only (Roy's call); new mail with no match stays unassigned.
  * Leads / deals are NOT touched (lead owner = Freshsales).
  *
  *   RESEND_API_KEY=re_... npx tsx scripts/fix-email-thread-owners.ts          # dry run, prints why
@@ -44,8 +45,16 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
     select: { id: true, fromEmail: true, assignedToId: true,
       messages: { where: { direction: 'IN', providerMessageId: { not: null } }, orderBy: { createdAt: 'asc' }, select: { providerMessageId: true } } },
   })
+  // Last rep who sent an email (OUT) per thread — owner when no inbound recipient matches.
+  const outs = await db.emailInboxMessage.findMany({
+    where: { direction: 'OUT', sentByUserId: { not: null } },
+    orderBy: { createdAt: 'asc' },
+    select: { conversationId: true, sentByUserId: true },
+  })
+  const lastSender = new Map<string, string>()
+  for (const o of outs) lastSender.set(o.conversationId, o.sentByUserId!)
 
-  let moved = 0, ok = 0, toFallback = 0, failed = 0
+  let moved = 0, ok = 0, toFallback = 0, toSender = 0, failed = 0
   for (const c of convs) {
     let target: (typeof users)[number] | null = null
     const seen = new Set<string>()
@@ -66,13 +75,18 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
       if (u) target = u
     }
     const why = seen.size ? [...seen].join(', ') : '(no recipient data)'
-    const noMatch = !target
-    if (!target) target = fallback
-    if (target.id === c.assignedToId) { ok++; console.log(`  ✓ ${c.fromEmail}: ${target.name}${noMatch ? ' (no match)' : ''}  [${why}]`); continue }
+    let tag = ''
+    if (!target) {
+      const sender = users.find(u => u.id === lastSender.get(c.id))
+      if (sender) { target = sender; tag = ' (no match → last sender)' }
+      else { target = fallback; tag = ' (no match)' }
+    }
+    if (target.id === c.assignedToId) { ok++; console.log(`  ✓ ${c.fromEmail}: ${target.name}${tag}  [${why}]`); continue }
     moved++
-    if (noMatch) toFallback++
-    console.log(`→ ${c.fromEmail}: ${nameOf(c.assignedToId)} → ${target.name}${target === fallback ? ' (no match)' : ''}  [${why}]`)
+    if (tag === ' (no match)') toFallback++
+    if (tag === ' (no match → last sender)') toSender++
+    console.log(`→ ${c.fromEmail}: ${nameOf(c.assignedToId)} → ${target.name}${tag}  [${why}]`)
     if (APPLY) await db.emailInboxConversation.update({ where: { id: c.id }, data: { assignedToId: target.id } })
   }
-  console.log(`\nthreads ${convs.length}: move ${moved} (of which no-match → ${fallback.name}: ${toFallback}), already right ${ok}, fetch errors ${failed}${APPLY ? ' — APPLIED' : ' — dry run, add --apply'}`)
+  console.log(`\nthreads ${convs.length}: move ${moved} (of which no-match → last sender: ${toSender}, → ${fallback.name}: ${toFallback}), already right ${ok}, fetch errors ${failed}${APPLY ? ' — APPLIED' : ' — dry run, add --apply'}`)
 })().catch(e => { console.error('FAILED', e); process.exitCode = 1 }).finally(async () => { await db.$disconnect(); await centralDb.$disconnect() })
