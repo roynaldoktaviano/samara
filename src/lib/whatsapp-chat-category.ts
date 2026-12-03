@@ -12,6 +12,13 @@ export const WHATSAPP_CHAT_CATEGORY_LABEL: Record<WhatsappChatCategory, string> 
   SPAM: 'Spam / Salah nomor',
 }
 
+// Chats that are not customers — Spam / wrong number and Vendor / Partner (Roy, 3 Dec 2026): no lead,
+// no deal, the lead panel is switched off (retireSpamChatLead in src/lib/whatsapp-lead.ts).
+export const NO_LEAD_CHAT_CATEGORIES = ['SPAM', 'VENDOR'] as const satisfies readonly WhatsappChatCategory[]
+export function isNoLeadChatCategory(value: string | null | undefined): boolean {
+  return !!value && (NO_LEAD_CHAT_CATEGORIES as readonly string[]).includes(value)
+}
+
 export function isWhatsappChatCategory(value: unknown): value is WhatsappChatCategory {
   return typeof value === 'string' && (WHATSAPP_CHAT_CATEGORIES as readonly string[]).includes(value)
 }

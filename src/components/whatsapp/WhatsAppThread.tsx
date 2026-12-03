@@ -21,7 +21,7 @@ import { chatDisplayName } from '@/lib/chat-display-name'
 import { missingTemplateParams, renderWhatsappTemplateBody } from '@/lib/whatsapp-templates'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useWhatsappTemplates, templateKey } from '@/components/whatsapp/useWhatsappTemplates'
-import { WHATSAPP_CHAT_CATEGORIES, WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
+import { WHATSAPP_CHAT_CATEGORIES, WHATSAPP_CHAT_CATEGORY_LABEL, isNoLeadChatCategory, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 
 const ACCENT = '#25D366' // WhatsApp green — this module only
@@ -750,7 +750,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
       </div>
     </div>
     {panelOpen && (
-      <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId} spam={detail?.category === 'SPAM'}
+      <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId} noLeadCategory={detail && isNoLeadChatCategory(detail.category) ? detail.category : null}
         onLeadChanged={() => { loadDetail(); onConversationUpdate() }}
         onClose={() => togglePanel(false)} onOpenBooking={onOpenBooking} onOpenChat={onOpenChat} />
     )}

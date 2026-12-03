@@ -7,6 +7,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 import { salesCanAccessConversation } from '@/lib/whatsapp-distribution'
 import { ensureLeadForConversation } from '@/lib/whatsapp-lead'
 import { runChatDealMaker } from '@/lib/deal-chat'
+import { isNoLeadChatCategory } from '@/lib/whatsapp-chat-category'
 
 // The chat's "Edit lead" button on a chat that has no Lead yet — links/creates one (same rules
 // as categorising it as Sales) so the rep can then edit name/phone/email right there.
@@ -20,8 +21,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   if (!conv || (role === 'SALES' && !salesCanAccessConversation(conv, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   // SALES only edit their own Leads (lead-access.ts) — an unassigned chat must be claimed first
   if (role === 'SALES' && conv.assignedToId !== session.user.id) return NextResponse.json({ error: 'Claim this chat first' }, { status: 403 })
-  // Spam / wrong number: no lead — change the chat's category to Sales first
-  if (conv.category === 'SPAM') return NextResponse.json({ error: 'This chat is marked Spam / wrong number — set it to Sales first' }, { status: 409 })
+  // Spam / Vendor: no lead — change the chat's category to Sales first
+  if (isNoLeadChatCategory(conv.category)) return NextResponse.json({ error: 'This chat is marked Spam / Vendor — set it to Sales first' }, { status: 409 })
   const leadId = await ensureLeadForConversation(db, id, session.user.id)
   if (!leadId) return NextResponse.json({ error: 'Could not create lead' }, { status: 500 })
   const waConv = await db.whatsappConversation.findUnique({ where: { id }, select: { brand: true } })
