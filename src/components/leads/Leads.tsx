@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import EmailComposer, { SignaturePreview, type ComposerValue } from '@/components/email-inbox/EmailComposer'
+import { useAttachmentUploads, PendingAttachments, DropOverlay } from '@/components/email-inbox/attachments'
+import { useFileDrop } from '@/hooks/useFileDrop'
 import { useSession } from 'next-auth/react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -16,7 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal } from 'lucide-react'
+import { UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal, Paperclip } from 'lucide-react'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
@@ -1449,22 +1451,26 @@ function EmailFollowUpDialog({ lead, onClose, onSent }: { lead: Lead | null; onC
   const [body, setBody] = useState<ComposerValue>({ html: '', text: '', isEmpty: true })
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const files = useAttachmentUploads('email-inbox/compose')
+  const drop = useFileDrop(files.upload, !lead)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!lead) return
     setSubject('Following up on your inquiry')
     setError(null)
+    files.reset()
   }, [lead])
   const greeting = lead ? `<p>Hi ${escapeHtmlText(lead.firstName || lead.name)},</p><p></p>` : ''
 
   async function send() {
-    if (!lead?.email || !subject.trim() || !body.text) return
+    if (!lead?.email || !subject.trim() || !body.text || files.uploading > 0) return
     setSending(true)
     setError(null)
     try {
       const res = await fetch('/api/email-inbox/conversations', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: lead.email, name: lead.name, subject, body: body.text, html: body.html }),
+        body: JSON.stringify({ to: lead.email, name: lead.name, subject, body: body.text, html: body.html, attachmentUrls: files.urls }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data?.error ?? 'Failed to send email'); return }
@@ -1495,13 +1501,25 @@ function EmailFollowUpDialog({ lead, onClose, onSent }: { lead: Lead | null; onC
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-muted-foreground">Message</label>
-            <div className="rounded-md border overflow-hidden bg-card">
+            <div {...drop.dropProps} className="relative rounded-md border overflow-hidden bg-card">
+              {drop.isDragging && <DropOverlay />}
               <EmailComposer initialHtml={greeting} onChange={setBody} onSubmit={() => sendRef.current()} resetKey={lead?.id ?? ''} minHeight={160} />
+              <PendingAttachments urls={files.urls} uploading={files.uploading}
+                onRemove={i => files.setUrls(prev => prev.filter((_, j) => j !== i))} />
               <SignaturePreview />
             </div>
           </div>
+          <div>
+            <input ref={fileRef} type="file" multiple className="hidden"
+              onChange={e => { files.upload(Array.from(e.target.files ?? [])); e.target.value = '' }} />
+            <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={files.uploading > 0} title="Attach files (or drag & drop into the message)">
+              {files.uploading > 0 ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Paperclip className="h-4 w-4 mr-1.5" />}
+              Attach files
+            </Button>
+            <span className="ml-2 text-xs text-muted-foreground">Up to 20MB each — or drag &amp; drop into the message</span>
+          </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
-          <Button onClick={send} disabled={!subject.trim() || !body.text || sending} className="w-full h-9">
+          <Button onClick={send} disabled={!subject.trim() || !body.text || sending || files.uploading > 0} className="w-full h-9">
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Send className="h-4 w-4 mr-1.5" /> Send Email</>}
           </Button>
         </div>
