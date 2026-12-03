@@ -161,6 +161,7 @@ export default function MyApprovalsPage() {
   const [crewLeaveDrafts, setCrewLeaveDrafts] = useState<Record<string, { needsFreelance: boolean; freelanceRecommendations: FreelanceRecommendation[] }>>({})
   const [crewRejectModal, setCrewRejectModal] = useState<CrewLeaveApproval | null>(null)
   const [crewRejectNote, setCrewRejectNote] = useState('')
+  const [leaveDetailModal, setLeaveDetailModal] = useState<CrewLeaveApproval | null>(null)
 
   const [businessTripApprovals, setBusinessTripApprovals] = useState<BusinessTripApproval[]>([])
   const [tripDetailModal, setTripDetailModal] = useState<BusinessTripApproval | null>(null)
@@ -265,6 +266,7 @@ export default function MyApprovalsPage() {
     if (!res.ok) { toast.error(data.error ?? 'Failed to update'); return }
     setCrewRejectModal(null)
     setCrewRejectNote('')
+    setLeaveDetailModal(null)
     setCrewLeaveRequests(prev => prev.filter(x => x.id !== r.id))
   }
 
@@ -359,49 +361,27 @@ export default function MyApprovalsPage() {
           No leave requests waiting for your approval.
         </div>
       ) : (
-        <div className="space-y-3">
-          {crewLeaveRequests.map(r => {
-            const draft = crewLeaveDrafts[r.id] ?? { needsFreelance: r.needsFreelance, freelanceRecommendations: r.freelanceRecommendations }
-            return (
-              <div key={r.id} className="rounded-lg border p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-sm">{r.employee.fullName} <LeaveTypeBadge type={r.type} className="ml-1" /></p>
-                    <p className="text-xs text-muted-foreground font-mono">{r.employee.employeeNumber}</p>
-                  </div>
-                  <span className="text-xs text-muted-foreground shrink-0 text-right">{formatDate(r.startDate)} – {formatDate(r.endDate)}<br />{r.days} day{r.days !== 1 ? 's' : ''}</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {crewLeaveRequests.map(r => (
+            <button key={r.id} onClick={() => setLeaveDetailModal(r)}
+              className="text-left rounded-lg border p-4 space-y-2 hover:bg-muted/30 hover:border-warning/30 transition-colors">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm truncate">{r.employee.fullName}</p>
+                  <p className="text-xs text-muted-foreground font-mono">{r.employee.employeeNumber}</p>
                 </div>
-                {r.reason && <p className="text-sm text-muted-foreground">{r.reason}</p>}
-                {r.type === 'SICK' && <SickLetterButton requestId={r.id} employeeName={r.employee.fullName} />}
-                {r.captainApprovedAt && (
-                  <p className={`text-xs ${r.captainRejected ? 'text-destructive' : 'text-success'}`}>
-                    {r.captainRejected ? 'Rejected' : 'Approved'} by Captain{r.captainApprovedBy?.name ? ` ${r.captainApprovedBy.name}` : ''} · {formatDate(r.captainApprovedAt)}
-                    {r.captainDecisionNote && <span className="block text-muted-foreground mt-0.5">&ldquo;{r.captainDecisionNote}&rdquo;</span>}
-                  </p>
-                )}
-
-                {r.stage === 'crew' && r.type !== 'WFH' && <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                  <input type="checkbox" className="h-4 w-4 accent-primary" checked={draft.needsFreelance}
-                    onChange={e => setCrewLeaveDrafts(prev => ({ ...prev, [r.id]: { needsFreelance: e.target.checked, freelanceRecommendations: e.target.checked ? draft.freelanceRecommendations : [] } }))} />
-                  Needs a freelance replacement for the trips missed?
-                </label>}
-                {r.stage === 'crew' && draft.needsFreelance && (
-                  <FreelanceRecommendationsField value={draft.freelanceRecommendations}
-                    onChange={v => setCrewLeaveDrafts(prev => ({ ...prev, [r.id]: { needsFreelance: true, freelanceRecommendations: v } }))} />
-                )}
-
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  <Button size="sm" variant="success" disabled={actingId === r.id} onClick={() => actOnCrewLeave(r, 'approve')} className="text-xs">
-                    <CheckCircle2 className="size-3.5" /> Approve
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={actingId === r.id} onClick={() => { setCrewRejectModal(r); setCrewRejectNote('') }}
-                    className="text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 dark:hover:bg-destructive/10">
-                    <XCircle className="size-3.5" /> Reject
-                  </Button>
-                </div>
+                <LeaveTypeBadge type={r.type} className="shrink-0" />
               </div>
-            )
-          })}
+              <p className="text-xs text-muted-foreground">
+                {formatDate(r.startDate)} – {formatDate(r.endDate)} · {r.days} day{r.days !== 1 ? 's' : ''}
+              </p>
+              {r.captainApprovedAt && (
+                <p className={`text-xs ${r.captainRejected ? 'text-destructive' : 'text-success'}`}>
+                  {r.captainRejected ? 'Rejected' : 'Approved'} by Captain
+                </p>
+              )}
+            </button>
+          ))}
         </div>
       )}
 
@@ -647,6 +627,61 @@ export default function MyApprovalsPage() {
             </DialogFooter>
           </DialogContent>
         )}
+      </Dialog>
+
+      <Dialog open={!!leaveDetailModal} onOpenChange={o => { if (!o) setLeaveDetailModal(null) }}>
+        {leaveDetailModal && (() => {
+          const r = leaveDetailModal
+          const draft = crewLeaveDrafts[r.id] ?? { needsFreelance: r.needsFreelance, freelanceRecommendations: r.freelanceRecommendations }
+          return (
+            <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col" aria-describedby={undefined}>
+              <DialogHeader className="px-6 py-4 pr-12 border-b text-left gap-0">
+                <DialogTitle className="font-semibold text-base leading-snug flex items-center gap-2">
+                  {r.employee.fullName} <LeaveTypeBadge type={r.type} />
+                </DialogTitle>
+                <p className="text-xs text-muted-foreground font-mono mt-0.5">{r.employee.employeeNumber}</p>
+              </DialogHeader>
+              <div className="px-6 py-4 space-y-3 text-sm overflow-y-auto">
+                <div className="grid grid-cols-2 gap-3">
+                  <InfoField label="Dates">{formatDate(r.startDate)} – {formatDate(r.endDate)}</InfoField>
+                  <InfoField label="Duration">{r.days} day{r.days !== 1 ? 's' : ''}</InfoField>
+                  {r.employee.leaveBalance != null && (
+                    <InfoField label="Leave Balance">{r.employee.leaveBalance} day{r.employee.leaveBalance !== 1 ? 's' : ''}</InfoField>
+                  )}
+                  <InfoField label="Requested">{formatDate(r.requestedAt)}</InfoField>
+                </div>
+                {r.reason && <InfoField label="Reason"><p className="whitespace-pre-wrap">{r.reason}</p></InfoField>}
+                {r.type === 'SICK' && <SickLetterButton requestId={r.id} employeeName={r.employee.fullName} />}
+                {r.captainApprovedAt && (
+                  <p className={`text-xs ${r.captainRejected ? 'text-destructive' : 'text-success'}`}>
+                    {r.captainRejected ? 'Rejected' : 'Approved'} by Captain{r.captainApprovedBy?.name ? ` ${r.captainApprovedBy.name}` : ''} · {formatDate(r.captainApprovedAt)}
+                    {r.captainDecisionNote && <span className="block text-muted-foreground mt-0.5">&ldquo;{r.captainDecisionNote}&rdquo;</span>}
+                  </p>
+                )}
+
+                {r.stage === 'crew' && r.type !== 'WFH' && <label className="flex items-center gap-2 text-sm cursor-pointer select-none border-t pt-3">
+                  <input type="checkbox" className="h-4 w-4 accent-primary" checked={draft.needsFreelance}
+                    onChange={e => setCrewLeaveDrafts(prev => ({ ...prev, [r.id]: { needsFreelance: e.target.checked, freelanceRecommendations: e.target.checked ? draft.freelanceRecommendations : [] } }))} />
+                  Needs a freelance replacement for the trips missed?
+                </label>}
+                {r.stage === 'crew' && draft.needsFreelance && (
+                  <FreelanceRecommendationsField value={draft.freelanceRecommendations}
+                    onChange={v => setCrewLeaveDrafts(prev => ({ ...prev, [r.id]: { needsFreelance: true, freelanceRecommendations: v } }))} />
+                )}
+              </div>
+              <DialogFooter className="px-6 py-4 border-t">
+                <Button variant="outline" disabled={actingId === r.id}
+                  onClick={() => { setLeaveDetailModal(null); setCrewRejectModal(r); setCrewRejectNote('') }}
+                  className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 dark:hover:bg-destructive/10">
+                  <XCircle className="size-3.5" /> Reject
+                </Button>
+                <Button variant="success" disabled={actingId === r.id} onClick={() => actOnCrewLeave(r, 'approve')} className="font-semibold">
+                  <CheckCircle2 className="size-3.5" /> Approve
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          )
+        })()}
       </Dialog>
 
       <Dialog open={!!crewRejectModal} onOpenChange={o => { if (!o) setCrewRejectModal(null) }}>

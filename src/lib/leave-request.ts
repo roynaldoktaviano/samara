@@ -114,7 +114,7 @@ export async function notifyLeaveReachedHr(
   const kind = leaveKind(opts.type)
   const range = `${opts.startDate.toISOString().slice(0, 10)} to ${opts.endDate.toISOString().slice(0, 10)}`
   const exclude = new Set(opts.excludeUserIds ?? [])
-  const hrUsers = (await db.user.findMany({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } })).filter(u => !exclude.has(u.id))
+  const hrUsers = (await db.user.findMany({ where: { role: { in: ['OWNER', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } })).filter(u => !exclude.has(u.id))
   if (hrUsers.length) {
     const title = `${LEAVE_TYPE_LABEL[opts.type]} request needs your approval`
     const body = opts.approvedByLabel
@@ -336,7 +336,7 @@ export async function approveLeaveRequest(
   }
   // A supervisor finalized it — tell HR so nobody acts on it twice.
   if (!opts.byHr) {
-    const hrUsers = (await db.user.findMany({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } }))
+    const hrUsers = (await db.user.findMany({ where: { role: { in: ['OWNER', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } }))
       .filter(u => u.id !== opts.approverUserId)
     if (hrUsers.length) {
       const title = `${LEAVE_TYPE_LABEL[existing.type]} request approved by ${opts.approvedByLabel}`
@@ -369,7 +369,7 @@ export async function recordSupervisorRejection(
   })
   if (res.count === 0) return false
   const what = `${leaveKind(existing.type)} request (${existing.days} day${existing.days !== 1 ? 's' : ''})`
-  const hrUsers = await db.user.findMany({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } })
+  const hrUsers = await db.user.findMany({ where: { role: { in: ['OWNER', 'SUPER_ADMIN', 'HR'] as never[] } }, select: { id: true } })
   if (hrUsers.length) {
     const title = `${LEAVE_TYPE_LABEL[existing.type]} request rejected by ${opts.rejectedByLabel}`
     const body = `${existing.employee.fullName}'s ${what} was rejected by ${opts.rejectedByLabel}${opts.note ? ` ("${opts.note}")` : ''}. HR makes the final decision.`

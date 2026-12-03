@@ -3,10 +3,10 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 // Links several candidates to one approved Recruitment Request at once (Candidates page,
 // checkbox selection). Same rule as the single-candidate form: every candidate must
@@ -14,7 +14,7 @@ const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
 // All-or-nothing — if any candidate doesn't fit, nothing is linked.
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
 

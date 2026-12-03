@@ -15,7 +15,7 @@ const PR_RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
 // longer than the PR/deposit reminders above.
 const DOC_WARNING_DAYS = 30
 const DOC_RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
-const HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_ROLES = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 export async function POST() {
   const session = await getServerSession(authOptions)

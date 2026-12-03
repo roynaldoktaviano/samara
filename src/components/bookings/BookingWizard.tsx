@@ -1,5 +1,6 @@
 'use client'
 
+import { bookingVatAmount } from '@/lib/booking-vat'
 import { useState, useEffect, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
 import { roleMatches } from '@/lib/role-utils'
@@ -694,15 +695,14 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
     return b * (parseFloat(discPct) || 0) / 100
   }, [basePrice, discPct, discFixed, discMode, voucherApplied])
 
-  // VAT is a surcharge on top of (base - discount + services), either a flat $ amount or a
-  // % of that subtotal — mirrors discountAmt above, just added instead of subtracted.
+  // VAT is either a flat $ amount or a % of the base price after discount — additional services
+  // aren't taxed (src/lib/booking-vat.ts).
   const vatAmt = useMemo(() => {
     const b = parseFloat(basePrice) || 0
-    const s = services.reduce((sum, x) => sum + (parseFloat(x.price) || 0) * (parseInt(x.qty) || 1), 0)
-    const subtotal = Math.max(0, b - discountAmt) + s
-    if (vatMode === 'amount') return parseFloat(vatFixed) || 0
-    return subtotal * (parseFloat(vatPct) || 0) / 100
-  }, [basePrice, discountAmt, services, vatMode, vatPct, vatFixed])
+    return vatMode === 'amount'
+      ? bookingVatAmount(0, 'FIXED', parseFloat(vatFixed) || 0)
+      : bookingVatAmount(Math.max(0, b - discountAmt), 'PERCENT', parseFloat(vatPct) || 0)
+  }, [basePrice, discountAmt, vatMode, vatPct, vatFixed])
 
   const total = useMemo(() => {
     const b = parseFloat(basePrice) || 0

@@ -26,7 +26,7 @@ export async function GET() {
   const tenantsWithCount = await Promise.all(
     tenants.map(async (tenant) => {
       const tenantDb = getTenantDb(tenant.databaseUrl)
-      const userCount = await tenantDb.user.count({ where: { role: 'ADMIN' } }).catch(() => 0)
+      const userCount = await tenantDb.user.count({ where: { role: { in: ['ADMIN', 'OWNER'] } } }).catch(() => 0)
       const secretsStatus = await getTenantSecretStatus(tenant.id)
       const { secrets: _secrets, ...tenantSafe } = tenant
       return { ...tenantSafe, _count: { users: userCount }, secretsStatus }

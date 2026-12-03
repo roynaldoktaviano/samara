@@ -4,16 +4,16 @@ import type { Prisma } from '@prisma/client'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { matchEmployeesToYachts, TRIP_BOOKING_STATUSES } from '@/lib/payroll'
 import { sanitizeFreelanceRecommendations, countLeaveDays, resolveLeaveWaitingOn, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, parseLeaveType, usesLeaveBalance, sanitizeLeaveAttachments } from '@/lib/leave-request'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 export async function GET() {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const requests = await db.leaveRequest.findMany({
@@ -74,7 +74,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const { employeeId, startDate, endDate, reason, needsFreelance, freelanceRecommendations, attachments: rawAttachments, type: rawType } = await req.json()

@@ -8,7 +8,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 import { parseInterviewResult } from '@/lib/candidate-include'
 import { REQUESTER_VISIBLE_CANDIDATE } from '@/lib/hr/recruitment'
 
-const HR_FALLBACK = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_FALLBACK = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 const RESULT_LABEL = { PASSED: 'Passed', ON_HOLD: 'On Hold', FAILED: 'Failed' } as const
 
 // The requester records the User Interview outcome for a candidate on their own request.

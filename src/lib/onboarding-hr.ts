@@ -4,7 +4,7 @@ import { cleanValue } from '@/lib/onboarding-save'
 
 // Shared by the HR-side /api/hr/onboarding routes.
 
-export const ONBOARDING_HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
+export const ONBOARDING_HR_ROLES = ['OWNER', 'HR'] // no plain ADMIN — HR is owner-only (see hrAccessRole)
 
 export const ONBOARDING_INCLUDE = {
   role: { select: { id: true, title: true } },

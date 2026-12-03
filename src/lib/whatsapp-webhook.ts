@@ -374,7 +374,7 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
             // Nobody in this brand's distribution pool — the chat sits unassigned (every SALES
             // rep can see and claim it), so tell admins once so it doesn't go unanswered.
             const unassignedTitle = `Unassigned WhatsApp (${brand}) from ${contactName || msg.from}`
-            const admins = await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).catch(() => [])
+            const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).catch(() => [])
             for (const a of admins) sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
             if (admins.length) {
               await db.notification.createMany({

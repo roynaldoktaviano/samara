@@ -1,5 +1,6 @@
 'use client'
 
+import { splitBookingTotal } from '@/lib/booking-vat'
 import React, { useEffect, useState, useRef } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { getAgentCommissionPct } from '@/lib/agent-commission'
@@ -201,8 +202,8 @@ export default function InvoicePage() {
   // (base - discount + services) + VAT) — strip VAT back out first (it's shown as its own
   // line, not baked into "base", so agent commission below is never computed on top of it),
   // then discount is already netted into what's left.
-  const subtotalBeforeVat = vatType === 'PERCENT' && vatValue ? b.totalPrice / (1 + vatValue / 100) : b.totalPrice - vatValue
-  const vatAmt         = b.totalPrice - subtotalBeforeVat
+  // VAT is charged on the base (after discount) only, never on services — src/lib/booking-vat.ts.
+  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(b.totalPrice, servicesTotal, vatType, vatValue)
   const baseAfterDisc  = subtotalBeforeVat - servicesTotal
   const baseRaw        = baseAfterDisc + discountAmt // reconstructed pre-discount price, for display only
   // Clawback entries auto-deducted for this booking are stored as negative amounts.

@@ -3,20 +3,20 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 
-const VIEW_ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE']
-const HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
-const FINANCE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'FINANCE', 'FINANCE_DIRECTOR']
+const VIEW_ALLOWED = ['OWNER', 'HR', 'FINANCE']
+const HR_ROLES = ['OWNER', 'HR']
+const FINANCE_ROLES = ['OWNER', 'SUPER_ADMIN', 'FINANCE', 'FINANCE_DIRECTOR']
 // "Special Approval" has no dedicated senior/owner role in this app — same gap Payroll's
 // "Head of Finance" hit, resolved the same way: role-based, not a new field.
-const SPECIAL_ROLES = ['ADMIN', 'SUPER_ADMIN']
+const SPECIAL_ROLES = ['OWNER', 'SUPER_ADMIN'] // HR is owner-only, so the final loan sign-off is too
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, VIEW_ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const loan = await db.loanRequest.findUnique({
@@ -49,7 +49,7 @@ async function notifyRoles(db: Awaited<ReturnType<typeof getDb>>, roles: string[
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
 
@@ -85,7 +85,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'hr-decide') {
-    if (!roleMatches(role, HR_ROLES)) return NextResponse.json({ error: 'Only HR/Admin can decide at this stage' }, { status: 403 })
+    if (!roleMatches(role, HR_ROLES)) return NextResponse.json({ error: 'Only HR/Owner can decide at this stage' }, { status: 403 })
     if (loan.status !== 'PENDING_HR') return NextResponse.json({ error: 'This request is not awaiting HR review' }, { status: 409 })
     const updated = await db.loanRequest.update({
       where: { id },
@@ -100,7 +100,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'finance-decide') {
-    if (!roleMatches(role, FINANCE_ROLES)) return NextResponse.json({ error: 'Only Finance/Admin can decide at this stage' }, { status: 403 })
+    if (!roleMatches(role, FINANCE_ROLES)) return NextResponse.json({ error: 'Only Finance/Owner can decide at this stage' }, { status: 403 })
     if (loan.status !== 'PENDING_FINANCE') return NextResponse.json({ error: 'This request is not awaiting Finance review' }, { status: 409 })
     const updated = await db.loanRequest.update({
       where: { id },
@@ -115,7 +115,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'special-decide') {
-    if (!roleMatches(role, SPECIAL_ROLES)) return NextResponse.json({ error: 'Only Admin/Super Admin can give final approval' }, { status: 403 })
+    if (!roleMatches(role, SPECIAL_ROLES)) return NextResponse.json({ error: 'Only an Owner can give final approval' }, { status: 403 })
     if (loan.status !== 'PENDING_SPECIAL') return NextResponse.json({ error: 'This request is not awaiting final approval' }, { status: 409 })
 
     if (approved) {

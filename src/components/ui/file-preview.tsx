@@ -6,6 +6,7 @@ import { FileText, Camera, Image as ImageIcon, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { isPdfDataUrl, readUploadFile } from '@/lib/fileUpload'
 import { useFileDrop } from '@/hooks/useFileDrop'
+import { PhotoLightbox } from '@/components/purchasing/PhotoLightbox'
 
 // A file input with capture="environment" alone forces the camera app directly on many
 // tablet/Android browsers, skipping the gallery entirely — no way to pick an existing
@@ -109,6 +110,7 @@ export function MultiFilePicker({ files, onChange, upload, onUploadingChange }: 
     })
   }
   function removeAt(i: number) { onChange(files.filter((_, idx) => idx !== i)) }
+  const [viewing, setViewing] = useState<number | null>(null)
   const { isDragging, dropProps } = useFileDrop(handleFiles)
   return (
     <div className="space-y-2">
@@ -118,8 +120,9 @@ export function MultiFilePicker({ files, onChange, upload, onUploadingChange }: 
         <div className="grid grid-cols-3 gap-2">
           {files.map((f, i) => (
             <div key={i} className="relative group aspect-square rounded-lg border bg-muted/20 overflow-hidden">
-              <FilePreview src={f} alt={`File ${i + 1}`} className="w-full h-full object-cover" />
-              <button type="button" onClick={() => removeAt(i)}
+              <FilePreview src={f} alt={`File ${i + 1}`} onClick={() => setViewing(i)}
+                className="w-full h-full object-cover cursor-zoom-in hover:opacity-90 transition-opacity" />
+              <button type="button" onClick={() => removeAt(i)} aria-label={`Remove file ${i + 1}`}
                 className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity">✕</button>
             </div>
           ))}
@@ -137,6 +140,9 @@ export function MultiFilePicker({ files, onChange, upload, onUploadingChange }: 
         <Camera className="h-5 w-5 text-amber-500" />
         <span className="text-sm font-medium">{isDragging ? 'Drop to upload' : files.length > 0 ? 'Add more files' : 'Take a photo or upload photo/PDF'}</span>
       </button>
+      {viewing !== null && files[viewing] && (
+        <PhotoLightbox photoKey={files[viewing]} onClose={() => setViewing(null)} zIndexClass="z-70" downloadName={`file-${viewing + 1}`} />
+      )}
     </div>
   )
 }

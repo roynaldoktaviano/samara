@@ -5,7 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { sendPushToUsers } from '@/lib/push'
 
-const FINANCE_ROLES = ['FINANCE', 'ADMIN', 'SUPER_ADMIN']
+const FINANCE_ROLES = ['FINANCE', 'ADMIN', 'OWNER', 'SUPER_ADMIN']
 
 // Identity-based (only the trip's own requester can file a claim against it), gated to
 // APPROVED trips — mirrors src/app/api/purchasing/orders/[id]/reimbursement/route.ts but

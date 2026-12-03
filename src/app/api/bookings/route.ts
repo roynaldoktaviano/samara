@@ -92,7 +92,7 @@ export async function GET(request: NextRequest) {
       select: {
         id: true, bookingCode: true, source: true, tripType: true, tripNumber: true,
         startDate: true, endDate: true, status: true,
-        totalPrice: true, depositPaid: true, discount: true, discountType: true, discountValue: true, showDiscountOnInvoice: true, vatType: true, vatValue: true,
+        totalPrice: true, depositPaid: true, discount: true, discountType: true, discountValue: true, showDiscountOnInvoice: true, vatType: true, vatValue: true, basePriceOverride: true,
         depositDueDate: true, finalDueDate: true, holdUntil: true,
         guestCount: true, destination: true, destinationId: true, notes: true, salesperson: true, salespersonId: true, cancelReason: true,
         refundStatus: true, refundDecision: true, refundReason: true, refundProof: true, refundConfirmedAt: true, refundConfirmedBy: true,

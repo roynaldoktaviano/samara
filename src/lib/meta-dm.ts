@@ -569,7 +569,7 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           sendPushToUser(db, conversation.assignedToId, { title, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})
         } else if (!conversation.assignedToId && isNew) {
           const unassignedTitle = `Unassigned ${label} DM: ${who}`
-          db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).then(admins => {
+          db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).then(admins => {
             for (const a of admins) {
               db.notification.create({ data: { userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody, link: chatLink('instagram', conversation.id) } }).catch(() => {})
               sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})

@@ -61,7 +61,7 @@ export async function getRecruitmentApproverIds(db: PrismaClient): Promise<strin
 
 // Who hears about a new request: every HR user (they process it) plus the configured
 // recipients. Only if both are empty does it fall back to Admins, so a request never
-// lands unseen.
+// lands unseen. (Owners, not plain ADMIN: HR is owner-only.)
 export async function getNewRequestRecipientIds(db: PrismaClient): Promise<string[]> {
   const [hrUsers, extra] = await Promise.all([
     db.user.findMany({ where: { role: 'HR' }, select: { id: true } }),
@@ -69,7 +69,7 @@ export async function getNewRequestRecipientIds(db: PrismaClient): Promise<strin
   ])
   const ids = new Set([...hrUsers.map(u => u.id), ...extra])
   if (ids.size === 0) {
-    const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] } }, select: { id: true } })
+    const admins = await db.user.findMany({ where: { role: { in: ['OWNER', 'SUPER_ADMIN'] } }, select: { id: true } })
     admins.forEach(u => ids.add(u.id))
   }
   return [...ids]

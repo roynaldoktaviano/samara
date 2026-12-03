@@ -3,16 +3,16 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 
-const VIEW_ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE']
+const VIEW_ALLOWED = ['OWNER', 'HR', 'FINANCE']
 // Rates feed the auto-suggested BPJS/PPh21 figures on every payroll run — compliance
-// sensitive, so only Admin/Super Admin can change them.
-const EDIT_ALLOWED = ['ADMIN', 'SUPER_ADMIN']
+// sensitive, so only an Owner (or super admin) can change them.
+const EDIT_ALLOWED = ['OWNER']
 
 export async function GET() {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, VIEW_ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const settings = await db.payrollSettings.upsert({ where: { id: 'default' }, create: { id: 'default' }, update: {} })
@@ -21,7 +21,7 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, EDIT_ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const body = await req.json()

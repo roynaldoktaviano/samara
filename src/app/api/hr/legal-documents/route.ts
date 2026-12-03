@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireModuleAccess } from '@/lib/module-access'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 // Legal docs are managed from Entities & Assignments, Boat Documents and Yachts — any role
 // granted one of those menus in Roles & Permissions gets full access to the documents too.
 const LEGAL_DOC_MODULES = ['hr-entities-assignments', 'hr-boat-documents', 'yachts']

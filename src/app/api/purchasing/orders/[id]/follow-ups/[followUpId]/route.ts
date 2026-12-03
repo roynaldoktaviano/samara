@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { roleMatches } from '@/lib/role-utils'
 
-const WRITE_ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
+const WRITE_ALLOWED = ['PURCHASING', 'ADMIN', 'OWNER', 'SUPER_ADMIN']
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; followUpId: string }> }) {
   const { id, followUpId } = await params

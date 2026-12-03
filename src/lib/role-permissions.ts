@@ -1,5 +1,5 @@
 import { navigationItems } from '@/lib/nav-items'
-import { roleMatches } from '@/lib/role-utils'
+import { isHrModule, isOwnerAccount, roleMatches } from '@/lib/role-utils'
 import type { Role } from '@prisma/client'
 
 // Every assignable value of the Role enum (prisma/schema.prisma). Kept as a plain literal
@@ -9,6 +9,8 @@ export const ALL_ROLES: Role[] = [
   'SUPER_ADMIN', 'ADMIN', 'SALES', 'FINANCE', 'MARKETING', 'PURCHASING', 'WAREHOUSE', 'HR',
   'SALES_MARKETING', 'MARKETING_DIRECTOR', 'FINANCE_DIRECTOR', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR',
 ]
+// OWNER is not in ALL_ROLES either: its session role is ADMIN, so ADMIN's row governs it, plus
+// every People & HR module on top (modulesForSessionUser below).
 // BOT is deliberately NOT in ALL_ROLES: it has no sidebar modules to toggle — its access is the
 // fixed read-only whitelist in src/lib/bot-access.ts, enforced in middleware — so it stays off
 // the Roles & Permissions screen where ticking modules for it would do nothing.
@@ -36,11 +38,36 @@ export function defaultModulesForRole(role: string): string[] {
   return navigationItems.filter(item => roleMatches(role, item.roles)).map(item => item.id)
 }
 
+// People & HR (salaries, personal documents) is OWNER-only among admins: ADMIN's row can never
+// carry an HR module, whatever an older override row saved.
+const NEVER_ON: Partial<Record<Role, (moduleId: string) => boolean>> = {
+  ADMIN: isHrModule,
+  SUPER_ADMIN: isHrModule,
+}
+
 /** DB override (if any) merged with the always-on set, else the hardcoded default. */
 export function effectiveModulesFromOverride(role: Role, overrideModules: string[] | null): string[] {
   const modules = overrideModules ?? defaultModulesForRole(role)
   const forced = getForcedModules(role)
-  return Array.from(new Set([...modules, ...forced]))
+  const blocked = NEVER_ON[role]
+  return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))
+}
+
+/** Every People & HR sidebar module. */
+export function hrModuleIds(): string[] {
+  return navigationItems.filter(item => isHrModule(item.id)).map(item => item.id)
+}
+
+/**
+ * The sidebar modules for a logged-in user: their session role's modules, plus all of
+ * People & HR for an OWNER account (or super admin in the ERP), whose session role is ADMIN.
+ */
+export async function modulesForSessionUser(
+  db: ModuleAccessDb,
+  user: { role?: string | null; accountRole?: string | null },
+): Promise<string[]> {
+  const modules = await getEffectiveModules(db, (user.role ?? '') as Role)
+  return isOwnerAccount(user) ? Array.from(new Set([...modules, ...hrModuleIds()])) : modules
 }
 
 type ModuleAccessDb = {

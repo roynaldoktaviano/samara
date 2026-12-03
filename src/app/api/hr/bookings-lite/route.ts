@@ -3,9 +3,9 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 
-const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const ALLOWED = ['OWNER', 'HR']
 
 // Lightweight Booking search for the Freelance trip-coverage picker (see
 // EmployeesPage.tsx) — a purpose-built minimal endpoint rather than reusing the full
@@ -15,7 +15,7 @@ const ALLOWED = ['ADMIN', 'SUPER_ADMIN', 'HR']
 // picker's yacht filter doesn't need a second round-trip to the much heavier /api/yachts.
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
 

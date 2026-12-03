@@ -133,7 +133,8 @@ export async function GET(request: NextRequest) {
       preview: c.lastMessagePreview, lastMessageAt: c.lastMessageAt.toISOString(), unreadCount: c.unreadCount,
       assignedToId: c.assignedToId, assignedToName: c.assignedTo?.name || c.assignedTo?.email || null,
       brand: c.brand,
-      waitingSince: isWaiting(c) ? c.lastInboundAt!.toISOString() : null,
+      // Admin/owner only — sales don't get the "waiting Xm" badge.
+      waitingSince: role === 'ADMIN' && isWaiting(c) ? c.lastInboundAt!.toISOString() : null,
     })),
     ...instagram.map((c): UnifiedInboxItem => ({
       id: c.id, channel: 'instagram', name: chatDisplayName(c.lead?.name, c.displayName || c.igUsername || (c.platform === 'MESSENGER' ? 'Facebook user' : 'Instagram user')), avatarUrl: c.profilePicUrl,

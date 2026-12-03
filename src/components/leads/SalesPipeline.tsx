@@ -372,7 +372,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   const renderCard = (l: PipelineLead, stage: LeadStage) => {
                     const chat = l.whatsappConversations[0]
                     const inConversation = CONVERSATION_STAGES.includes(stage)
-                    const waiting = inConversation ? waitingHours(l) : null
+                    // "No reply Xh" (and the red card it triggers) is for admins/owners only — sales don't see it.
+                    const waiting = inConversation && isAdmin ? waitingHours(l) : null
                     const followUpDue = isFollowUpDue(l)
                     const overdue = followUpDue || (waiting !== null && waiting >= STAGNANT_HOURS)
                     const unread = l.whatsappConversations.reduce((n, c) => n + c.unreadCount, 0)

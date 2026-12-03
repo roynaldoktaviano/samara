@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
 
   // Load all sales users for name matching
   const salesUsers = await db.user.findMany({
-    where: { role: { in: ['SALES', 'SALES_MARKETING', 'ADMIN', 'SUPER_ADMIN'] } },
+    where: { role: { in: ['SALES', 'SALES_MARKETING', 'ADMIN', 'OWNER', 'SUPER_ADMIN'] } },
     select: { id: true, name: true, email: true },
   })
 

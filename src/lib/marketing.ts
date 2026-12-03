@@ -36,7 +36,7 @@ export interface AudienceSources {
 
 // Roles that make up the "Internal Sales & Marketing" audience source. Combined
 // roles (see ROLE_ALIASES in role-utils) are listed explicitly since this is a DB filter.
-export const INTERNAL_SALES_MARKETING_ROLES = ['SALES', 'MARKETING', 'SALES_MARKETING', 'MARKETING_DIRECTOR', 'ADMIN'] as const
+export const INTERNAL_SALES_MARKETING_ROLES = ['SALES', 'MARKETING', 'SALES_MARKETING', 'MARKETING_DIRECTOR', 'ADMIN', 'OWNER'] as const
 
 export interface AudienceMember {
   email: string

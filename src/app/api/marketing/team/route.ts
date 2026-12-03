@@ -14,7 +14,7 @@ export async function GET() {
   if (!session?.user?.id || !roleMatches(role, ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const users = await db.user.findMany({
-    where: { role: { in: ['ADMIN', 'MARKETING', 'SALES_MARKETING'] } },
+    where: { role: { in: ['ADMIN', 'OWNER', 'MARKETING', 'SALES_MARKETING'] } },
     select: { id: true, name: true, role: true },
     orderBy: { name: 'asc' },
   })

@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   // Source of truth: tenant DB (catches legacy users not yet in central)
   const tenantDb = getTenantDb(tenant.databaseUrl)
   const tenantUsers = await tenantDb.user.findMany({
-    where: { role: 'ADMIN' },
+    where: { role: { in: ['ADMIN', 'OWNER'] } },
     select: { id: true, email: true, name: true, role: true, createdAt: true },
     orderBy: { createdAt: 'asc' },
   }).catch(() => [])

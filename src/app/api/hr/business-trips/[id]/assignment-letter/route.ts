@@ -3,9 +3,9 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 
-const HR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HR']
+const HR_ROLES = ['OWNER', 'HR']
 
 const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII']
 
@@ -16,7 +16,7 @@ const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const session = await getServerSession(authOptions)
-  const role = (session?.user as { role?: string })?.role ?? ''
+  const role = hrAccessRole(session?.user)
   const userId = session?.user?.id
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
@@ -51,7 +51,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   const issuerTitle = trip.decidedBy?.employeeProfile?.role?.title
     ?? (trip.decidedBy?.role === 'HR' ? 'Human Resources Manager'
-      : trip.decidedBy?.role === 'SUPER_ADMIN' ? 'Management'
+      : trip.decidedBy?.role === 'SUPER_ADMIN' || trip.decidedBy?.role === 'OWNER' ? 'Management'
       : trip.decidedBy ? 'Administrator' : null)
 
   return NextResponse.json({

@@ -184,7 +184,7 @@ export async function POST(request: NextRequest) {
         },
       })
 
-      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN'] } }, select: { id: true } })
+      db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER'] } }, select: { id: true } })
         .then(financeUsers => {
           if (!financeUsers.length) return
           return db.notification.createMany({
@@ -248,7 +248,7 @@ export async function POST(request: NextRequest) {
     })
 
     // Notify Finance + Admin (fire-and-forget — never fails the main request)
-    db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN'] } }, select: { id: true } })
+    db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER'] } }, select: { id: true } })
       .then(financeUsers => {
         if (!financeUsers.length) return
         return db.notification.createMany({

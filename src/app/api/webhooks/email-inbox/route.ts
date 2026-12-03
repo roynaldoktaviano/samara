@@ -173,7 +173,7 @@ export async function POST(request: NextRequest) {
   const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')
   const recipients = ownerId
     ? [ownerId]
-    : !existing ? (await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }).catch(() => [])).map(u => u.id) : []
+    : !existing ? (await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).catch(() => [])).map(u => u.id) : []
   for (const userId of recipients) sendPushToUser(db, userId, { title, body: notifBody, url: chatPushUrl('email', conversation.id) }).catch(() => {})
   if (recipients.length) {
     await db.notification.createMany({

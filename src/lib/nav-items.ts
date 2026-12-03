@@ -9,10 +9,10 @@ import {
   UserPlus, LayoutDashboard, Zap, PenSquare, Globe, Image, LineChart, Layers, FileText,
   MessageCircle, Mail, Receipt, Martini, Percent, PackagePlus, CalendarCheck, CalendarOff, HandCoins,
   Anchor, KeyRound, CalendarDays, Plane, Star, Clock, UserX, Target, Archive, DoorOpen, Shuffle, History, Kanban, CaseSensitive, ListTodo, Trophy,
-  BriefcaseBusiness, UserSearch, ClipboardCheck, Store,
+  BriefcaseBusiness, UserSearch, ClipboardCheck, Store, Timer,
 } from 'lucide-react'
 
-export type View = 'dashboard' | 'my-works' | 'my-approvals' | 'my-leave-requests' | 'my-business-trips' | 'my-purchase-requests' | 'my-recruitment' | 'my-overtime' | 'statistics' | 'sales-stats' | 'finance-stats' | 'leads-stats' | 'won-attribution' | 'yachts' | 'destinations' | 'bookings' | 'customers' | 'leads' | 'calendar' | 'expenses' | 'maintenance' | 'open-trips' | 'users' | 'roles' | 'payments' | 'agents' | 'vouchers' | 'activity-log' | 'banks' | 'settings' | 'document-version-control' | 'chat-inbox' | 'chat-email' | 'chat-whatsapp-distribution' | 'chat-whatsapp-templates' | 'chat-whatsapp-profile' | 'sales-pipeline' | 'freshsales-archive' | 'purchasing-overview' | 'purchasing-requests' | 'purchasing-orders' | 'purchasing-services' | 'purchasing-stock' | 'purchasing-transfers' | 'purchasing-items' | 'purchasing-item-types' | 'purchasing-locations' | 'purchasing-stock-counts' | 'purchasing-initial-stock-opname' | 'purchasing-exceptions' | 'purchasing-reports' | 'purchasing-suppliers' | 'purchasing-withdrawals' | 'purchasing-usage-stats' | 'purchasing-trip-usage' | 'hr-overview' | 'hr-employees' | 'hr-leave-requests' | 'hr-business-trips' | 'hr-candidates' | 'hr-onboarding' | 'hr-recruitment' | 'hr-entities-assignments' | 'hr-compensation' | 'hr-performance-reviews' | 'hr-payroll' | 'hr-attendance' | 'hr-national-holidays' | 'hr-overtime' | 'hr-loans' | 'hr-boat-documents' | 'hr-separation' | 'finance-po-payments' | 'finance-po-reimbursements' | 'finance-delivery-fee-payments' | 'finance-delivery-fee-reimbursements' | 'finance-business-trip-reimbursements' | 'finance-agent-clawback' | 'agent-leads' | 'trip-sheet' | 'marketing-campaign-hub' | 'marketing-campaigns' | 'marketing-templates' | 'marketing-fonts' | 'marketing-dashboard' | 'marketing-calendar' | 'marketing-automations' | 'marketing-audiences' | 'marketing-content-studio' | 'marketing-publishing' | 'marketing-landing-pages' | 'marketing-assets' | 'marketing-performance' | 'marketing-reports' | 'marketing-sheet-sync-log' | 'marketing-meta-capi-log' | 'marketing-settings' | 'pos-categories' | 'pos-menu' | 'pos-recipes' | 'pos-packages' | 'pos-discounts' | 'pos-billing' | 'inventory-items' | 'inventory-rooms' | 'inventory-opname'
+export type View = 'dashboard' | 'my-works' | 'my-approvals' | 'my-leave-requests' | 'my-business-trips' | 'my-purchase-requests' | 'my-recruitment' | 'my-overtime' | 'statistics' | 'sales-stats' | 'finance-stats' | 'leads-stats' | 'won-attribution' | 'yachts' | 'destinations' | 'bookings' | 'customers' | 'leads' | 'calendar' | 'expenses' | 'maintenance' | 'open-trips' | 'users' | 'roles' | 'payments' | 'agents' | 'vouchers' | 'activity-log' | 'banks' | 'settings' | 'document-version-control' | 'chat-inbox' | 'chat-email' | 'chat-whatsapp-distribution' | 'chat-whatsapp-templates' | 'chat-whatsapp-profile' | 'chat-response-time' | 'sales-pipeline' | 'freshsales-archive' | 'purchasing-overview' | 'purchasing-requests' | 'purchasing-orders' | 'purchasing-services' | 'purchasing-stock' | 'purchasing-transfers' | 'purchasing-items' | 'purchasing-item-types' | 'purchasing-locations' | 'purchasing-stock-counts' | 'purchasing-initial-stock-opname' | 'purchasing-exceptions' | 'purchasing-reports' | 'purchasing-suppliers' | 'purchasing-withdrawals' | 'purchasing-usage-stats' | 'purchasing-trip-usage' | 'hr-overview' | 'hr-employees' | 'hr-leave-requests' | 'hr-business-trips' | 'hr-candidates' | 'hr-onboarding' | 'hr-recruitment' | 'hr-entities-assignments' | 'hr-compensation' | 'hr-performance-reviews' | 'hr-payroll' | 'hr-attendance' | 'hr-national-holidays' | 'hr-overtime' | 'hr-loans' | 'hr-boat-documents' | 'hr-separation' | 'finance-po-payments' | 'finance-po-reimbursements' | 'finance-delivery-fee-payments' | 'finance-delivery-fee-reimbursements' | 'finance-business-trip-reimbursements' | 'finance-agent-clawback' | 'agent-leads' | 'trip-sheet' | 'marketing-campaign-hub' | 'marketing-campaigns' | 'marketing-templates' | 'marketing-fonts' | 'marketing-dashboard' | 'marketing-calendar' | 'marketing-automations' | 'marketing-audiences' | 'marketing-content-studio' | 'marketing-publishing' | 'marketing-landing-pages' | 'marketing-assets' | 'marketing-performance' | 'marketing-reports' | 'marketing-sheet-sync-log' | 'marketing-meta-capi-log' | 'marketing-settings' | 'pos-categories' | 'pos-menu' | 'pos-recipes' | 'pos-packages' | 'pos-discounts' | 'pos-billing' | 'inventory-items' | 'inventory-rooms' | 'inventory-opname'
 
 export type NavItem = {
   id: View
@@ -60,6 +60,8 @@ export const navigationItems: NavItem[] = [
   { id: 'chat-whatsapp-distribution', label: 'Leads Distribution', icon: Shuffle, roles: ['ADMIN'], group: 'chat' },
   { id: 'chat-whatsapp-templates', label: 'WhatsApp Templates', icon: FileText, roles: ['ADMIN'], group: 'chat' },
   { id: 'chat-whatsapp-profile', label: 'WhatsApp Profile', icon: Store, roles: ['ADMIN'], group: 'chat' },
+  // Per-rep reply speed report — admins/owners only (sales don't see the "waiting Xm" badges either).
+  { id: 'chat-response-time', label: 'Response Time', icon: Timer, roles: ['ADMIN'], group: 'chat' },
   { id: 'bookings',      label: 'Bookings',        icon: Calendar,   roles: ['ADMIN', 'SALES'],                         group: 'operations' },
   // Keep roles in sync with OPEN_TRIP_EDITOR_ROLES (src/lib/open-trip-access.ts) — the API gate.
   { id: 'open-trips',    label: 'Open Trips',      icon: Ship,       roles: ['ADMIN', 'SALES', 'MARKETING'],            group: 'operations' },
@@ -136,26 +138,28 @@ export const navigationItems: NavItem[] = [
   { id: 'pos-packages',   label: 'Packages',        icon: PackagePlus, roles: ['ADMIN', 'SUPER_ADMIN'], group: 'pos', feature: 'pos' },
   { id: 'pos-discounts',  label: 'Discounts',       icon: Percent,     roles: ['ADMIN', 'SUPER_ADMIN'], group: 'pos', feature: 'pos' },
   { id: 'pos-billing',    label: 'Billing History', icon: ClipboardList, roles: ['ADMIN', 'SUPER_ADMIN'], group: 'pos', feature: 'pos' },
-  { id: 'hr-overview',   label: 'Overview',       icon: LayoutDashboard, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],        group: 'hr'         },
-  { id: 'hr-employees',  label: 'Employees',      icon: IdCard,     roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],             group: 'hr'         },
-  { id: 'hr-leave-requests', label: 'Leave Requests', icon: Calendar, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],           group: 'hr'         },
-  { id: 'hr-business-trips', label: 'Business Trips', icon: Plane, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],              group: 'hr'         },
-  { id: 'hr-recruitment', label: 'Recruitment',   icon: BriefcaseBusiness, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],      group: 'hr'         },
-  { id: 'hr-candidates', label: 'Candidates',     icon: UserPlus,   roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],             group: 'hr'         },
-  { id: 'hr-onboarding', label: 'Onboarding',     icon: ClipboardCheck, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],         group: 'hr'         },
-  { id: 'hr-entities-assignments', label: 'Entities & Assignments', icon: Building2, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'], group: 'hr'   },
-  { id: 'hr-compensation', label: 'Roles',         icon: Briefcase, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],      group: 'hr'         },
-  { id: 'hr-performance-reviews', label: 'Performance Reviews', icon: Star, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],     group: 'hr'         },
-  { id: 'hr-payroll',    label: 'Payroll', icon: Banknote, roles: ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE'],           group: 'hr'         },
-  { id: 'hr-attendance', label: 'Attendance Recap', icon: CalendarCheck, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],        group: 'hr'         },
-  { id: 'hr-national-holidays', label: 'National Holidays', icon: CalendarOff, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'], group: 'hr'         },
+  // People & HR is OWNER-only among admins (salaries, personal documents) — plain ADMIN does not
+  // see these; see hrAccessRole / effectiveModulesFromOverride.
+  { id: 'hr-overview',   label: 'Overview',       icon: LayoutDashboard, roles: ['OWNER', 'HR'],        group: 'hr'         },
+  { id: 'hr-employees',  label: 'Employees',      icon: IdCard,     roles: ['OWNER', 'HR'],             group: 'hr'         },
+  { id: 'hr-leave-requests', label: 'Leave Requests', icon: Calendar, roles: ['OWNER', 'HR'],           group: 'hr'         },
+  { id: 'hr-business-trips', label: 'Business Trips', icon: Plane, roles: ['OWNER', 'HR'],              group: 'hr'         },
+  { id: 'hr-recruitment', label: 'Recruitment',   icon: BriefcaseBusiness, roles: ['OWNER', 'HR'],      group: 'hr'         },
+  { id: 'hr-candidates', label: 'Candidates',     icon: UserPlus,   roles: ['OWNER', 'HR'],             group: 'hr'         },
+  { id: 'hr-onboarding', label: 'Onboarding',     icon: ClipboardCheck, roles: ['OWNER', 'HR'],         group: 'hr'         },
+  { id: 'hr-entities-assignments', label: 'Entities & Assignments', icon: Building2, roles: ['OWNER', 'HR'], group: 'hr'   },
+  { id: 'hr-compensation', label: 'Roles',         icon: Briefcase, roles: ['OWNER', 'HR'],      group: 'hr'         },
+  { id: 'hr-performance-reviews', label: 'Performance Reviews', icon: Star, roles: ['OWNER', 'HR'],     group: 'hr'         },
+  { id: 'hr-payroll',    label: 'Payroll', icon: Banknote, roles: ['OWNER', 'HR', 'FINANCE'],           group: 'hr'         },
+  { id: 'hr-attendance', label: 'Attendance Recap', icon: CalendarCheck, roles: ['OWNER', 'HR'],        group: 'hr'         },
+  { id: 'hr-national-holidays', label: 'National Holidays', icon: CalendarOff, roles: ['OWNER', 'HR'], group: 'hr'         },
   // Phase 1: HR-only while the weekend/holiday-only rule and approval flow get tried out
   // internally — see src/app/api/hr/overtime/mine/route.ts. Once confirmed, "My Overtime"
   // moves to the 'main' group with the same broad roles list as my-business-trips above,
   // so every user can self-file — the HR queue below stays as-is either way.
   { id: 'my-overtime', label: 'My Overtime', icon: Clock, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],                      group: 'hr'         },
-  { id: 'hr-overtime', label: 'Overtime',    icon: Clock, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],                      group: 'hr'         },
-  { id: 'hr-loans', label: 'Employee Loans & Cash Bon', icon: HandCoins, roles: ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE'], group: 'hr'    },
-  { id: 'hr-boat-documents', label: 'Boat Documents', icon: Anchor, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],                 group: 'hr'    },
-  { id: 'hr-separation', label: 'Separation', icon: UserX, roles: ['ADMIN', 'SUPER_ADMIN', 'HR'],                          group: 'hr'    },
+  { id: 'hr-overtime', label: 'Overtime',    icon: Clock, roles: ['OWNER', 'HR'],                      group: 'hr'         },
+  { id: 'hr-loans', label: 'Employee Loans & Cash Bon', icon: HandCoins, roles: ['OWNER', 'HR', 'FINANCE'], group: 'hr'    },
+  { id: 'hr-boat-documents', label: 'Boat Documents', icon: Anchor, roles: ['OWNER', 'HR'],                 group: 'hr'    },
+  { id: 'hr-separation', label: 'Separation', icon: UserX, roles: ['OWNER', 'HR'],                          group: 'hr'    },
 ]
