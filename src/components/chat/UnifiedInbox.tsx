@@ -345,7 +345,8 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
               const BadgeIcon = badge.icon
               const unread = item.unreadCount > 0
               const isActive = selected?.channel === item.channel && selected.id === item.id
-              const waiting = item.waitingSince ? waitingLabel(item.waitingSince, now) : null
+              // Response-time badge is a management view — owner/admin only, sales don't see it.
+              const waiting = isAdmin && item.waitingSince ? waitingLabel(item.waitingSince, now) : null
               return (
                 <button
                   key={`${item.channel}:${item.id}`}
