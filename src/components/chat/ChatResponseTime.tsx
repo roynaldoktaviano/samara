@@ -1,10 +1,11 @@
 'use client'
 
-// Chat › Response Time — how fast each sales rep's customers get a reply on WhatsApp / Instagram /
-// Messenger. Data: /api/stats/chat-response-time (see that route for how a "turn" is counted).
+// Chat › Response Time — how fast a new lead gets its first contact from the sales rep, and how
+// fast customers get a reply on WhatsApp / Instagram / Messenger. Data: /api/stats/chat-response-time
+// (see that route for how a lead's first contact and a chat "turn" are counted).
 import { useEffect, useMemo, useState } from 'react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
-import { Timer, Gauge, Zap, MessageCircleWarning, Info } from 'lucide-react'
+import { Timer, Gauge, Zap, MessageCircleWarning, Info, UserPlus, Hourglass, ChevronRight } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
@@ -14,7 +15,7 @@ import { formatDate, formatNumber } from '@/lib/format'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import { useTenantBrands } from '@/hooks/useTenantBrands'
 import { cn } from '@/lib/utils'
-import type { ResponseChannel, ResponseTimeRep, ResponseTimeReport } from '@/app/api/stats/chat-response-time/route'
+import type { LeadResponseRep, LeadResponseReport, LeadSourceChannel, ResponseChannel, ResponseTimeRep, ResponseTimeReport } from '@/app/api/stats/chat-response-time/route'
 
 const BAR = '#1a5f6e'
 type Preset = '7d' | '30d' | 'month' | 'lastMonth' | 'custom'
@@ -46,13 +47,17 @@ export function formatDuration(sec: number | null): string {
 }
 const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : '—')
 
-export default function ChatResponseTime() {
+const LEAD_CHANNEL_LABEL: Record<LeadSourceChannel, string> = {
+  WEBSITE_FORM: 'Website form', META_FORM: 'Meta form', WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram', MESSENGER: 'Messenger', EMAIL: 'Email',
+}
+
+export default function ChatResponseTime({ onOpenLead }: { onOpenLead?: (leadId: string) => void } = {}) {
   const brands = useTenantBrands()
   const [preset, setPreset] = useState<Preset>('30d')
   const [[from, to], setRange] = useState<[string, string]>(() => presetRange('30d'))
   const [brand, setBrand] = useState('')
   const [channel, setChannel] = useState<ResponseChannel | ''>('')
-  const [res, setRes] = useState<{ key: string; data: ResponseTimeReport | null; error: string | null } | null>(null)
+  const [res, setRes] = useState<{ key: string; data: ResponseTimeReport | null; error: string | null; at: number } | null>(null)
 
   const key = `${from}|${to}|${brand}|${channel}`
   useEffect(() => {
@@ -65,9 +70,9 @@ export default function ChatResponseTime() {
     fetch(`/api/stats/chat-response-time?${params}`)
       .then(async r => {
         const d = await r.json().catch(() => ({}))
-        if (!cancelled) setRes({ key, data: r.ok ? d : null, error: r.ok ? null : d.error ?? 'Could not load the report' })
+        if (!cancelled) setRes({ key, data: r.ok ? d : null, error: r.ok ? null : d.error ?? 'Could not load the report', at: Date.now() })
       })
-      .catch(() => { if (!cancelled) setRes({ key, data: null, error: 'Could not load the report' }) })
+      .catch(() => { if (!cancelled) setRes({ key, data: null, error: 'Could not load the report', at: Date.now() }) })
     return () => { cancelled = true }
   }, [key, from, to, brand, channel])
   const loading = res?.key !== key
@@ -83,7 +88,7 @@ export default function ChatResponseTime() {
     <div className="p-4 md:p-6 space-y-5">
       <div>
         <h1 className="text-xl font-semibold flex items-center gap-2"><Timer className="h-5 w-5 text-primary" /> Response Time</h1>
-        <p className="text-sm text-muted-foreground">How fast customers get a reply, per sales rep — WhatsApp, Instagram and Messenger.</p>
+        <p className="text-sm text-muted-foreground">How fast new leads get their first contact, and how fast chats get a reply — per sales rep.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -109,6 +114,13 @@ export default function ChatResponseTime() {
       </div>
 
       {res?.error && !loading && <p className="text-sm text-destructive">{res.error}</p>}
+
+      <LeadSection report={data?.leads ?? null} loading={loading} fetchedAt={res?.at ?? 0} onOpenLead={onOpenLead} />
+
+      <div className="pt-2">
+        <h2 className="text-base font-semibold flex items-center gap-2"><Timer className="h-4 w-4 text-primary" /> Chat replies</h2>
+        <p className="text-sm text-muted-foreground">Every customer message on WhatsApp, Instagram and Messenger, until our next reply.</p>
+      </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi icon={<Gauge className="h-4 w-4" />} label="Median response" value={kpi(t => formatDuration(t.medianSec))}
@@ -166,6 +178,123 @@ export default function ChatResponseTime() {
         </span>
       </p>
     </div>
+  )
+}
+
+function LeadSection({ report, loading, fetchedAt, onOpenLead }: { report: LeadResponseReport | null; loading: boolean; fetchedAt: number; onOpenLead?: (leadId: string) => void }) {
+  const t = report?.total
+  const kpi = (fn: (x: LeadResponseRep) => string) => (t ? fn(t) : loading ? null : '—')
+  return (
+    <div className="space-y-3">
+      <div>
+        <h2 className="text-base font-semibold flex items-center gap-2"><UserPlus className="h-4 w-4 text-primary" /> New leads</h2>
+        <p className="text-sm text-muted-foreground">From the moment an enquiry comes in to the sales rep&apos;s first contact.</p>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Kpi icon={<Gauge className="h-4 w-4" />} label="Median first contact" value={kpi(x => formatDuration(x.medianSec))}
+          hint={t ? `Average ${formatDuration(t.avgSec)} · 90% within ${formatDuration(t.p90Sec)}` : undefined} />
+        <Kpi icon={<Zap className="h-4 w-4" />} label="Contacted within 1 hour" value={kpi(x => pct(x.within1h, x.contacted))}
+          hint={t ? `${formatNumber(t.within1h)} of ${formatNumber(t.contacted)} contacted leads` : undefined} />
+        <Kpi icon={<UserPlus className="h-4 w-4" />} label="New leads" value={kpi(x => formatNumber(x.leads))}
+          hint={report?.byChannel.length ? report.byChannel.map(c => `${LEAD_CHANNEL_LABEL[c.channel]} ${c.leads}`).join(' · ') : undefined} />
+        <Kpi icon={<Hourglass className="h-4 w-4" />} label="Not contacted yet" value={kpi(x => formatNumber(x.waiting))}
+          hint={t ? 'Still in New Enquiry' : undefined} />
+      </div>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">Per sales rep</CardTitle></CardHeader>
+        <CardContent className="p-0 md:px-6 md:pb-6">
+          {loading ? <div className="p-4"><Skeleton className="h-32 w-full rounded-lg" /></div> : !report?.reps.length ? (
+            <p className="text-sm text-muted-foreground text-center p-6">No new leads in this period.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Sales</TableHead>
+                    <TableHead className="text-right">Leads</TableHead>
+                    <TableHead className="text-right" title="Time to first contact">Median</TableHead>
+                    <TableHead className="text-right">Average</TableHead>
+                    <TableHead className="text-right" title="90% of leads were contacted at least this fast">90%</TableHead>
+                    <TableHead className="text-right">≤ 15 min</TableHead>
+                    <TableHead className="text-right">≤ 1 h</TableHead>
+                    <TableHead className="text-right">≤ 4 h</TableHead>
+                    <TableHead className="text-right">&gt; 24 h</TableHead>
+                    <TableHead className="text-right">Not contacted</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {report.reps.map(r => <LeadRepRow key={r.id ?? 'unassigned'} r={r} />)}
+                  {report.reps.length > 1 && <LeadRepRow r={report.total} isTotal />}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          {!loading && !!report?.byChannel.length && (
+            <p className="text-xs text-muted-foreground px-4 md:px-0 pt-3 pb-4 md:pb-0">
+              Median by source: {report.byChannel.map(c => `${LEAD_CHANNEL_LABEL[c.channel]} ${formatDuration(c.medianSec)}`).join(' · ')}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      {!loading && !!report?.waiting.length && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2"><Hourglass className="h-4 w-4 text-warning" /> Waiting for first contact</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 md:px-6 md:pb-6">
+            <div className="divide-y">
+              {report.waiting.map(w => {
+                const waitSec = (fetchedAt - new Date(w.createdAt).getTime()) / 1000
+                const open = onOpenLead && w.leadId ? () => onOpenLead(w.leadId!) : undefined
+                return (
+                  <button key={w.dealId} type="button" disabled={!open} onClick={open}
+                    className={cn('w-full flex items-center gap-3 px-4 md:px-2 py-2.5 text-left text-sm', open && 'hover:bg-muted/50')}>
+                    <span className="flex-1 min-w-0">
+                      <span className="font-medium truncate block">{w.name}</span>
+                      <span className="text-xs text-muted-foreground">{LEAD_CHANNEL_LABEL[w.channel]} · {formatDate(w.createdAt, 'datetimeShort')} · {w.ownerName ?? 'Unassigned'}</span>
+                    </span>
+                    <span className={cn('tabular-nums text-sm whitespace-nowrap', waitSec > 3600 ? 'text-destructive font-medium' : 'text-muted-foreground')}>
+                      {formatDuration(waitSec)}
+                    </span>
+                    {open && <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />}
+                  </button>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <p className="text-xs text-muted-foreground flex items-start gap-1.5">
+        <Info className="h-3.5 w-3.5 shrink-0 mt-px" />
+        <span>
+          Counts enquiries the customer started (website form, Meta form, WhatsApp, Instagram, Messenger, email), credited to the lead&apos;s sales rep.
+          The clock stops the first time the lead leaves New Enquiry — our first message from the ERP, a stage moved by hand, or the same change synced from Freshsales.
+          A reply sent from a personal mailbox or phone only counts once the stage is moved. Night-time leads count in full.
+        </span>
+      </p>
+    </div>
+  )
+}
+
+function LeadRepRow({ r, isTotal }: { r: LeadResponseRep; isTotal?: boolean }) {
+  const slow = (r.medianSec ?? 0) > 4 * 3600
+  return (
+    <TableRow className={cn(isTotal && 'font-semibold bg-muted/40')}>
+      <TableCell className={cn('whitespace-nowrap', !isTotal && r.id === null && 'text-muted-foreground italic')}>{isTotal ? 'All sales' : r.name}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(r.leads)}</TableCell>
+      <TableCell className={cn('text-right tabular-nums', slow && !isTotal && 'text-destructive')}>{formatDuration(r.medianSec)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatDuration(r.avgSec)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatDuration(r.p90Sec)}</TableCell>
+      <TableCell className="text-right tabular-nums">{pct(r.within15m, r.contacted)}</TableCell>
+      <TableCell className="text-right tabular-nums">{pct(r.within1h, r.contacted)}</TableCell>
+      <TableCell className="text-right tabular-nums">{pct(r.within4h, r.contacted)}</TableCell>
+      <TableCell className="text-right tabular-nums">{r.over24h ? formatNumber(r.over24h) : '—'}</TableCell>
+      <TableCell className={cn('text-right tabular-nums', r.waiting > 0 && !isTotal && 'text-warning font-medium')}>{r.waiting ? formatNumber(r.waiting) : '—'}</TableCell>
+    </TableRow>
   )
 }
 

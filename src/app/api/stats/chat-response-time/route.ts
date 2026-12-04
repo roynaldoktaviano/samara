@@ -45,6 +45,77 @@ export interface ResponseTimeReport {
   reps: ResponseTimeRep[]
   total: ResponseTimeRep
   days: ResponseTimeDay[]
+  leads: LeadResponseReport
+}
+
+// ── New leads: time from the enquiry arriving to the sales rep's first contact ──
+// Every new enquiry opens a deal in New Enquiry (src/lib/deal-maker.ts). The clock stops the first
+// time that deal leaves New Enquiry: our first message from the ERP (WA / IG / Messenger / email
+// moves it to Initial Message Sent automatically), a stage moved by hand, or the same move synced
+// from Freshsales (src/lib/freshsales-erp-sync.ts). Only deals the customer started (form, ad,
+// chat, email) count — not Freshsales imports, bookings or leads typed in by staff — and not a
+// deal that was opened already past New Enquiry (we'd written first).
+
+export const LEAD_SOURCE_CHANNELS = ['WEBSITE_FORM', 'META_FORM', 'WHATSAPP', 'INSTAGRAM', 'MESSENGER', 'EMAIL'] as const
+export type LeadSourceChannel = typeof LEAD_SOURCE_CHANNELS[number]
+
+export interface LeadResponseRep {
+  id: string | null          // null = unassigned
+  name: string
+  leads: number
+  contacted: number          // with a first-contact time
+  waiting: number            // still New Enquiry now
+  avgSec: number | null
+  medianSec: number | null
+  p90Sec: number | null
+  within15m: number          // contacted leads, by how fast
+  within1h: number
+  within4h: number
+  over24h: number
+}
+
+export interface LeadWaiting {
+  dealId: string
+  leadId: string | null
+  name: string
+  ownerName: string | null
+  channel: LeadSourceChannel
+  createdAt: string
+}
+
+export interface LeadResponseReport {
+  reps: LeadResponseRep[]
+  total: LeadResponseRep
+  byChannel: { channel: LeadSourceChannel; leads: number; medianSec: number | null }[]
+  waiting: LeadWaiting[]
+}
+
+interface LeadRow {
+  dealId: string
+  leadId: string | null
+  ownerId: string | null
+  channel: LeadSourceChannel
+  name: string | null
+  stage: string
+  start: Date
+  contacted: Date | null
+}
+
+function summarizeLeads(id: string | null, name: string, rows: LeadRow[]): LeadResponseRep {
+  const secs = rows.filter(r => r.contacted).map(r => (r.contacted!.getTime() - r.start.getTime()) / 1000).sort((a, b) => a - b)
+  return {
+    id, name,
+    leads: rows.length,
+    contacted: secs.length,
+    waiting: rows.filter(r => !r.contacted && r.stage === 'NEW').length,
+    avgSec: avg(secs),
+    medianSec: quantile(secs, 0.5),
+    p90Sec: quantile(secs, 0.9),
+    within15m: secs.filter(s => s <= 900).length,
+    within1h: secs.filter(s => s <= 3600).length,
+    within4h: secs.filter(s => s <= 4 * 3600).length,
+    over24h: secs.filter(s => s > 86400).length,
+  }
 }
 
 interface TurnRow {
@@ -157,13 +228,37 @@ export async function GET(request: NextRequest) {
   ])
   const turns = [...wa, ...ig]
 
+  // New leads in the period (see LeadResponseReport above).
+  const leadChannels: string[] = channel ? [channel.toUpperCase()] : [...LEAD_SOURCE_CHANNELS]
+  const leadRows = await db.$queryRaw<LeadRow[]>(Prisma.sql`
+    SELECT d.id AS "dealId", d."leadId" AS "leadId", d."ownerId" AS "ownerId", d.channel AS channel,
+           COALESCE(l.name, cu.name) AS name, d.stage::text AS stage, d."createdAt" AS start,
+           (SELECT MIN(sc."changedAt") FROM "DealStageChange" sc
+             WHERE sc."dealId" = d.id AND sc."toStage"::text <> 'NEW' AND sc."changedAt" > d."createdAt") AS contacted
+    FROM "Deal" d
+    LEFT JOIN "Lead" l ON l.id = d."leadId"
+    LEFT JOIN "Customer" cu ON cu.id = d."customerId"
+    WHERE d."createdAt" >= ${from} AND d."createdAt" < ${to}
+      AND d."deletedAt" IS NULL AND d."isTest" = false
+      AND d.channel IN (${Prisma.join(leadChannels)})
+      ${brand ? Prisma.sql`AND d.brand::text = ${brand}` : Prisma.empty}
+      AND NOT EXISTS (SELECT 1 FROM "DealStageChange" s0
+        WHERE s0."dealId" = d.id AND s0."toStage"::text <> 'NEW' AND s0."changedAt" <= d."createdAt")
+  `)
+
   const byRep = new Map<string | null, TurnRow[]>()
   for (const t of turns) {
     const list = byRep.get(t.assignedToId) ?? []
     list.push(t)
     byRep.set(t.assignedToId, list)
   }
-  const ids = [...byRep.keys()].filter((id): id is string => !!id)
+  const byLeadRep = new Map<string | null, LeadRow[]>()
+  for (const r of leadRows) {
+    const list = byLeadRep.get(r.ownerId) ?? []
+    list.push(r)
+    byLeadRep.set(r.ownerId, list)
+  }
+  const ids = [...new Set([...byRep.keys(), ...byLeadRep.keys()])].filter((id): id is string => !!id)
   const users = ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } }) : []
   const nameOf = new Map(users.map(u => [u.id, u.name || u.email]))
 
@@ -184,9 +279,27 @@ export async function GET(request: NextRequest) {
     day, turns: rows.length, medianSec: summarize(null, '', rows).medianSec,
   }))
 
+  const repName = (id: string | null) => (id ? nameOf.get(id) ?? 'Removed user' : 'Unassigned')
+  const leads: LeadResponseReport = {
+    reps: [...byLeadRep.entries()]
+      .map(([id, rows]) => summarizeLeads(id, repName(id), rows))
+      .sort((a, b) => (a.id === null ? 1 : b.id === null ? -1 : b.leads - a.leads)),
+    total: summarizeLeads(null, 'All', leadRows),
+    byChannel: LEAD_SOURCE_CHANNELS
+      .map(ch => ({ ch, rows: leadRows.filter(r => r.channel === ch) }))
+      .filter(x => x.rows.length)
+      .map(({ ch, rows }) => ({ channel: ch, leads: rows.length, medianSec: summarizeLeads(null, '', rows).medianSec })),
+    // Oldest first — the ones that have waited longest are on top.
+    waiting: leadRows
+      .filter(r => !r.contacted && r.stage === 'NEW')
+      .sort((a, b) => a.start.getTime() - b.start.getTime())
+      .slice(0, 100)
+      .map(r => ({ dealId: r.dealId, leadId: r.leadId, name: r.name ?? 'Unknown', ownerName: r.ownerId ? repName(r.ownerId) : null, channel: r.channel, createdAt: r.start.toISOString() })),
+  }
+
   const report: ResponseTimeReport = {
     from: from.toISOString(), to: to.toISOString(),
-    reps, total: summarize(null, 'All', turns), days,
+    reps, total: summarize(null, 'All', turns), days, leads,
   }
   return NextResponse.json(report)
 }

@@ -1,6 +1,7 @@
 import type { PrismaClient, WhatsappBrand } from '@prisma/client'
 import { getDistributionPool, pickNextSalesUserId, type LeadDistributionChannel } from '@/lib/whatsapp-distribution'
 import { sendPushToUser } from '@/lib/push'
+import { leadLink, leadPushUrl } from '@/lib/chat-link'
 import { brandForInquiry, setLeadOwner } from '@/lib/whatsapp-lead'
 
 export const STAGNANT_HOURS = 24
@@ -85,8 +86,8 @@ export async function runLeadStagnantCheck(db: PrismaClient): Promise<{ reassign
 
     const newTitle = `Lead reassigned to you: ${lead.name}`
     const newBody = `From ${oldOwnerName} — ${why}. Please follow up soon.`
-    db.notification.create({ data: { userId: nextOwner, type: 'LEAD_ASSIGNED', title: newTitle, body: newBody } }).catch(() => {})
-    sendPushToUser(db, nextOwner, { title: newTitle, body: newBody, url: '/' }).catch(() => {})
+    db.notification.create({ data: { userId: nextOwner, type: 'LEAD_ASSIGNED', title: newTitle, body: newBody, link: leadLink(leadId) } }).catch(() => {})
+    sendPushToUser(db, nextOwner, { title: newTitle, body: newBody, url: leadPushUrl(leadId) }).catch(() => {})
     db.notification.create({ data: { userId: lead.ownerId, type: 'LEAD_STAGNANT', title: `Lead reassigned: ${lead.name}`, body: `Moved to another sales rep: ${why}.` } }).catch(() => {})
     for (const a of admins) {
       db.notification.create({ data: { userId: a.id, type: 'LEAD_STAGNANT', title: `Lead auto-reassigned: ${lead.name}`, body: `${oldOwnerName} → next sales rep (${why})` } }).catch(() => {})

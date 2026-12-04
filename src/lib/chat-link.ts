@@ -24,6 +24,11 @@ export function leadLink(leadId: string): string {
   return `lead:${leadId}`
 }
 
+/** Web-push URL that opens the Leads page on that lead (public/sw.js → page.tsx `?open=`). */
+export function leadPushUrl(leadId: string): string {
+  return `/?open=${encodeURIComponent(leadLink(leadId))}`
+}
+
 export function parseLeadLink(link: string | null | undefined): string | null {
   return link?.match(/^lead:(.+)$/)?.[1] ?? null
 }

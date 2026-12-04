@@ -28,6 +28,7 @@ import Bookings from '@/components/bookings/Bookings'
 import Customers from '@/components/customers/Customers'
 import Leads from '@/components/leads/Leads'
 import CalendarView from '@/components/calendar/CalendarViewFixed'
+import WorkCalendar from '@/components/calendar/WorkCalendar'
 import Expenses from '@/components/expenses/Expenses'
 import Maintenance from '@/components/maintenance/Maintenance'
 import OpenTrips from '@/components/open-trips/OpenTrips'
@@ -963,13 +964,14 @@ export default function Home() {
       case 'customers':    return <Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
       case 'leads':        return <Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'calendar':     return <CalendarView />
+      case 'work-calendar': return <WorkCalendar />
       case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
       case 'sales-pipeline': return <SalesPipeline onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'chat-email':   return <EmailInboxPage key={chatNavKey} initialConversationId={emailDeepLinkId ?? undefined} />
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
       case 'chat-whatsapp-profile': return <WhatsappProfileSettings />
-      case 'chat-response-time': return <ChatResponseTime />
+      case 'chat-response-time': return <ChatResponseTime onOpenLead={id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') }} />
       case 'open-trips':   return <OpenTrips />
       case 'expenses':     return <Expenses />
       case 'maintenance':  return <Maintenance />

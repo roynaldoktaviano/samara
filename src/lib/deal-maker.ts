@@ -1,5 +1,6 @@
 import type { DealEnquiryChannel, LeadDistributionChannel, LeadStage, Prisma, PrismaClient, TripType, WhatsappBrand } from '@prisma/client'
 import { sendPushToUser } from '@/lib/push'
+import { leadLink, leadPushUrl } from '@/lib/chat-link'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
 import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { normalizeEmail } from '@/lib/contact-identity'
@@ -87,10 +88,11 @@ export async function nextDealOrderId(db: Db): Promise<string> {
   return `ERP-${rows[0]?.value ?? Date.now()}`
 }
 
-export interface PushNotice { userId: string; title: string; body: string }
+/** leadId: tapping the push / bell notice opens that lead (a guest-only deal has none → home). */
+export interface PushNotice { userId: string; title: string; body: string; leadId?: string | null }
 
 export async function flushDealPushes(db: PrismaClient, pushes: PushNotice[]) {
-  for (const p of pushes) await sendPushToUser(db, p.userId, { title: p.title, body: p.body, url: '/' }).catch(() => {})
+  for (const p of pushes) await sendPushToUser(db, p.userId, { title: p.title, body: p.body, url: p.leadId ? leadPushUrl(p.leadId) : '/' }).catch(() => {})
 }
 
 /** Every lead / guest id that is this same person (exact email or E.164), incl. archived leads. */
@@ -215,8 +217,9 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
       await db.todo.create({
         data: { userId: target.ownerId, title: title.slice(0, 300), notes: body, type: 'Sales Pipeline', priority: 'HIGH', dueDate: new Date(at.getTime() + REENQUIRY_TASK_MS), dealId: target.id },
       })
-      await db.notification.create({ data: { userId: target.ownerId, type: 'DEAL_ENQUIRY', title: title.slice(0, 300), body } })
-      pushes.push({ userId: target.ownerId, title, body })
+      const leadId = target.leadId ?? person.cardLeadId
+      await db.notification.create({ data: { userId: target.ownerId, type: 'DEAL_ENQUIRY', title: title.slice(0, 300), body, link: leadId ? leadLink(leadId) : null } })
+      pushes.push({ userId: target.ownerId, title, body, leadId })
     }
     return { dealId: target.id, action: 'joined', ownerId: target.ownerId, pushes }
   }
@@ -270,8 +273,8 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
   if (ownerId && ownerId !== input.actingUserId) {
     const title = `New enquiry: ${dealLabel(person, input)}`
     const body = `via ${via}${input.summary ? ` — ${input.summary}` : ''}`.slice(0, 1000)
-    await db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title: title.slice(0, 300), body } })
-    pushes.push({ userId: ownerId, title, body })
+    await db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title: title.slice(0, 300), body, link: person.cardLeadId ? leadLink(person.cardLeadId) : null } })
+    pushes.push({ userId: ownerId, title, body, leadId: person.cardLeadId })
   }
   return { dealId: deal.id, action: 'created', ownerId, pushes }
 }

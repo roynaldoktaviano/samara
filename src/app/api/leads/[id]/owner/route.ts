@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { sendPushToUser } from '@/lib/push'
+import { leadLink, leadPushUrl } from '@/lib/chat-link'
 import { chatRole, roleMatches } from '@/lib/role-utils'
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 
@@ -37,8 +38,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (ownerId && ownerId !== lead.ownerId && ownerId !== session.user.id) {
       const title = `Lead assigned to you: ${lead.name}`
       const body = `Assigned by ${session.user.name ?? session.user.email ?? 'Admin'}`
-      db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title, body } }).catch(() => {})
-      sendPushToUser(db, ownerId, { title, body, url: '/' }).catch(() => {})
+      db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title, body, link: leadLink(id) } }).catch(() => {})
+      sendPushToUser(db, ownerId, { title, body, url: leadPushUrl(id) }).catch(() => {})
     }
   }
 

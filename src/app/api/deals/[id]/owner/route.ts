@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { sendPushToUser } from '@/lib/push'
+import { leadLink, leadPushUrl } from '@/lib/chat-link'
 import { chatRole, roleMatches } from '@/lib/role-utils'
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 import { isClosedDealStage } from '@/lib/deal-maker'
@@ -51,8 +52,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (isAdmin && ownerId && ownerId !== deal.ownerId && ownerId !== session.user.id) {
     const title = `Deal assigned to you: ${name}`
     const body = `Assigned by ${session.user.name ?? session.user.email ?? 'Admin'}`
-    db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title, body } }).catch(() => {})
-    sendPushToUser(db, ownerId, { title, body, url: '/' }).catch(() => {})
+    db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title, body, link: deal.leadId ? leadLink(deal.leadId) : null } }).catch(() => {})
+    sendPushToUser(db, ownerId, { title, body, url: deal.leadId ? leadPushUrl(deal.leadId) : '/' }).catch(() => {})
   }
   logActivity({
     userId: session.user.id, userName: session.user.name ?? session.user.email ?? 'Unknown', userRole: role,
