@@ -1494,7 +1494,8 @@ export default function Home() {
                               <p className={`text-xs font-semibold ${!n.isRead ? 'text-foreground' : 'text-muted-foreground'}`}>
                                 {n.title}
                               </p>
-                              <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{n.body}</p>
+                              {/* FORM_LEAK lists every missed enquiry, one per line (src/lib/form-leak-report.ts) */}
+                              <p className={`text-xs text-muted-foreground mt-0.5 ${n.type === 'FORM_LEAK' ? 'whitespace-pre-line' : 'line-clamp-2'}`}>{n.body}</p>
                               <p className="text-[10px] text-muted-foreground/70 mt-1" suppressHydrationWarning>{formatRelative(n.createdAt)}</p>
                             </div>
                             {!n.isRead && (

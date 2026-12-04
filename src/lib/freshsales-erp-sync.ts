@@ -978,7 +978,7 @@ const LEASE = 'erpSyncLease'
 const LEASE_STALE_MS = 30 * 60_000
 
 /** delta pull + reconcile under a lease, so the server and a manual script never overlap. */
-export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log) {
+export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log, opts: { createOnly?: boolean } = {}) {
   assertFreshsalesConnected()
   await db.freshsalesSyncState.upsert({ where: { entity: LEASE }, create: { entity: LEASE, status: 'IDLE' }, update: {} })
   const got = await db.freshsalesSyncState.updateMany({
@@ -988,7 +988,7 @@ export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClien
   if (got.count !== 1) return 'locked' as const
   try {
     await pullFreshsalesDelta(db, fs, log)
-    const r = await reconcileFreshsalesToErp(db, { apply: true, log })
+    const r = await reconcileFreshsalesToErp(db, { apply: true, createOnly: opts.createOnly, log })
     await db.freshsalesSyncState.update({ where: { entity: LEASE }, data: { status: 'DONE', finishedAt: new Date(), cursor: { owner, counts: r.counts } } })
     return r
   } catch (e) {

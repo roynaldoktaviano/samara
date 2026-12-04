@@ -177,7 +177,12 @@ export async function startNodeInstrumentation() {
   // the source of truth while sales still work there. Production only; FRESHSALES_ERP_SYNC=off
   // disables it. A lease keeps it from overlapping a manual `scripts/freshsales-erp-sync.ts delta`.
   // FRESHSALES_DISCONNECTED=1 stops it for good at the cutover (only the Leads source refresh keeps running then).
+  // FRESHSALES_ERP_SYNC=create-only (Roy, 4 Dec 2026): the safety net only — people who are in
+  // Freshsales but missing from the ERP (a website form the CF7 webhook lost) are added as a Lead +
+  // their deals with the Freshsales owner; nothing already in the ERP is changed, and the Freshchat
+  // import / mirror / chat-assignee steps are skipped.
   if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off' && process.env.FRESHSALES_DISCONNECTED !== '1') {
+    const createOnly = process.env.FRESHSALES_ERP_SYNC === 'create-only'
     let syncing = false
     const syncTick = async () => {
       if (syncing) return
@@ -191,7 +196,13 @@ export async function startNodeInstrumentation() {
         const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
         if (!apiKey || !domain) return
         const log = (m: string) => console.log(`[freshsales-erp-sync] ${m.trim()}`)
-        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log)
+        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log, { createOnly })
+        if (createOnly) {
+          const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
+          const changed = await refreshLeadEntrySources(db)
+          if (changed) log(`lead entry source: ${changed} updated`)
+          return
+        }
         // Read-only Freshchat chat history (WhatsApp / IG / Messenger / web) — new + recently active
         // conversations; needs FRESHCHAT_API_TOKEN + FRESHCHAT_API_URL in the server env.
         const { freshchatFromEnv, runFreshchatSync } = await import('@/lib/freshchat-import')
@@ -280,6 +291,17 @@ export async function startNodeInstrumentation() {
   scheduleDailyAtWita([[5, 45], [6, 15]], 'offline-feed sync', async () => {
     await fetch(`http://127.0.0.1:${port}/api/marketing/offline-feed/sync`, { headers: cronHeaders })
   })
+
+  // Website forms the CF7 → ERP webhook missed yesterday (src/lib/form-leak-report.ts): Freshsales
+  // contacts made by the form without an ERP form inquiry → bell + push to ADMIN / OWNER, daily
+  // 09:00 WITA. Needs the Freshsales → ERP sync (any mode) for a fresh archive; says so if it's
+  // not running. FORM_LEAK_REPORT=off disables it.
+  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_DISCONNECTED !== '1' && process.env.FORM_LEAK_REPORT !== 'off') {
+    scheduleDailyAtWita([[9, 0]], 'form-leak report', async () => {
+      const { runFormLeakReport } = await import('@/lib/form-leak-report')
+      await runFormLeakReport(db)
+    })
+  }
 
   // ERP → company-Drive offline-conversion sheets (Stages + Booking, src/lib/ad-offline-sheets.ts):
   // append-only, daily 00:00 WITA, ahead of the Data Manager pulls at 01:00–03:00. Writes only when
