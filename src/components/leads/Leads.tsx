@@ -38,6 +38,7 @@ import DealBookingHistory from '@/components/leads/DealBookingHistory'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useTenantBrands } from '@/hooks/useTenantBrands'
+import { pairChatInquiries, CONTACT_CHANNEL_LABEL, CONTACT_CHANNEL_COLOR, type LeadContact } from '@/lib/lead-contact-timeline'
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 interface Lead {
@@ -117,51 +118,6 @@ const CHANNEL_TABS: { value: LeadChannel; label: string; title: string }[] = [
 // Tabs listing leads that came in by chat — filtered by brand instead of website/origin/source.
 const isChatChannel = (c: LeadChannel) => c === 'WHATSAPP' || c === 'INSTAGRAM' || c === 'MESSENGER'
 
-
-// One chat contact — see src/lib/lead-contact.ts.
-interface LeadContact {
-  id: string
-  channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER'
-  brand?: string | null
-  message?: string | null
-  isFirstContact: boolean
-  whatsappConversationId?: string | null
-  instagramConversationId?: string | null
-  createdAt: string
-}
-
-// A WhatsApp chat is logged twice: once as the LeadContact (the chat itself) and once as the
-// Inquiry carrying its attribution (ad referral / website tap / direct — src/lib/wa-tap.ts,
-// src/lib/wa-chat-attribution.ts). Pair them so the timeline shows one card per chat.
-const CONTACT_PAIR_WINDOW_MS = 24 * 60 * 60 * 1000
-function pairChatInquiries(contacts: LeadContact[], inquiries: Inquiry[]) {
-  const used = new Set<string>()
-  const chatEntries = contacts.map(chat => {
-    let match: Inquiry | null = null
-    if (chat.whatsappConversationId) {
-      const at = new Date(chat.createdAt).getTime()
-      let best = Infinity
-      for (const inq of inquiries) {
-        if (used.has(inq.id) || inq.whatsappConversationId !== chat.whatsappConversationId) continue
-        const d = Math.abs(new Date(inq.createdAt).getTime() - at)
-        if (d < CONTACT_PAIR_WINDOW_MS && d < best) { best = d; match = inq }
-      }
-      if (match) used.add(match.id)
-    }
-    return { at: chat.createdAt, chat, inq: match }
-  })
-  return [
-    ...chatEntries,
-    ...inquiries.filter(i => !used.has(i.id)).map(inq => ({ at: inq.createdAt, chat: null, inq })),
-  ].sort((a, b) => b.at.localeCompare(a.at))
-}
-
-const CONTACT_CHANNEL_LABEL: Record<LeadContact['channel'], string> = { WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram DM', MESSENGER: 'Messenger' }
-const CONTACT_CHANNEL_COLOR: Record<LeadContact['channel'], string> = {
-  WHATSAPP: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200',
-  INSTAGRAM: 'bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-200',
-  MESSENGER: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
-}
 
 interface Inquiry extends AttributionInquiry {
   id: string

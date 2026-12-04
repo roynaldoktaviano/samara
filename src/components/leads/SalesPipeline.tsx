@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock } from 'lucide-react'
+import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +20,7 @@ import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands
 import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
+import LeadDetailDialog from '@/components/leads/LeadDetailDialog'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import WonPaymentDialog, { type WonDetails } from '@/components/leads/WonPaymentDialog'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
@@ -193,8 +194,9 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   // Filters the board on screen was loaded for — a different filter shows the spinner until its
   // data is in; "Load more" and the 20 s refresh refetch in place
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
-  const [channel, setChannel] = useState<Channel>('whatsapp')
-  const [brand, setBrand] = useState<WhatsappBrand>('SAMARA')
+  // Board opens on everything — all channels, all pipelines (brands), all sales
+  const [channel, setChannel] = useState<Channel>('all')
+  const [brand, setBrand] = useState<WhatsappBrand | 'all'>('all')
   const brands = useTenantBrands()
   useKeepBrandInTenant(brands, brand, setBrand)
   const [owner, setOwner] = useState('all')
@@ -206,6 +208,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editLeadId, setEditLeadId] = useState<string | null>(null)
   const [editDealId, setEditDealId] = useState<string | null>(null)
+  // Lead details popup (profile, needs, messages) — opened from the deal panel, board stays put
+  const [infoLead, setInfoLead] = useState<{ leadId: string; dealId: string } | null>(null)
   const [lostTarget, setLostTarget] = useState<PipelineLead | null>(null)
   const [wonTarget, setWonTarget] = useState<PipelineLead | null>(null)
   const [busy, setBusy] = useState(false)
@@ -223,7 +227,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
   const load = useCallback(async () => {
     const params = new URLSearchParams()
     if (channel !== 'all') params.set('channel', channel)
-    params.set('brand', brand)
+    if (brand !== 'all') params.set('brand', brand)
     if (isAdmin && owner !== 'all') params.set('ownerId', owner)
     if (search) params.set('q', search)
     if (closedPeriod !== 'recent') params.set('closed', closedPeriod)
@@ -467,9 +471,10 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
               {(Object.keys(CHANNEL_LABEL) as Channel[]).map(c => <SelectItem key={c} value={c}>{CHANNEL_LABEL[c]}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Select value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
+          <Select value={brand} onValueChange={v => setBrand(v as WhatsappBrand | 'all')}>
             <SelectTrigger aria-label="Filter by brand" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
+              <SelectItem value="all">All pipelines</SelectItem>
               {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]} pipeline</SelectItem>)}
             </SelectContent>
           </Select>
@@ -487,7 +492,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
       </div>
 
       {/* Triage strip — WhatsApp chats nobody has categorised yet */}
-      {channel === 'whatsapp' && (
+      {(channel === 'all' || channel === 'whatsapp') && (
         <div className="rounded-xl border bg-card">
           <button type="button" aria-expanded={triageOpen} onClick={() => setTriageOpen(o => !o)} className="w-full flex items-center justify-between px-4 py-3">
             <span className="flex items-center gap-2 text-sm font-semibold">
@@ -766,20 +771,39 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                   </dl>
                 </section>
 
-                {/* Deal timeline — enquiries that joined this deal, reopen notes (src/lib/deal-maker.ts) */}
-                {selected.notes.length > 0 && (
-                  <section className="px-5 py-4 space-y-2">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Deal timeline</p>
-                    <ul className="space-y-1.5">
-                      {selected.notes.map(n => (
-                        <li key={n.id} className="text-xs">
-                          <span className="text-muted-foreground">{formatDate(n.createdAt)}{n.createdBy?.name ? ` · ${n.createdBy.name}` : ''} — </span>
-                          <span className="break-words">{n.body}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
+                {/* Deal timeline — enquiries that joined this deal, reopen notes (src/lib/deal-maker.ts).
+                    Clicking it opens the lead's details (messages, needs) in a popup. */}
+                {(selected.notes.length > 0 || selected.leadId) && (() => {
+                  const openInfo = selected.leadId ? () => setInfoLead({ leadId: selected.leadId!, dealId: selected.id }) : null
+                  return (
+                    <section className="px-5 py-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Deal timeline</p>
+                        {openInfo && (
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={openInfo}>
+                            <FileText className="h-3.5 w-3.5" /> Lead details
+                          </Button>
+                        )}
+                      </div>
+                      {selected.notes.length > 0 ? (
+                        <ul className="space-y-1">
+                          {selected.notes.map(n => (
+                            <li key={n.id}>
+                              <button type="button" disabled={!openInfo} onClick={openInfo ?? undefined}
+                                title={openInfo ? 'View lead details' : undefined}
+                                className="w-full text-left text-xs rounded-md -mx-1.5 px-1.5 py-1 enabled:hover:bg-muted/60 transition-colors">
+                                <span className="text-muted-foreground">{formatDate(n.createdAt)}{n.createdBy?.name ? ` · ${n.createdBy.name}` : ''} — </span>
+                                <span className="break-words">{n.body}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">No timeline entries yet.</p>
+                      )}
+                    </section>
+                  )
+                })()}
 
                 {/* Stage history (parity C2) — when the deal entered each stage; uploads use the first time */}
                 {selected.stageChanges.length > 0 && (
@@ -813,10 +837,12 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
                 <section className="px-5 py-4 pb-6 space-y-2">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Channels</p>
                   {selected._count.inquiries > 0 && (
-                    <div className="rounded-lg border p-2.5 text-xs flex items-center gap-1.5">
+                    <button type="button" disabled={!selected.leadId}
+                      onClick={() => selected.leadId && setInfoLead({ leadId: selected.leadId, dealId: selected.id })}
+                      className="w-full text-left rounded-lg border p-2.5 text-xs flex items-center gap-1.5 enabled:hover:bg-muted/40 transition-colors">
                       <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-                      {selected._count.inquiries} website form(s) <span className="text-muted-foreground">— details in the Leads menu</span>
-                    </div>
+                      {selected._count.inquiries} website form(s) <span className="text-muted-foreground">— {selected.leadId ? 'view messages' : 'details in the Leads menu'}</span>
+                    </button>
                   )}
                   {selected.whatsappConversations.map(c => (
                     <button key={c.id} type="button" onClick={() => onOpenChat(c.id)}
@@ -852,6 +878,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
         </SheetContent>
       </Sheet>
 
+      <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)} />
       <LeadEditSheet open={!!editLeadId} leadId={editLeadId} dealId={editDealId} onClose={() => { setEditLeadId(null); setEditDealId(null) }} onSaved={() => { setEditLeadId(null); setEditDealId(null); load() }} />
       <WonPaymentDialog
         open={!!wonTarget}
