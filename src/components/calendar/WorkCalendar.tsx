@@ -6,7 +6,7 @@
 // every active employee's birthday is shown. Data: GET /api/work-calendar?year=YYYY.
 
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Cake, CalendarOff, Briefcase, PartyPopper } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Cake, CalendarOff, PartyPopper } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 interface Holiday { id: string; date: string; name: string; workingLocations: string[] }
@@ -81,18 +81,6 @@ export default function WorkCalendar() {
     [birthdaysByDay],
   )
 
-  // Office working days: Mon–Fri that aren't a holiday. Weekend holidays don't reduce the count.
-  const workingDays = useMemo(() => {
-    let n = 0
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dow = new Date(year, month, d).getDay()
-      if (dow !== 0 && dow !== 6 && !holidaysByDay.has(keyOf(year, month, d))) n++
-    }
-    return n
-  }, [year, month, daysInMonth, holidaysByDay])
-
-  const weekdayHolidays = monthHolidays.filter(h => { const dow = new Date(`${h.date}T00:00:00`).getDay(); return dow !== 0 && dow !== 6 }).length
-
   function shift(delta: number) {
     setSelected(null)
     setCursor(c => {
@@ -112,18 +100,12 @@ export default function WorkCalendar() {
           <h2 className="text-2xl font-bold tracking-tight">Work Calendar</h2>
           <p className="text-muted-foreground text-sm mt-1">Office working days, holidays set by HR, and team birthdays. Vessel crew follow the Trip Calendar instead.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft /></Button>
-          <div className="min-w-[9.5rem] text-center font-semibold tabular-nums" aria-live="polite">{MONTHS[month]} {year}</div>
-          <Button variant="outline" size="icon" onClick={() => shift(1)} aria-label="Next month"><ChevronRight /></Button>
-          <Button variant="outline" onClick={goToday}>Today</Button>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Button variant="outline" size="icon" className="shrink-0" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft /></Button>
+          <div className="min-w-0 flex-1 truncate text-center font-semibold tabular-nums sm:min-w-[9.5rem] sm:flex-none" aria-live="polite">{MONTHS[month]} {year}</div>
+          <Button variant="outline" size="icon" className="shrink-0" onClick={() => shift(1)} aria-label="Next month"><ChevronRight /></Button>
+          <Button variant="outline" className="shrink-0" onClick={goToday}>Today</Button>
         </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-3">
-        <Stat icon={Briefcase} label="Working days" value={ready ? workingDays : '—'} tone="text-success" />
-        <Stat icon={CalendarOff} label="Holidays" value={ready ? monthHolidays.length : '—'} hint={ready && weekdayHolidays !== monthHolidays.length ? `${weekdayHolidays} on weekdays` : undefined} tone="text-destructive" />
-        <Stat icon={Cake} label="Birthdays" value={ready ? monthBirthdays.length : '—'} tone="text-primary-strong" />
       </div>
 
       {error && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{error}</p>}
@@ -299,16 +281,6 @@ function DayDetail({ label, weekend, holiday, birthdays, onClose }: { label: str
         )}
       </div>
     </section>
-  )
-}
-
-function Stat({ icon: Icon, label, value, hint, tone }: { icon: React.ElementType; label: string; value: number | string; hint?: string; tone: string }) {
-  return (
-    <div className="rounded-lg border px-3 py-2.5 sm:px-4 sm:py-3">
-      <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-muted-foreground"><Icon className={`size-3.5 ${tone}`} /> {label}</div>
-      <div className="mt-1 text-xl sm:text-2xl font-semibold tabular-nums">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
   )
 }
 

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
 import { canMarkChatRead } from '@/lib/chat-read'
+import { chatRole } from '@/lib/role-utils'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Inbox,
@@ -185,6 +186,19 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   }
   const { data: session } = useSession()
   const myName = session?.user?.name ?? session?.user?.email ?? 'Me'
+  const myId = session?.user?.id
+  // Only ADMIN gets every rep's threads from the API (emailConversationScope), so only they get
+  // the owner filter — it starts on their own mail and can switch to any sales rep / all.
+  const isAdmin = chatRole((session?.user as { role?: string } | undefined)?.role) === 'ADMIN'
+  const [ownerFilter, setOwnerFilter] = useState<string>('me')
+  const [salesUsers, setSalesUsers] = useState<{ id: string; name: string | null; email: string }[]>([])
+  useEffect(() => {
+    if (!isAdmin) return
+    fetch('/api/users')
+      .then(r => r.ok ? r.json() : [])
+      .then((users: { id: string; name: string | null; email: string; role: string }[]) => setSalesUsers(users.filter(u => u.role === 'SALES')))
+      .catch(() => {})
+  }, [isAdmin])
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const replyFiles = useAttachmentUploads(`email-inbox/${activeId ?? 'compose'}`)
@@ -250,7 +264,12 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   useEffect(() => {
     if (!initialConversationId || deepLinkConsumed.current || conversations.length === 0) return
     const target = conversations.find(c => c.id === initialConversationId)
-    if (target) { deepLinkConsumed.current = true; openConversation(target) }
+    if (target) {
+      deepLinkConsumed.current = true
+      // Show the owner's list the linked thread lives in, so it isn't opened "outside" the list
+      if (isAdmin) setOwnerFilter(!target.assignedTo ? 'unassigned' : target.assignedTo.id === myId ? 'me' : target.assignedTo.id)
+      openConversation(target)
+    }
   }, [initialConversationId, conversations])
 
   // Mobile shows the list and the open email as two full screens (same as Conversation › Chat),
@@ -404,13 +423,25 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   useEffect(() => { sendReplyRef.current = sendReply })
 
   const q = search.trim().toLowerCase()
-  const filtered = conversations.filter(c =>
+  const ownerId = ownerFilter === 'me' ? myId : ownerFilter
+  const owned = !isAdmin || ownerFilter === 'all' ? conversations
+    : ownerFilter === 'unassigned' ? conversations.filter(c => !c.assignedTo)
+    : conversations.filter(c => c.assignedTo?.id === ownerId)
+  // Sales reps + anyone else who holds a thread (e.g. an admin who emailed a guest), A–Z
+  const ownerOptions = (() => {
+    const m = new Map<string, string>()
+    for (const u of salesUsers) m.set(u.id, u.name ?? u.email)
+    for (const c of conversations) if (c.assignedTo && !m.has(c.assignedTo.id)) m.set(c.assignedTo.id, c.assignedTo.name ?? '—')
+    if (myId) m.delete(myId)
+    return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  })()
+  const filtered = owned.filter(c =>
     inFolder(c, folder) &&
     (!q || (c.fromName ?? '').toLowerCase().includes(q) || c.fromEmail.toLowerCase().includes(q) ||
       c.subject.toLowerCase().includes(q) || (c.lastMessagePreview ?? '').toLowerCase().includes(q)))
   if (sort === 'oldest') filtered.reverse() // API returns newest first
-  const unreadTotal = conversations.filter(c => c.unreadCount > 0 && !c.trashedAt).length
-  const folderCounts = Object.fromEntries(FOLDERS.map(f => [f.key, conversations.filter(c => inFolder(c, f.key)).length])) as Record<Folder, number>
+  const unreadTotal = owned.filter(c => c.unreadCount > 0 && !c.trashedAt).length
+  const folderCounts = Object.fromEntries(FOLDERS.map(f => [f.key, owned.filter(c => inFolder(c, f.key)).length])) as Record<Folder, number>
   const folderLabel = FOLDERS.find(f => f.key === folder)!.label
   const activeIndex = filtered.findIndex(c => c.id === activeId)
 
@@ -450,11 +481,22 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
               </button>
             ))}
           </div>
-          <NativeSelect aria-label="Sort emails" value={sort} onChange={e => setSort(e.target.value as Sort)}
-            className="h-8 w-24 cursor-pointer text-xs md:text-xs">
-            <option value="newest">Newest</option>
-            <option value="oldest">Oldest</option>
-          </NativeSelect>
+          <div className="flex gap-2">
+            <NativeSelect aria-label="Sort emails" value={sort} onChange={e => setSort(e.target.value as Sort)}
+              className="h-8 w-24 shrink-0 cursor-pointer text-xs md:text-xs">
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+            </NativeSelect>
+            {isAdmin && (
+              <NativeSelect aria-label="Filter by owner" value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)}
+                className="h-8 min-w-0 flex-1 cursor-pointer text-xs md:text-xs">
+                <option value="me">My emails</option>
+                <option value="all">All owners</option>
+                <option value="unassigned">Unassigned</option>
+                {ownerOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </NativeSelect>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto border-t">
