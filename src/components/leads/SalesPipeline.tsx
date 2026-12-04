@@ -169,9 +169,10 @@ function tripSummary(l: PipelineLead): string {
  * through PATCH /api/leads/[id]/stage, so the Leads module's transition rules and
  * Qualified field requirements apply here too.
  */
-export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBooking, onOpenGuest }: {
+export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
   onOpenChat: (conversationId: string) => void
   onOpenMetaChat?: (conversationId: string) => void
+  onOpenEmail?: (conversationId: string) => void
   onOpenBooking?: (bookingId: string) => void
   onOpenGuest?: (guestId: string) => void
 }) {
@@ -878,7 +879,13 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenBookin
         </SheetContent>
       </Sheet>
 
-      <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)} />
+      <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)}
+        onOpenConversation={t => {
+          // Replying happens in the inbox — leave the board for that conversation
+          if (t.type === 'whatsapp') onOpenChat(t.id)
+          else if (t.type === 'meta') onOpenMetaChat?.(t.id)
+          else onOpenEmail?.(t.id)
+        }} />
       <LeadEditSheet open={!!editLeadId} leadId={editLeadId} dealId={editDealId} onClose={() => { setEditLeadId(null); setEditDealId(null) }} onSaved={() => { setEditLeadId(null); setEditDealId(null); load() }} />
       <WonPaymentDialog
         open={!!wonTarget}

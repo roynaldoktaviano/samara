@@ -7,6 +7,9 @@
  *                                                          (counts + changes.csv in outDir)
  *   npx tsx scripts/freshsales-erp-sync.ts apply          write the differences
  *   npx tsx scripts/freshsales-erp-sync.ts pull           pull changes from Freshsales into the archive only
+ *   npx tsx scripts/freshsales-erp-sync.ts create-dry     create-only: list people missing from the ERP
+ *   npx tsx scripts/freshsales-erp-sync.ts create-apply   create-only: add them (lead + their deals, FS owner);
+ *                                                          nothing already in the ERP is touched
  *   npx tsx scripts/freshsales-erp-sync.ts delta          pull changes from Freshsales, then apply
  *                                                          (same as the 15-min server job)
  */
@@ -30,6 +33,13 @@ async function main() {
     console.log(r === 'locked' ? 'another process holds the sync lease' : JSON.stringify(r.counts, null, 1))
     const fc = freshchatFromEnv()
     if (fc && r !== 'locked') { console.log(await runFreshchatSync(db, fc)); await mirrorFreshchatToErpChats(db, { apply: true }) }
+    return
+  }
+  if (cmd === 'create-dry' || cmd === 'create-apply') {
+    const r = await reconcileFreshsalesToErp(db, { apply: cmd === 'create-apply', createOnly: true })
+    console.log(JSON.stringify(Object.fromEntries(Object.entries(r.counts).sort()), null, 1))
+    const users = new Map((await db.user.findMany({ select: { id: true, name: true } })).map(u => [u.id, u.name]))
+    for (const c of r.changes) console.log(c.kind, c.action, c.fsContactId, c.name, '→', Object.entries(c.fields).map(([k, [, b]]) => `${k}=${k === 'owner' ? users.get(String(b)) ?? b : b}`).join(' '))
     return
   }
   const r = await reconcileFreshsalesToErp(db, { apply: cmd === 'apply' })

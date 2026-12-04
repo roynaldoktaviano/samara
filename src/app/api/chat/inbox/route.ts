@@ -32,7 +32,8 @@ export interface UnifiedInboxItem {
   waitingSince?: string | null
 }
 
-export type InboxView = 'all' | 'unread' | 'waiting'
+// 'spam' = WhatsApp chats marked Spam — hidden from every other view (the WhatsApp "trash")
+export type InboxView = 'all' | 'unread' | 'waiting' | 'spam'
 export const CHAT_PLATFORMS = ['whatsapp', 'instagram', 'messenger'] as const
 export type ChatPlatform = typeof CHAT_PLATFORMS[number]
 
@@ -61,14 +62,15 @@ export async function GET(request: NextRequest) {
   const q = sp.get('q')?.trim() || ''
   const brand = WHATSAPP_BRANDS.find(b => b === sp.get('brand')) ?? null
   const assignee = role === 'ADMIN' ? sp.get('assignee') || null : null
-  const view = (['unread', 'waiting'] as const).find(v => v === sp.get('view')) ?? 'all'
+  const view = (['unread', 'waiting', 'spam'] as const).find(v => v === sp.get('view')) ?? 'all'
   const platform = CHAT_PLATFORMS.find(p => p === sp.get('platform')) ?? null
   const contains = (field: string) => ({ [field]: { contains: q, mode: 'insensitive' as const } })
   const assigneeWhere = assignee === 'unassigned' ? { assignedToId: null } : assignee ? { assignedToId: assignee } : {}
   const unreadWhere = view === 'unread' ? { unreadCount: { gt: 0 } } : {}
   // Email has no brand, and Instagram/Email have no reply timestamps — skip them for those filters.
-  const otherChannels = !brand && !platform && view !== 'waiting'
-  const metaDmChannel = view !== 'waiting' && platform !== 'whatsapp'
+  // Spam is WhatsApp-only (email spam lives in the email Trash)
+  const otherChannels = !brand && !platform && view !== 'waiting' && view !== 'spam'
+  const metaDmChannel = view !== 'waiting' && view !== 'spam' && platform !== 'whatsapp'
   const whatsappChannel = !platform || platform === 'whatsapp'
 
   // allSettled so one channel's failure (e.g. a column missing after an un-pushed schema
@@ -82,6 +84,7 @@ export async function GET(request: NextRequest) {
           brand ? { brand } : {},
           assigneeWhere,
           unreadWhere,
+          view === 'spam' ? { category: 'SPAM' as const } : { category: { not: 'SPAM' as const } },
           view === 'waiting' ? { OR: [
             { lastInboundAt: { not: null }, lastOutboundAt: null },
             { lastInboundAt: { gt: db.whatsappConversation.fields.lastOutboundAt } },

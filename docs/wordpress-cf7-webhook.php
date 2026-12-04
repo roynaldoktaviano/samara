@@ -119,8 +119,15 @@ add_action('rest_api_init', function () {
     ));
 });
 
-// ── 3. Server: forward each successful CF7 submission to the ERP ──
-add_action('wpcf7_mail_sent', function ($contact_form) {
+// ── 3. Server: forward each CF7 submission to the ERP ──
+// Runs on wpcf7_before_send_mail at priority 1 (after validation + spam check, before the mail and
+// before any other snippet such as the Freshsales deal maker), so a failing CF7 mail, or another
+// snippet that dies / times out, can no longer stop the lead from reaching the ERP. The POST is
+// blocking so a failure is seen; a failed send is queued and retried by WP-Cron (see below). The ERP
+// drops a repeat of the same submission within 2 minutes, so a retry never stores a second copy.
+// (Before 2026-12-04 this was wpcf7_mail_sent + blocking=false: ~60% of Mischief landing-page
+// leads never arrived, with no error anywhere.)
+add_action('wpcf7_before_send_mail', function ($contact_form) {
     if (!defined('SAMARA_ERP_WEBHOOK_SECRET')) return;
 
     $submission = WPCF7_Submission::get_instance();
@@ -180,15 +187,73 @@ add_action('wpcf7_mail_sent', function ($contact_form) {
         if ($ft !== '') $data['ft_' . $ft_key] = $ft;
     }
 
-    wp_remote_post(SAMARA_ERP_BASE . '/cf7?tenant=' . SAMARA_ERP_TENANT, array(
-        'timeout'  => 10,
-        'blocking' => false, // don't make the visitor wait on the ERP
+    $body = wp_json_encode($data);
+    if (!samara_erp_post_cf7($body, 8)) samara_erp_queue_cf7($body);
+}, 1);
+
+// One blocking POST to the ERP's CF7 webhook. True = the ERP answered 2xx (or 4xx: a rejection —
+// bad secret, no contact data — that a retry would not fix; the ERP logs those itself).
+function samara_erp_post_cf7($body, $timeout) {
+    $res = wp_remote_post(SAMARA_ERP_BASE . '/cf7?tenant=' . SAMARA_ERP_TENANT, array(
+        'timeout'  => $timeout,
+        'blocking' => true,
         'headers'  => array(
             'Content-Type'     => 'application/json',
             'X-Webhook-Secret' => SAMARA_ERP_WEBHOOK_SECRET,
         ),
-        'body'     => wp_json_encode($data),
+        'body'     => $body,
     ));
+    if (is_wp_error($res)) {
+        error_log('[samara-erp] CF7 forward failed: ' . $res->get_error_message());
+        return false;
+    }
+    $code = (int) wp_remote_retrieve_response_code($res);
+    if ($code >= 500 || $code === 0) {
+        error_log('[samara-erp] CF7 forward failed: HTTP ' . $code);
+        return false;
+    }
+    return true;
+}
+
+// Failed sends wait in an option (not autoloaded) and are retried by WP-Cron: 1, 5, 15, 60, 180
+// minutes, then dropped with an error_log line (the Freshsales → ERP sync still catches the lead).
+const SAMARA_ERP_CF7_QUEUE   = 'samara_erp_cf7_queue';
+const SAMARA_ERP_CF7_BACKOFF = array(60, 300, 900, 3600, 10800);
+
+function samara_erp_queue_cf7($body, $attempt = 0) {
+    $queue = get_option(SAMARA_ERP_CF7_QUEUE, array());
+    if (!is_array($queue)) $queue = array();
+    $queue[] = array('body' => $body, 'attempt' => $attempt, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$attempt]);
+    update_option(SAMARA_ERP_CF7_QUEUE, $queue, false);
+    samara_erp_schedule_cf7_retry($queue);
+}
+
+function samara_erp_schedule_cf7_retry($queue) {
+    if (!$queue || wp_next_scheduled('samara_erp_cf7_retry')) return;
+    wp_schedule_single_event(min(array_column($queue, 'due')), 'samara_erp_cf7_retry');
+}
+
+add_action('samara_erp_cf7_retry', function () {
+    if (!defined('SAMARA_ERP_WEBHOOK_SECRET')) return;
+    $queue = get_option(SAMARA_ERP_CF7_QUEUE, array());
+    if (!is_array($queue) || !$queue) return;
+    update_option(SAMARA_ERP_CF7_QUEUE, array(), false); // taken; failures are re-queued below
+    $left = array();
+    foreach ($queue as $item) {
+        if ($item['due'] > time()) { $left[] = $item; continue; }
+        if (samara_erp_post_cf7($item['body'], 15)) continue;
+        $next = $item['attempt'] + 1;
+        if ($next >= count(SAMARA_ERP_CF7_BACKOFF)) {
+            error_log('[samara-erp] CF7 forward dropped after ' . $next . ' tries: ' . substr($item['body'], 0, 500));
+            continue;
+        }
+        $left[] = array('body' => $item['body'], 'attempt' => $next, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$next]);
+    }
+    // Merge with anything queued while this run was posting.
+    $now = get_option(SAMARA_ERP_CF7_QUEUE, array());
+    $all = array_merge(is_array($now) ? $now : array(), $left);
+    update_option(SAMARA_ERP_CF7_QUEUE, $all, false);
+    samara_erp_schedule_cf7_retry($all);
 });
 
 // True when Meta's cookies must not be read or sent: ad consent denied in the EU/UK/CH or with no

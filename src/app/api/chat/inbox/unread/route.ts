@@ -23,7 +23,7 @@ export async function GET() {
   const [wa, meta] = await Promise.all([
     db.whatsappConversation.groupBy({
       by: ['brand'],
-      where: { ...waScope, unreadCount: { gt: 0 } },
+      where: { ...waScope, unreadCount: { gt: 0 }, category: { not: 'SPAM' } },
       _sum: { unreadCount: true },
     }).catch(() => []),
     db.instagramConversation.groupBy({

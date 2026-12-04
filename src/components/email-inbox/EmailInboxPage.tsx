@@ -19,6 +19,8 @@ import { formatDate } from '@/lib/format'
 import EmailComposer, { SignaturePreview, EMAIL_BODY_CLASSES, type ComposerValue } from './EmailComposer'
 import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments, DropOverlay } from './attachments'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
+import { useConfirm } from '@/components/ui/confirm-dialog'
+import { EMAIL_CATEGORIES, EMAIL_CATEGORY_COLOR, EMAIL_CATEGORY_LABEL, NO_LEAD_EMAIL_CATEGORIES, type EmailCategory } from '@/lib/email-category'
 
 const ACCENT = 'var(--info)'
 const EMPTY_DRAFT: ComposerValue = { html: '', text: '', isEmpty: true }
@@ -38,6 +40,8 @@ interface ConversationSummary {
   hasInbound: boolean
   archivedAt: string | null
   trashedAt: string | null
+  // What the thread is (Lead / Guest / Vendor / Internal / Spam) — null = not sorted yet
+  category: EmailCategory | null
   attachmentUrls: string[]
   assignedTo: { id: string; name: string | null } | null
 }
@@ -152,6 +156,7 @@ function fmtDateTime(iso: string) {
 }
 
 export default function EmailInboxPage({ initialConversationId }: { initialConversationId?: string } = {}) {
+  const confirm = useConfirm()
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -338,6 +343,40 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   function openCompose() {
     setCompose(prev => ({ open: true, key: prev.key + 1 }))
   }
+  /** "What is this email?" — Spam asks first, then goes to Trash (server side) with Undo. */
+  async function setCategory(c: Pick<ConversationSummary, 'id' | 'category' | 'trashedAt' | 'fromName' | 'fromEmail'>, category: EmailCategory | null) {
+    if (category === c.category) return
+    if (category === 'SPAM') {
+      const ok = await confirm({
+        title: 'Mark as spam?',
+        description: `“${c.fromName || c.fromEmail}” will be moved to Trash, and new emails from this sender will stay in Trash without a notification. You can restore it from Trash.`,
+        confirmLabel: 'Mark as spam',
+        destructive: true,
+      })
+      if (!ok) return
+    }
+    const prev = { category: c.category, trashedAt: c.trashedAt }
+    const patch = { category, ...(category === 'SPAM' ? { trashedAt: new Date().toISOString() } : {}) }
+    setConversations(list => list.map(p => p.id === c.id ? { ...p, ...patch } : p))
+    setDetail(d => d?.id === c.id ? { ...d, ...patch } : d)
+    const res = await fetch(`/api/email-inbox/conversations/${c.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category }),
+    }).catch(() => null)
+    if (!res?.ok) { toast.error('Failed to update email'); loadConversations(); return }
+    if (category !== 'SPAM') { toast.success(category ? `Marked as ${EMAIL_CATEGORY_LABEL[category]}` : 'Category cleared'); return }
+    if (c.id === activeId && folder !== 'trash') closeThread()
+    toast.success('Marked as spam — moved to Trash', {
+      action: {
+        label: 'Undo',
+        onClick: async () => {
+          await fetch(`/api/email-inbox/conversations/${c.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: prev.category }) }).catch(() => null)
+          if (!prev.trashedAt) await fetch(`/api/email-inbox/conversations/${c.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: false }) }).catch(() => null)
+          loadConversations()
+        },
+      },
+    })
+  }
+
   function closeThread() {
     if ((window.history.state as { emailThread?: boolean } | null)?.emailThread) window.history.back()
     else { setActiveId(null); setDetail(null) }
@@ -465,7 +504,12 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                       {c.attachmentUrls.length > 2 && <span className="text-[11px] text-muted-foreground">+{c.attachmentUrls.length - 2}</span>}
                     </div>
                   )}
-                  {c.assignedTo && <p className="truncate text-[11px] text-muted-foreground/80 mt-1.5">Owner: {c.assignedTo.name ?? '—'}</p>}
+                  {(c.assignedTo || c.category) && (
+                    <div className="flex items-center gap-1.5 mt-1.5 min-w-0">
+                      {c.category && <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${EMAIL_CATEGORY_COLOR[c.category]}`}>{EMAIL_CATEGORY_LABEL[c.category]}</span>}
+                      {c.assignedTo && <p className="truncate text-[11px] text-muted-foreground/80">Owner: {c.assignedTo.name ?? '—'}</p>}
+                    </div>
+                  )}
                 </div>
               </div>
             )
@@ -601,8 +645,35 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
           </div>
           <div className="flex-1 overflow-y-auto p-4">
             {detail && detail.id === activeId ? (
-              <ChatLeadSection channel="email" conversationId={detail.id} leadId={detail.leadId} assignedToId={detail.assignedTo?.id ?? null}
-                onChanged={() => { loadDetail(detail.id); loadConversations() }} />
+              <div className="space-y-4">
+                {/* What this email is — like the WhatsApp chat triage */}
+                <div className="space-y-2">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">This email is</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EMAIL_CATEGORIES.map(cat => {
+                      const active = detail.category === cat
+                      return (
+                        <button key={cat} type="button" aria-pressed={active}
+                          onClick={() => setCategory(detail, active ? null : cat)}
+                          className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${active
+                            ? `${EMAIL_CATEGORY_COLOR[cat]} border-transparent font-medium`
+                            : cat === 'SPAM' ? 'text-destructive hover:bg-destructive/10' : 'hover:bg-muted'}`}>
+                          {EMAIL_CATEGORY_LABEL[cat]}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {!detail.category && <p className="text-[11px] text-muted-foreground">Not sorted yet. Spam goes straight to Trash.</p>}
+                </div>
+                {detail.category && NO_LEAD_EMAIL_CATEGORIES.includes(detail.category) ? (
+                  <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                    Marked as {EMAIL_CATEGORY_LABEL[detail.category]} — not a customer, so no lead or deal from this email. Pick Lead or Guest above if that’s wrong.
+                  </p>
+                ) : (
+                  <ChatLeadSection channel="email" conversationId={detail.id} leadId={detail.leadId} assignedToId={detail.assignedTo?.id ?? null}
+                    onChanged={() => { loadDetail(detail.id); loadConversations() }} />
+                )}
+              </div>
             ) : (
               <div className="flex justify-center pt-8"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
             )}

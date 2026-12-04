@@ -9,6 +9,7 @@ import { LEAD_ORIGIN_LABEL, LEAD_ORIGIN_COLOR, INQUIRY_FORM_LABEL, classifyLeadO
 import { pairChatInquiries, CONTACT_CHANNEL_LABEL, CONTACT_CHANNEL_COLOR, type LeadContact } from '@/lib/lead-contact-timeline'
 import { AdConsentBadge } from '@/components/shared/AdConsentBadge'
 import { InquiryAttributionDialog, WaMatchBadge, hasAttribution, hasWaBadge, type AttributionInquiry } from '@/components/shared/InquiryAttributionDialog'
+import LeadConversations, { type OpenConversation } from '@/components/leads/LeadConversations'
 
 interface LeadInfo {
   id: string
@@ -53,10 +54,16 @@ const TRIP_TYPE_LABEL: Record<string, string> = { PRIVATE_CHARTER: 'Private Char
 
 /**
  * Read-only popup with everything on a lead — profile, what they're looking for, notes and every
- * form message / chat they sent — opened from the Sales Pipeline deal panel without leaving the board.
+ * form message / chat they sent, plus a read-only preview of every conversation — opened from the Sales
+ * Pipeline deal panel without leaving the board. Replying happens in Chat / Email (`onOpenConversation`).
  * `dealId` makes the trip fields the deal's own (same as the Edit form).
  */
-export default function LeadDetailDialog({ leadId, dealId, onClose }: { leadId: string | null; dealId?: string | null; onClose: () => void }) {
+export default function LeadDetailDialog({ leadId, dealId, onClose, onOpenConversation }: {
+  leadId: string | null
+  dealId?: string | null
+  onClose: () => void
+  onOpenConversation?: OpenConversation
+}) {
   // Each fetch result is tagged with the lead/deal it belongs to, so switching leads never shows stale data
   const key = leadId ? `${leadId}|${dealId ?? ''}` : null
   const [loaded, setLoaded] = useState<{ key: string; lead?: LeadInfo; failed?: boolean; inquiries?: Inquiry[]; contacts?: LeadContact[] } | null>(null)
@@ -118,10 +125,10 @@ export default function LeadDetailDialog({ leadId, dealId, onClose }: { leadId: 
   return (
     <>
       <Dialog open={!!leadId} onOpenChange={v => { if (!v) onClose() }}>
-        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="break-words">{lead?.name ?? 'Lead details'}</DialogTitle>
-            <DialogDescription>Everything this lead told us — profile, what they need and their messages.</DialogDescription>
+            <DialogDescription>Everything about this lead — profile, what they need, their enquiry and the conversation so far. To reply, open the chat.</DialogDescription>
           </DialogHeader>
 
           {failed ? (
@@ -140,7 +147,12 @@ export default function LeadDetailDialog({ leadId, dealId, onClose }: { leadId: 
               )}
 
               <section className="space-y-2">
-                {heading('Messages & forms')}
+                {heading('Conversation')}
+                <LeadConversations leadId={lead.id} onOpen={onOpenConversation} />
+              </section>
+
+              <section className="space-y-2">
+                {heading('Enquiry & first contacts')}
                 {inquiries === null || contacts === null ? (
                   <p className="text-xs text-muted-foreground">Loading…</p>
                 ) : inquiries.length === 0 && contacts.length === 0 ? (

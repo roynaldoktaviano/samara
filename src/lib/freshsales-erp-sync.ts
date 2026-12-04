@@ -211,7 +211,15 @@ async function loadChatContacts(db: PrismaClient) {
   }]))
 }
 
-export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; log?: Log }): Promise<ReconcileResult> {
+/**
+ * `createOnly` (Roy, 4 Dec 2026: "leads yang ada di Freshsales tapi ga ada di ERP … owner pake yang ada
+ * di Freshsales, ga usah round robin, jangan ubah yang udah ada di ERP"): only adds people missing from
+ * the ERP — no lead / guest with that Freshsales id, email or phone, live or deleted — as a Lead with
+ * the Freshsales owner, plus their Freshsales deals. Nothing already in the ERP is updated, linked,
+ * retired or reassigned.
+ */
+export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; createOnly?: boolean; log?: Log }): Promise<ReconcileResult> {
+  const createOnly = !!opts.createOnly
   if (opts.apply) assertFreshsalesConnected()
   const log = opts.log ?? console.log
   const counts: Record<string, number> = {}
@@ -360,6 +368,16 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     if (p) freeCustByPhone.set(p, [...(freeCustByPhone.get(p) ?? []), c])
   }
   const usedLead = new Set<string>(), usedCust = new Set<string>()
+  // createOnly: every email / phone the ERP already knows (any lead, deleted too, and any guest)
+  const knownEmail = new Set<string>(), knownPhone = new Set<string>()
+  if (createOnly) {
+    for (const x of [...leads, ...customers]) {
+      const e = normEmail(x.email), p = normPhone(x.phone)
+      if (e) knownEmail.add(e)
+      if (p) knownPhone.add(p)
+    }
+  }
+  const createdContacts = new Set<string>()
   const pickFree = <T extends { id: string }>(emails: string[], phones: string[], byE: Map<string, T[]>, byP: Map<string, T[]>, used: Set<string>) =>
     [...emails.flatMap(e => byE.get(e) ?? []), ...phones.flatMap(p => byP.get(p) ?? [])].find(x => !used.has(x.id)) ?? null
 
@@ -430,6 +448,16 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
 
     let lead = leadByFs.get(c.id) ?? null
     const chatOnly = !deal && !emails.length && !!chat
+    if (createOnly) {
+      if (lead || custByFs.has(c.id)) continue
+      if (!(deal || emails.length || chat)) continue
+      if (emails.some(e => knownEmail.has(e)) || phones.some(p => knownPhone.has(p)) || (chat?.instagram && liveIg.has(chat.instagram))) {
+        inc('createOnly: already in ERP by email / phone / IG — left alone')
+        continue
+      }
+      createdContacts.add(c.id)
+      emails.forEach(e => knownEmail.add(e)); phones.forEach(p => knownPhone.add(p))
+    }
     if (!lead && (deal || emails.length || chat)) {
       const free = pickFree(emails, phones, freeLeadByEmail, freeLeadByPhone, usedLead)
       if (!free && chatOnly && (phones.some(p => livePhones.has(p)) || (chat?.instagram && liveIg.has(chat.instagram)))) {
@@ -488,7 +516,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
 
   // Old per-deal card leads (pre-Deal model, source FRESHSALES_DEAL) whose deal has a contact:
   // the deal now hangs on that contact's own lead, so the duplicate person row is retired.
-  for (const l of leads) {
+  for (const l of createOnly ? [] : leads) {
     if (l.source !== DEAL_CARD_SOURCE || l.deletedAt) continue
     if (l.freshsalesDealId && !dealHolder.has(l.freshsalesDealId) && deals.some(d => d.id === l.freshsalesDealId)) continue // contactless: keeps its stub
     leadUpdates.set(l.id, { ...(leadUpdates.get(l.id) ?? {}), deletedAt: now })
@@ -663,6 +691,8 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
 
   for (const d of deals) {
     const holder = dealHolder.get(d.id) ?? null
+    // createOnly: only the deals of people created this run
+    if (createOnly && (!holder || !createdContacts.has(holder) || dealByFs.has(d.id))) continue
     const lead = holder ? leadOfContact.get(holder) ?? null : stubByDeal.get(d.id) ?? null
     const contactOwner = holder ? contactOwnerOf.get(holder) : null
     const want = desired(d, lead?.id ?? null, contactOwner)
@@ -710,7 +740,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     inc('deal: created')
   }
   // Deals whose Freshsales deal is gone, or is not a guest deal (moved to Old Pipeline / Agent Outreach)
-  for (const d of erpDeals) {
+  for (const d of createOnly ? [] : erpDeals) {
     if (!d.freshsalesDealId || d.deletedAt || eligibleIds.has(d.freshsalesDealId)) continue
     dealUpdates.push({ id: d.id, data: { deletedAt: now } })
     changes.push({ kind: 'deal', action: 'retire', id: d.id, fsContactId: '', name: d.freshsalesDealId, fields: { deletedAt: [null, now] } })
@@ -735,6 +765,16 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     const chunk = dealUpdates.slice(i, i + 100)
     await retryDb(db, () => db.$transaction([asFreshsales(), ...chunk.map(u => db.deal.update({ where: { id: u.id }, data: u.data, select: { id: true } }))]))
     if (i % 2000 === 0 && i) log(`  deals updated ${i}/${dealUpdates.length}`)
+  }
+  if (createOnly) {
+    await linkContacts(db)
+    const newDealIds = dealCreates.map(d => d.freshsalesDealId).filter((x): x is string => !!x)
+    const made = await retryDb(db, () => db.deal.findMany({ where: { freshsalesDealId: { in: newDealIds } }, select: { id: true } }))
+    for (let i = 0; i < made.length; i += 50) {
+      await retryDb(db, () => refreshDealAttribution(db, made.slice(i, i + 50).map(d => d.id))).catch(e => log(`  deal attribution failed: ${e}`))
+    }
+    log('reconcile (create-only): written')
+    return { counts, changes }
   }
   if (ownerHandoffs.length) inc('fresh enquiry handed to its Freshsales owner (notified)', await notifyOwnerHandoffs(db, ownerHandoffs, log))
   inc('stage history rows imported from Freshsales timeline', await importFreshsalesStageHistory(db))

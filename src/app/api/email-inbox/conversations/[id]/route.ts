@@ -7,6 +7,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 import { emailConversationScope } from '@/lib/email-inbox'
 import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
 import { canMarkChatRead } from '@/lib/chat-read'
+import { isEmailCategory } from '@/lib/email-category'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -26,7 +27,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 // No body = mark as read; { starred: boolean } = star/unstar; { archived: boolean } = archive /
-// move back to Inbox; { trashed: boolean } = delete (to Trash) / restore.
+// move back to Inbox; { trashed: boolean } = delete (to Trash) / restore; { category } = what the
+// thread is (src/lib/email-category.ts, null = not sorted) — SPAM also moves it to Trash.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
   const role = chatRole((session?.user as { role?: string })?.role)
@@ -38,11 +40,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const starring = typeof body?.starred === 'boolean'
   const archiving = typeof body?.archived === 'boolean'
   const trashing = typeof body?.trashed === 'boolean'
+  const categorizing = body != null && typeof body === 'object' && 'category' in body
+  if (categorizing && body.category !== null && !isEmailCategory(body.category)) return NextResponse.json({ error: 'Invalid category' }, { status: 400 })
   const existing = await db.emailInboxConversation.findFirst({ where: { id, ...emailConversationScope(role, session.user.id) }, select: { assignedToId: true } })
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   // Only the rep holding the thread marks it read — an admin opening it leaves it unread (src/lib/chat-read.ts).
   const now = new Date()
-  const data = starring ? { starred: body.starred }
+  const data = categorizing ? { category: body.category as string | null, ...(body.category === 'SPAM' ? { trashedAt: now } : {}) }
+    : starring ? { starred: body.starred }
     : archiving ? { archivedAt: body.archived ? now : null }
     // Restoring from Trash lands where it was (still archived if it had been archived)
     : trashing ? { trashedAt: body.trashed ? now : null }

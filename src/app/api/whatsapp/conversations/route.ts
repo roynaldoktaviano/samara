@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
   // `?unread=1` — just the unread rows' counts, for the sidebar badge (refetched on every
   // realtime 'chat' event, so it shouldn't drag the whole list along).
   if (req.nextUrl.searchParams.get('unread')) {
-    return NextResponse.json(await db.whatsappConversation.findMany({ where: { ...scope, unreadCount: { gt: 0 } }, select: { id: true, unreadCount: true } }))
+    // Spam chats are hidden from the inbox — they don't count toward the badge either
+    return NextResponse.json(await db.whatsappConversation.findMany({ where: { ...scope, unreadCount: { gt: 0 }, category: { not: 'SPAM' } }, select: { id: true, unreadCount: true } }))
   }
   const conversations = await db.whatsappConversation.findMany({
     where: scope,

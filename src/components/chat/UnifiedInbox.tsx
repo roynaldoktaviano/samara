@@ -63,7 +63,7 @@ const BRAND_TAB_ICON: Record<WhatsappBrand, typeof MessageCircle> = {
   SAMARA: Sailboat, MISCHIEF: Ship, OTIUM: Anchor, SILOINA: Sailboat,
 }
 
-const VIEW_LABELS: Record<InboxView, string> = { all: 'All', unread: 'Unread', waiting: 'Needs reply' }
+const VIEW_LABELS: Record<InboxView, string> = { all: 'All', unread: 'Unread', waiting: 'Needs reply', spam: 'Spam' }
 // "Needs reply" relies on reply timestamps only WhatsApp tracks — hidden for Instagram/Messenger-only views.
 const waitingSupported = (p: ChatPlatform) => p === 'whatsapp'
 
@@ -251,7 +251,7 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
                 const Icon = p.icon
                 const active = !historyMode && platformFilter === p.value
                 return (
-                  <button key={p.value} type="button" aria-pressed={active} onClick={() => { setHistoryMode(false); setPlatformFilter(p.value); if (!waitingSupported(p.value) && view === 'waiting') setView('all') }}
+                  <button key={p.value} type="button" aria-pressed={active} onClick={() => { setHistoryMode(false); setPlatformFilter(p.value); if (!waitingSupported(p.value) && (view === 'waiting' || view === 'spam')) setView('all') }}
                     title={p.label} aria-label={p.label}
                     className={cn('relative h-7 inline-flex items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors',
                       active ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:bg-muted')}>
@@ -304,7 +304,8 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
               className="pl-9 md:pl-8 h-10 md:h-9 rounded-full md:rounded-md bg-muted md:bg-transparent border-0 md:border" />
           </div>
           <div role="group" aria-label="Filter chats" className="flex gap-2 md:gap-1 overflow-x-auto [scrollbar-width:none]">
-            {(Object.keys(VIEW_LABELS) as InboxView[]).filter(v => v !== 'waiting' || waitingSupported(platformFilter)).map(v => (
+            {/* Needs reply + Spam are WhatsApp-only (Spam = chats marked Spam, hidden everywhere else) */}
+            {(Object.keys(VIEW_LABELS) as InboxView[]).filter(v => (v !== 'waiting' && v !== 'spam') || waitingSupported(platformFilter)).map(v => (
               <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
                 className={cn('shrink-0 md:flex-1 h-8 md:h-7 px-4 md:px-0 rounded-full md:rounded-md text-[13px] md:text-[11px] font-medium md:border transition-colors',
                   view === v

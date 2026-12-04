@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
     ? await db.user.findMany({ where: { OR: toAddrs.map(a => ({ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } })) }, select: { id: true, email: true } })
     : []
   const rep = matchRepUserForRecipients(toAddrs, candidates, sharedFrom, sharedReplyTo)
-  const senderThreads = await db.emailInboxConversation.findMany({ where: { fromEmail }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, assignedToId: true } })
+  const senderThreads = await db.emailInboxConversation.findMany({ where: { fromEmail }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, assignedToId: true, category: true } })
   const owned = senderThreads.filter(t => t.assignedToId)
   const ownerId: string | null = rep?.id ?? (owned.length === 1 ? owned[0].assignedToId : null)
   const existing = senderThreads.find(t => t.assignedToId === ownerId) ?? null
@@ -133,7 +133,9 @@ export async function POST(request: NextRequest) {
   const newlyAssigned = !!ownerId && !existing
 
   const preview = text || '📎 Attachment'
-  const bump = { fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: preview, unreadCount: { increment: 1 }, archivedAt: null, trashedAt: null }
+  // A thread marked Spam stays in Trash (saved, but no un-trash and no notification)
+  const spam = existing?.category === 'SPAM'
+  const bump = { fromName: sender.name ?? undefined, lastMessageAt: new Date(), lastMessagePreview: preview, unreadCount: { increment: 1 }, ...(spam ? {} : { archivedAt: null, trashedAt: null }) }
   const conversation = existing
     ? await db.emailInboxConversation.update({ where: { id: existing.id }, data: bump })
     : await db.emailInboxConversation.create({
@@ -168,7 +170,8 @@ export async function POST(request: NextRequest) {
   const who = sender.name ?? fromEmail
   const title = newlyAssigned ? `New email: ${who}` : `Email from ${who}`
   const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')
-  const recipients = ownerId
+  const recipients = spam ? []
+    : ownerId
     ? [ownerId]
     : !existing ? (await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).catch(() => [])).map(u => u.id) : []
   for (const userId of recipients) sendPushToUser(db, userId, { title, body: notifBody, url: chatPushUrl('email', conversation.id) }).catch(() => {})

@@ -365,7 +365,9 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           const assignedToId = chatLeadJustLinked
             ? ((await db.whatsappConversation.findUnique({ where: { id: conversation.id }, select: { assignedToId: true } }).catch(() => null)) ?? conversation).assignedToId
             : conversation.assignedToId
-          if (assignedToId && isViewing(tenant.id, assignedToId, conversation.id)) {
+          if (existing?.category === 'SPAM') {
+            // Marked Spam — the message is kept (Chat › Spam) but nobody is notified
+          } else if (assignedToId && isViewing(tenant.id, assignedToId, conversation.id)) {
             // The rep has this chat open right now — the message just appears in their thread
             // (the 'chat' event above), so a bell/push on top of it would only be noise.
           } else if (assignedToId) {

@@ -12,14 +12,26 @@ import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/w
 
 function label(s: string) { return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) }
 
+// "This chat is" chips at the top of the panel (same as the Email Inbox lead panel)
+const CATEGORY_CHIPS: { value: Exclude<WhatsappChatCategory, 'UNSORTED'>; label: string; color: string }[] = [
+  { value: 'SALES', label: 'Sales lead', color: 'bg-success/10 text-success' },
+  { value: 'GUEST', label: 'Guest (booked)', color: 'bg-info/10 text-info' },
+  { value: 'VENDOR', label: 'Vendor / Agent', color: 'bg-warning/10 text-warning' },
+  { value: 'SPAM', label: 'Spam', color: 'bg-destructive/10 text-destructive' },
+]
+
 /**
  * Context column beside a WhatsApp thread — the linked Lead, editable in place with its pipeline
  * stage (src/components/chat/ChatLeadSection.tsx), past bookings (matched by phone to a
  * Customer) and the same number's chats on our other brands.
  * Data: GET /api/whatsapp/conversations/[id]/contact.
  */
-export default function WhatsappContactPanel({ conversationId, leadId, assignedToId, noLeadCategory = null, onLeadChanged, onClose, onOpenBooking, onOpenChat }: {
+export default function WhatsappContactPanel({ conversationId, leadId, assignedToId, noLeadCategory = null, category = null, categorizing = false, onSetCategory, onLeadChanged, onClose, onOpenBooking, onOpenChat }: {
   conversationId: string
+  // The chat's triage category + setter (WhatsAppThread — Spam confirms first)
+  category?: WhatsappChatCategory | null
+  categorizing?: boolean
+  onSetCategory?: (category: WhatsappChatCategory) => void
   // Chat triaged Spam / Vendor — no lead, no deal: the whole panel is switched off.
   noLeadCategory?: WhatsappChatCategory | null
   // Reloads when the chat gets (re)linked to a Lead, e.g. after categorising it as Sales.
@@ -49,6 +61,26 @@ export default function WhatsappContactPanel({ conversationId, leadId, assignedT
         <p className="text-sm font-semibold">Lead &amp; contact</p>
         <Button variant="ghost" size="icon" onClick={onClose} className="size-8 -mr-2 text-muted-foreground hover:text-foreground" title="Hide panel" aria-label="Hide panel"><X className="h-4 w-4" /></Button>
       </div>
+      {category && onSetCategory && (
+        <div className="px-4 pt-4 space-y-2 shrink-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">This chat is</p>
+          <div className="flex flex-wrap gap-1.5">
+            {CATEGORY_CHIPS.map(c => {
+              const active = category === c.value
+              return (
+                <button key={c.value} type="button" aria-pressed={active} disabled={categorizing || active}
+                  onClick={() => onSetCategory(c.value)}
+                  className={`rounded-full border px-2.5 py-1 text-xs transition-colors disabled:cursor-default ${active
+                    ? `${c.color} border-transparent font-medium`
+                    : c.value === 'SPAM' ? 'text-destructive hover:bg-destructive/10' : 'hover:bg-muted'}`}>
+                  {c.label}
+                </button>
+              )
+            })}
+          </div>
+          {category === 'UNSORTED' && <p className="text-[11px] text-warning">Not sorted yet. Spam moves the chat to Chat › Spam.</p>}
+        </div>
+      )}
       {noLeadCategory ? (
         <div className="flex-1 p-4">
           <div className="rounded-md border border-dashed bg-muted/40 p-4 text-center space-y-2">

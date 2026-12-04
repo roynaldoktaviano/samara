@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import { formatDate } from '@/lib/format'
 import WhatsappContactPanel from '@/components/whatsapp/WhatsappContactPanel'
+import { useConfirm } from '@/components/ui/confirm-dialog'
 import { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
 import { chatDisplayName } from '@/lib/chat-display-name'
 import { missingTemplateParams, renderWhatsappTemplateBody } from '@/lib/whatsapp-templates'
@@ -161,6 +162,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
   const isAdmin = role === 'ADMIN'
   const [assigning, setAssigning] = useState(false)
   const [categorizing, setCategorizing] = useState(false)
+  const confirm = useConfirm()
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<PendingMessage[]>([])
@@ -393,7 +395,19 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
   }
 
   // Triage for the WhatsApp Pipeline — SALES creates/links this chat's Lead server-side.
-  async function setCategory(category: WhatsappChatCategory) {
+  // Spam asks first: the chat leaves the inbox for Chat › Spam and stops notifying (Undo restores it).
+  async function setCategory(category: WhatsappChatCategory, opts: { undo?: boolean } = {}) {
+    const prev = detail?.category
+    if (category === prev) return
+    if (category === 'SPAM' && !opts.undo) {
+      const ok = await confirm({
+        title: 'Mark as spam?',
+        description: `This chat with ${contactLabel} moves out of the inbox into Chat › Spam, its lead and open deal are removed, and new messages from this number won't notify anyone. You can restore it from Spam.`,
+        confirmLabel: 'Mark as spam',
+        destructive: true,
+      })
+      if (!ok) return
+    }
     setCategorizing(true)
     try {
       const res = await fetch(`/api/whatsapp/conversations/${conversationId}/category`, {
@@ -403,6 +417,12 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
       if (!res.ok) { toast.error(data?.error ?? 'Failed to change category'); return }
       await loadDetail()
       onConversationUpdate()
+      if (opts.undo) return
+      if (category === 'SPAM' && prev) {
+        toast.success('Marked as spam — moved to Chat › Spam', { action: { label: 'Undo', onClick: () => setCategory(prev, { undo: true }) } })
+      } else {
+        toast.success(`Marked as ${WHATSAPP_CHAT_CATEGORY_LABEL[category]}`)
+      }
     } finally {
       setCategorizing(false)
     }
@@ -751,6 +771,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     </div>
     {panelOpen && (
       <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId} noLeadCategory={detail && isNoLeadChatCategory(detail.category) ? detail.category : null}
+        category={detail?.category ?? null} categorizing={categorizing} onSetCategory={c => setCategory(c)}
         onLeadChanged={() => { loadDetail(); onConversationUpdate() }}
         onClose={() => togglePanel(false)} onOpenBooking={onOpenBooking} onOpenChat={onOpenChat} />
     )}
