@@ -336,6 +336,29 @@ export default function Home() {
   useEffect(() => {
     localStorage.setItem('lastView', currentView)
   }, [currentView])
+  // Browser / phone Back button: views aren't URL routes, so without this every switch
+  // stayed on one history entry and Back left the ERP entirely. Each view change pushes an
+  // entry tagged with the view (same URL — Next's patched pushState keeps its own internals
+  // in the state), and popstate restores that view. After a popstate the entry already
+  // matches the view, so the effect below doesn't push it again.
+  const historyInitRef = useRef(false)
+  useEffect(() => {
+    if (!historyInitRef.current) {
+      historyInitRef.current = true
+      window.history.replaceState({ ...window.history.state, erpView: currentView }, '')
+      return
+    }
+    if (window.history.state?.erpView === currentView) return
+    window.history.pushState({ erpView: currentView }, '')
+  }, [currentView])
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      const view = e.state?.erpView as View | undefined
+      if (view) setCurrentView(view)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
   // Set when an email row is clicked in the "All Chats" unified inbox — WhatsApp/Instagram
   // open inline in that same screen, but Email is still its own separate page (deliberately
   // not chat-bubble UI), so this tells it which conversation to auto-open once it mounts.
