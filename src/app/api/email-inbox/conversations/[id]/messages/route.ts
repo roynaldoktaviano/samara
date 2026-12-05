@@ -26,6 +26,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const conversation = await db.emailInboxConversation.findFirst({ where: { id, ...emailConversationScope(role, session.user.id) } })
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+  // The reply is going out — its saved draft on this thread is done with
+  await db.emailDraft.deleteMany({ where: { userId: session.user.id, conversationId: id } }).catch(() => {})
+
   const message = await db.emailInboxMessage.create({
     data: {
       conversationId: id,

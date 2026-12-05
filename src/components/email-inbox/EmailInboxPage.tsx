@@ -8,7 +8,7 @@ import { chatRole } from '@/lib/role-utils'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Inbox,
-  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Plus, PanelRight, Archive, ArchiveRestore, Undo2,
+  Reply, Forward, Trash2, ChevronLeft, ChevronRight, Plus, PanelRight, Archive, ArchiveRestore, Undo2, Save,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -21,6 +21,7 @@ import EmailComposer, { SignaturePreview, EMAIL_BODY_CLASSES, type ComposerValue
 import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments, DropOverlay } from './attachments'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
 import { useConfirm } from '@/components/ui/confirm-dialog'
+import { DraftSaver, draftStatusLabel, type DraftStatus } from './draft-saver'
 import { EMAIL_CATEGORIES, EMAIL_CATEGORY_COLOR, EMAIL_CATEGORY_LABEL, NO_LEAD_EMAIL_CATEGORIES, type EmailCategory } from '@/lib/email-category'
 
 const ACCENT = 'var(--info)'
@@ -61,8 +62,23 @@ interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 
   messages: Message[]
   // Lead with the sender's address (src/lib/email-inbox-lead.ts), edited in the panel beside the thread
   leadId: string | null
+  // The signed-in user's own saved reply on this thread (reopened in the reply box)
+  draft: { id: string; bodyHtml: string | null; attachmentUrls: string[] } | null
 }
-type Folder = 'inbox' | 'unread' | 'starred' | 'sent' | 'archived' | 'trash'
+/** A saved draft (always the signed-in user's own) — a reply on a thread, or a new message / forward. */
+interface DraftRow {
+  id: string
+  conversationId: string | null
+  toEmail: string | null
+  toName: string | null
+  subject: string | null
+  bodyHtml: string | null
+  bodyText: string | null
+  attachmentUrls: string[]
+  updatedAt: string
+  conversation: { id: string; subject: string; fromEmail: string; fromName: string | null; unreadCount: number; assignedToId: string | null } | null
+}
+type Folder = 'inbox' | 'unread' | 'starred' | 'sent' | 'drafts' | 'archived' | 'trash'
 type Sort = 'newest' | 'oldest'
 
 // Views over the same thread list, Gmail-style: Inbox = threads the contact has written in (an
@@ -73,6 +89,7 @@ const FOLDERS: { key: Folder; label: string }[] = [
   { key: 'unread', label: 'Unread' },
   { key: 'starred', label: 'Starred' },
   { key: 'sent', label: 'Sent' },
+  { key: 'drafts', label: 'Drafts' },
   { key: 'archived', label: 'Archived' },
   { key: 'trash', label: 'Trash' },
 ]
@@ -85,6 +102,7 @@ function inFolder(c: Pick<ConversationSummary, 'unreadCount' | 'starred' | 'hasR
     case 'starred': return c.starred
     case 'sent': return c.hasReply
     case 'archived': return !!c.archivedAt
+    case 'drafts': return false // drafts are listed from their own rows, not the thread list
   }
 }
 
@@ -199,12 +217,29 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
       .then((users: { id: string; name: string | null; email: string; role: string }[]) => setSalesUsers(users.filter(u => u.role === 'SALES')))
       .catch(() => {})
   }, [isAdmin])
+  // Drafts: auto-saved while typing (draft-saver.ts) and listed under the Drafts folder.
+  const [drafts, setDrafts] = useState<DraftRow[]>([])
+  const loadDrafts = useCallback(async () => {
+    const res = await fetch('/api/email-inbox/drafts').catch(() => null)
+    if (res?.ok) setDrafts(await res.json())
+  }, [])
+  useEffect(() => { loadDrafts() }, [loadDrafts])
+  // The reply box's saver belongs to the open thread; replaced (after a final save) on switching.
+  const replySaver = useRef<DraftSaver | null>(null)
+  const [replyDraftStatus, setReplyDraftStatus] = useState<DraftStatus>('idle')
+  // What the reply box opens with — the saved draft, or empty
+  const [replyInitialHtml, setReplyInitialHtml] = useState('')
+  // Reply content as the editor last loaded it; only changes after that are saved. Null until the
+  // (re)mounted editor reports its content.
+  const replyBaseline = useRef<{ html: string; att: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const replyFiles = useAttachmentUploads(`email-inbox/${activeId ?? 'compose'}`)
   const pendingAttachments = replyFiles.urls
   const setPendingAttachments = replyFiles.setUrls
   const uploading = replyFiles.uploading > 0
+  const replyAttRef = useRef(pendingAttachments)
+  replyAttRef.current = pendingAttachments
   // Files dropped anywhere on the open thread go into the reply (opening it if needed)
   const threadDrop = useFileDrop(files => { setReplyOpen(true); replyFiles.upload(files) }, !activeId)
 
@@ -217,11 +252,12 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   // A refresh for a thread the rep has since navigated away from must not land on screen.
   const activeIdRef = useRef<string | null>(null)
   activeIdRef.current = activeId
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (id: string): Promise<ConversationDetail | null> => {
     const res = await fetch(`/api/email-inbox/conversations/${id}`)
-    if (!res.ok) return
+    if (!res.ok) return null
     const data = await res.json()
     if (activeIdRef.current === id) setDetail(data)
+    return data
   }, [])
 
   useEffect(() => { loadConversations() }, [loadConversations])
@@ -284,12 +320,29 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
 
   async function openConversation(c: Pick<ConversationSummary, 'id' | 'unreadCount'> & { assignedTo?: ConversationSummary['assignedTo'] }) {
     if (isMobile() && !activeId) window.history.pushState({ emailThread: true }, '')
-    if (c.id !== activeId) { setExpanded(new Set()); setReplyOpen(false); replyFiles.reset() }
+    const switching = c.id !== activeId || !replySaver.current
+    const prevSaver = replySaver.current
+    if (switching) {
+      setExpanded(new Set()); setReplyOpen(false); replyFiles.reset(); setReplyInitialHtml(''); setReplyDraftStatus('idle')
+      replySaver.current = null
+    }
     setActiveId(c.id)
     activeIdRef.current = c.id
     setDetailLoading(true)
     setDetail(null)
-    await loadDetail(c.id)
+    // Finish saving the reply typed on the previous thread first, so coming back shows it
+    if (switching) await prevSaver?.flush()
+    const data = await loadDetail(c.id)
+    if (switching && activeIdRef.current === c.id) {
+      replySaver.current = new DraftSaver(data?.draft?.id ?? null, setReplyDraftStatus, loadDrafts)
+      if (data?.draft) {
+        // Pick the saved reply back up where it was left
+        setReplyInitialHtml(data.draft.bodyHtml ?? '')
+        replyFiles.setUrls(data.draft.attachmentUrls)
+        setReplyDraftStatus('saved')
+        setReplyOpen(true)
+      }
+    }
     setDetailLoading(false)
     // Only the rep holding the thread marks it read — an admin opening it leaves it unread (src/lib/chat-read.ts).
     if (c.unreadCount > 0 && canMarkChatRead(c.assignedTo?.id, session?.user?.id)) {
@@ -339,8 +392,15 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     setSending(true)
     const { text, html, isEmpty } = draft
     const attachments = pendingAttachments
-    setDraftKey(k => k + 1); replyFiles.reset()
+    // No auto-save may land after this — the server deletes the thread's draft as it sends
+    const saver = replySaver.current
+    const pendingSave = saver?.cancel()
+    replyBaseline.current = null
+    setReplyInitialHtml(''); setDraftKey(k => k + 1); replyFiles.reset()
     try {
+      await pendingSave
+      if (saver) saver.id = null
+      setReplyDraftStatus('idle')
       const res = await fetch(`/api/email-inbox/conversations/${activeId}/messages`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ body: text, html: isEmpty ? '' : html, attachmentUrls: attachments }),
@@ -349,14 +409,74 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
       if (data?.message) setDetail(prev => prev ? { ...prev, messages: [...prev.messages, data.message] } : prev)
       if (data?.providerError) toast.error(`Failed to send: ${data.providerError}`)
       else setReplyOpen(false)
-      await loadConversations()
+      await Promise.all([loadConversations(), loadDrafts()])
     } finally { setSending(false) }
   }
 
   function discardReply() {
+    const hadDraft = !!replySaver.current?.id || replySaver.current?.hasPending
+    void replySaver.current?.discard()
+    replyBaseline.current = null
+    setReplyInitialHtml('')
     setDraftKey(k => k + 1)
     replyFiles.reset()
     setReplyOpen(false)
+    setReplyDraftStatus('idle')
+    if (hadDraft) toast.success('Draft discarded')
+  }
+
+  /** "Save draft" — store the reply now and fold the box away; Reply picks it back up. */
+  async function saveReplyDraft() {
+    const saver = replySaver.current
+    if (!saver || !activeId) return
+    const blank = draft.isEmpty && pendingAttachments.length === 0
+    saver.schedule({ conversationId: activeId, html: draft.isEmpty ? '' : draft.html, text: draft.text, attachmentUrls: pendingAttachments })
+    await saver.flush()
+    setReplyInitialHtml(blank ? '' : draft.html)
+    setReplyOpen(false)
+    if (!blank) toast.success('Draft saved')
+  }
+
+  // Auto-save the reply as it's typed (only real edits — not the content it was opened with)
+  const replyMounted = replyOpen && !!activeId && !!detail && !detailLoading
+  useEffect(() => { if (!replyMounted) replyBaseline.current = null }, [replyMounted])
+  function onReplyChange(v: ComposerValue) {
+    if (replyBaseline.current === null) replyBaseline.current = { html: v.html, att: replyAttRef.current.join('\n') }
+    setDraft(v)
+  }
+  useEffect(() => {
+    const b = replyBaseline.current
+    if (!b || !activeId || !replySaver.current) return
+    const att = pendingAttachments.join('\n')
+    if (b.html === draft.html && b.att === att) return
+    replyBaseline.current = { html: draft.html, att }
+    replySaver.current.schedule({ conversationId: activeId, html: draft.isEmpty ? '' : draft.html, text: draft.text, attachmentUrls: pendingAttachments })
+  }, [draft, pendingAttachments])
+  // Leaving the page or closing the tab mid-reply still keeps it
+  useEffect(() => {
+    const save = () => { void replySaver.current?.flush() }
+    window.addEventListener('pagehide', save)
+    return () => { window.removeEventListener('pagehide', save); save() }
+  }, [])
+
+  function openDraft(d: DraftRow) {
+    if (d.conversation) {
+      if (d.conversation.id === activeId) { setReplyOpen(true); return }
+      openConversation({ id: d.conversation.id, unreadCount: d.conversation.unreadCount, assignedTo: d.conversation.assignedToId ? { id: d.conversation.assignedToId, name: null } : null })
+      return
+    }
+    setCompose(prev => ({
+      open: true, key: prev.key + 1,
+      initial: { kind: 'draft', draftId: d.id, to: d.toEmail ?? '', name: d.toName ?? '', subject: d.subject ?? '', html: d.bodyHtml ?? '', attachmentUrls: d.attachmentUrls.filter(isHttpUrl) },
+    }))
+  }
+
+  async function deleteDraft(d: DraftRow) {
+    if (d.conversationId && d.conversationId === activeId) { discardReply(); return }
+    setDrafts(prev => prev.filter(x => x.id !== d.id))
+    const res = await fetch(`/api/email-inbox/drafts/${d.id}`, { method: 'DELETE' }).catch(() => null)
+    if (!res?.ok) { toast.error('Failed to discard draft'); loadDrafts(); return }
+    toast.success('Draft discarded')
   }
 
   function openCompose() {
@@ -397,6 +517,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   }
 
   function closeThread() {
+    void replySaver.current?.flush()
     if ((window.history.state as { emailThread?: boolean } | null)?.emailThread) window.history.back()
     else { setActiveId(null); setDetail(null) }
   }
@@ -414,7 +535,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
       bodyHtml
     setCompose(prev => ({
       open: true, key: prev.key + 1,
-      initial: { subject: /^fwd?:/i.test(d.subject) ? d.subject : `Fwd: ${d.subject}`, html, attachmentUrls: last.attachmentUrls.filter(isHttpUrl) },
+      initial: { kind: 'forward', subject: /^fwd?:/i.test(d.subject) ? d.subject : `Fwd: ${d.subject}`, html, attachmentUrls: last.attachmentUrls.filter(isHttpUrl) },
     }))
   }
 
@@ -442,6 +563,10 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   if (sort === 'oldest') filtered.reverse() // API returns newest first
   const unreadTotal = owned.filter(c => c.unreadCount > 0 && !c.trashedAt).length
   const folderCounts = Object.fromEntries(FOLDERS.map(f => [f.key, owned.filter(c => inFolder(c, f.key)).length])) as Record<Folder, number>
+  folderCounts.drafts = drafts.length
+  const draftThreadIds = new Set(drafts.map(d => d.conversationId).filter(Boolean))
+  const filteredDrafts = drafts.filter(d => !q || [d.toEmail, d.toName, d.subject, d.bodyText, d.conversation?.fromEmail, d.conversation?.fromName, d.conversation?.subject]
+    .some(v => (v ?? '').toLowerCase().includes(q)))
   const folderLabel = FOLDERS.find(f => f.key === folder)!.label
   const activeIndex = filtered.findIndex(c => c.id === activeId)
 
@@ -453,7 +578,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
         <div className="px-4 md:px-5 pt-4 md:pt-5 pb-3 space-y-3">
           <div>
             <h2 className="text-2xl md:text-lg font-bold md:font-semibold tracking-tight md:tracking-normal leading-tight">{folderLabel}</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">{filtered.length} Messages • {unreadTotal} Unread</p>
+            <p className="text-xs text-muted-foreground mt-0.5">{folder === 'drafts' ? `${filteredDrafts.length} Drafts` : `${filtered.length} Messages • ${unreadTotal} Unread`}</p>
           </div>
           <div className="flex gap-2">
             <div className="relative flex-1 min-w-0">
@@ -504,6 +629,47 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
             <div className="p-5 space-y-5">{[...Array(6)].map((_, i) => (
               <div key={i} className="space-y-2"><div className="h-3 w-3/4 rounded bg-muted animate-pulse" /><div className="h-3 w-1/3 rounded bg-muted animate-pulse" /><div className="h-3 w-full rounded bg-muted animate-pulse" /></div>
             ))}</div>
+          ) : folder === 'drafts' ? (
+            filteredDrafts.length === 0 ? (
+              <div className="p-10 text-center text-sm text-muted-foreground">
+                <Pencil className="h-10 w-10 mx-auto mb-3 opacity-30" />
+                {q ? 'No matches' : 'No drafts — replies and new emails you haven’t sent are saved here automatically.'}
+              </div>
+            ) : filteredDrafts.map(d => {
+              const reply = d.conversation
+              const who = reply ? (reply.fromName || reply.fromEmail) : (d.toName || d.toEmail || '(no recipient)')
+              const subject = reply ? (/^re:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`) : (d.subject || '(no subject)')
+              const active = !!reply && reply.id === activeId
+              return (
+                <div key={d.id} role="button" tabIndex={0} onClick={() => openDraft(d)}
+                  onKeyDown={e => { if (e.key === 'Enter') openDraft(d) }}
+                  className={`group relative px-4 md:px-5 py-3.5 md:py-4 border-b cursor-pointer transition-colors ${active ? 'bg-info/5' : 'hover:bg-muted/50 active:bg-muted/60'}`}>
+                  {active && <span className="absolute left-0 inset-y-0 w-[3px]" style={{ backgroundColor: ACCENT }} />}
+                  <div className="flex items-center gap-2">
+                    <p className="flex-1 truncate text-sm font-medium text-foreground/80">{subject}</p>
+                    <span className="text-[11px] text-muted-foreground shrink-0">{fmtListTime(d.updatedAt)}</span>
+                  </div>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <p className="flex-1 truncate text-[13px] text-foreground/80">
+                      <span className="mr-1.5 text-[11px] font-medium text-destructive">Draft</span>
+                      {reply ? 'Reply to ' : 'To '}{who}
+                    </p>
+                    <button type="button" title="Discard draft" aria-label="Discard draft"
+                      onKeyDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); deleteDraft(d) }}
+                      className="shrink-0 text-muted-foreground/60 hover:text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2 break-words">{d.bodyText || '—'}</p>
+                  {d.attachmentUrls.length > 0 && (
+                    <div className="flex items-center gap-1.5 mt-2.5">
+                      {d.attachmentUrls.filter(isHttpUrl).slice(0, 2).map((url, i) => <AttachmentChip key={i} url={url} />)}
+                      {d.attachmentUrls.length > 2 && <span className="text-[11px] text-muted-foreground">+{d.attachmentUrls.length - 2}</span>}
+                    </div>
+                  )}
+                </div>
+              )
+            })
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-sm text-muted-foreground">
               <Inbox className="h-10 w-10 mx-auto mb-3 opacity-30" />
@@ -528,6 +694,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                 <div className="pl-3.5">
                   <div className="flex items-center gap-2 mt-1.5">
                     <p className="flex-1 truncate text-[13px] text-foreground/80">
+                      {draftThreadIds.has(c.id) && <span className="mr-1.5 text-[11px] font-medium text-destructive">Draft</span>}
                       {c.fromName || c.fromEmail}
                       {c.messageCount > 1 && <span className="ml-1.5 text-[11px] text-muted-foreground">({c.messageCount})</span>}
                     </p>
@@ -633,7 +800,8 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                         </div>
                         <EmailComposer
                           placeholder=""
-                          onChange={setDraft}
+                          initialHtml={replyInitialHtml}
+                          onChange={onReplyChange}
                           onSubmit={() => sendReplyRef.current()}
                           resetKey={`${activeId}-${draftKey}`}
                           minHeight={320}
@@ -653,7 +821,11 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                           <Button type="button" variant="ghost" size="icon" onClick={() => fileInputRef.current?.click()} title="Attach files (or drag & drop)" aria-label="Attach files" className={`ml-2 ${iconBtn}`}>
                             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
                           </Button>
-                          <Button type="button" variant="ghost" size="icon" onClick={discardReply} title="Discard draft" aria-label="Discard draft" className={`ml-auto ${iconBtn}`}>
+                          <span className="ml-auto mr-1 text-[11px] text-muted-foreground" aria-live="polite">{draftStatusLabel(replyDraftStatus)}</span>
+                          <Button type="button" variant="ghost" size="icon" onClick={saveReplyDraft} title="Save draft and close" aria-label="Save draft" className={iconBtn}>
+                            <Save className="h-4 w-4" />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon" onClick={discardReply} title="Discard draft" aria-label="Discard draft" className={iconBtn}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -662,7 +834,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                   ) : (
                     <div className="flex flex-wrap items-center gap-3 px-4 md:pl-[80px] md:pr-6 py-5">
                       <Button type="button" variant="outline" onClick={() => setReplyOpen(true)} className="h-10 px-5 has-[>svg]:px-5 rounded-lg text-foreground/80">
-                        <Reply className="h-4 w-4" /> Reply
+                        <Reply className="h-4 w-4" /> {draftThreadIds.has(detail.id) ? 'Continue draft' : 'Reply'}
                       </Button>
                       <Button type="button" variant="outline" onClick={() => openForward(detail)} className="h-10 px-5 has-[>svg]:px-5 rounded-lg text-foreground/80">
                         <Forward className="h-4 w-4" /> Forward
@@ -725,6 +897,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
 
       <ComposeDialog open={compose.open} resetKey={compose.key} initial={compose.initial}
         onOpenChange={open => setCompose(prev => ({ ...prev, open }))}
+        onDraftsChanged={loadDrafts}
         onSent={async id => { await loadConversations(); setFolder('sent'); openConversation({ id, unreadCount: 0 }) }} />
     </div>
   )
@@ -855,13 +1028,23 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
   )
 }
 
-interface ComposeInitial { subject: string; html: string; attachmentUrls: string[] }
+interface ComposeInitial {
+  /** forward = Forward of a message; draft = reopening a saved new-message draft */
+  kind: 'forward' | 'draft'
+  draftId?: string
+  to?: string
+  name?: string
+  subject: string
+  html: string
+  attachmentUrls: string[]
+}
 
-/** New email to any address — same endpoint as Leads' "Follow up by Email". Also used for Forward. */
-function ComposeDialog({ open, onOpenChange, onSent, resetKey, initial }: {
+/** New email to any address — same endpoint as Leads' "Follow up by Email". Also used for Forward and saved drafts. */
+function ComposeDialog({ open, onOpenChange, onSent, onDraftsChanged, resetKey, initial }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSent: (conversationId: string) => void
+  onDraftsChanged: () => void
   /** Bumped each time Compose/Forward is opened — clears the form back to `initial`. */
   resetKey: number
   initial?: ComposeInitial
@@ -870,19 +1053,20 @@ function ComposeDialog({ open, onOpenChange, onSent, resetKey, initial }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl p-0 gap-0 overflow-hidden max-h-[92vh] flex flex-col" aria-describedby={undefined} onInteractOutside={e => e.preventDefault()}>
         {/* Keyed so every Compose/Forward starts from a fresh form */}
-        <ComposeForm key={resetKey} initial={initial} onClose={() => onOpenChange(false)} onSent={onSent} />
+        <ComposeForm key={resetKey} initial={initial} onClose={() => onOpenChange(false)} onSent={onSent} onDraftsChanged={onDraftsChanged} />
       </DialogContent>
     </Dialog>
   )
 }
 
-function ComposeForm({ initial, onClose, onSent }: {
+function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
   initial?: ComposeInitial
   onClose: () => void
   onSent: (conversationId: string) => void
+  onDraftsChanged: () => void
 }) {
-  const [to, setTo] = useState('')
-  const [name, setName] = useState('')
+  const [to, setTo] = useState(initial?.to ?? '')
+  const [name, setName] = useState(initial?.name ?? '')
   const [subject, setSubject] = useState(initial?.subject ?? '')
   const files = useAttachmentUploads('email-inbox/compose', initial?.attachmentUrls ?? [])
   const attachments = files.urls
@@ -891,19 +1075,69 @@ function ComposeForm({ initial, onClose, onSent }: {
   const [body, setBody] = useState<ComposerValue>(EMPTY_DRAFT)
   const [sending, setSending] = useState(false)
 
+  // Drafts: every change after the form opens is auto-saved; closing the dialog keeps it in
+  // Drafts, Discard deletes it, Send sends it and the server deletes it.
+  const [draftStatus, setDraftStatus] = useState<DraftStatus>(initial?.draftId ? 'saved' : 'idle')
+  const [saver] = useState(() => new DraftSaver(initial?.draftId ?? null, setDraftStatus, onDraftsChanged))
+  const bodyBaseline = useRef<string | null>(null) // the editor's own HTML for what it opened with
+  const dirty = useRef(false)
+  const finished = useRef(false) // sent or discarded — nothing more to save
+  const payload = () => ({ to, name, subject, html: body.isEmpty ? '' : body.html, text: body.text, attachmentUrls: attachments })
+
+  function onBodyChange(v: ComposerValue) {
+    if (bodyBaseline.current === null) bodyBaseline.current = v.html
+    setBody(v)
+  }
+  useEffect(() => {
+    if (finished.current) return
+    const changed = dirty.current || to !== (initial?.to ?? '') || name !== (initial?.name ?? '') || subject !== (initial?.subject ?? '')
+      || (bodyBaseline.current !== null && body.html !== bodyBaseline.current)
+      || attachments.join('\n') !== (initial?.attachmentUrls ?? []).join('\n')
+    if (!changed) return
+    dirty.current = true
+    saver.schedule(payload())
+  }, [to, name, subject, body, attachments])
+  // Closing the dialog any way (X, Esc, Save draft) stores what's there
+  useEffect(() => () => {
+    if (finished.current || !dirty.current) return
+    void saver.flush().then(() => { if (saver.id) toast.success('Saved to Drafts') })
+  }, [])
+
+  function saveDraft() {
+    dirty.current = true
+    saver.schedule(payload())
+    onClose()
+  }
+  function discard() {
+    const had = !!saver.id || dirty.current
+    finished.current = true
+    void saver.discard()
+    onClose()
+    if (had) toast.success('Draft discarded')
+  }
+
   const validTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.trim())
   const canSend = validTo && !!subject.trim() && !body.isEmpty && !sending && files.uploading === 0
 
   async function send() {
     if (!canSend) return
     setSending(true)
+    finished.current = true
     try {
+      await saver.cancel() // no auto-save may land after the send
       const res = await fetch('/api/email-inbox/conversations', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: to.trim(), name: name.trim(), subject: subject.trim(), body: body.text, html: body.html, attachmentUrls: attachments }),
+        body: JSON.stringify({ to: to.trim(), name: name.trim(), subject: subject.trim(), body: body.text, html: body.html, attachmentUrls: attachments, draftId: saver.id }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(data?.error ?? 'Failed to send email'); return }
+      if (!res.ok) {
+        toast.error(data?.error ?? 'Failed to send email')
+        finished.current = false
+        if (dirty.current) saver.schedule(payload())
+        return
+      }
+      saver.id = null
+      onDraftsChanged()
       if (data.providerError) toast.error(`Saved, but email failed to send: ${data.providerError}`)
       else toast.success('Email sent')
       onClose()
@@ -919,14 +1153,14 @@ function ComposeForm({ initial, onClose, onSent }: {
   return (
     <>
         <DialogHeader className="px-4 py-3 bg-muted/50 border-b">
-          <DialogTitle className="text-sm font-medium">{initial ? 'Forward' : 'New Message'}</DialogTitle>
+          <DialogTitle className="text-sm font-medium">{initial?.kind === 'draft' ? 'Draft' : initial?.kind === 'forward' ? 'Forward' : 'New Message'}</DialogTitle>
         </DialogHeader>
         <div {...drop.dropProps} className="relative overflow-y-auto">
           {drop.isDragging && <DropOverlay />}
           <div className={row}><Label htmlFor="email-compose-to" className={label}>To</Label><Input id="email-compose-to" type="email" className={input} value={to} onChange={e => setTo(e.target.value)} placeholder="guest@example.com" autoFocus /></div>
           <div className={row}><Label htmlFor="email-compose-name" className={label}>Name</Label><Input id="email-compose-name" className={input} value={name} onChange={e => setName(e.target.value)} placeholder="Recipient name (optional)" /></div>
           <div className={row}><Input aria-label="Subject" className={input} value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" /></div>
-          <EmailComposer placeholder="Write your message…" initialHtml={initial?.html ?? ''} onChange={setBody} onSubmit={() => sendRef.current()} minHeight={260} maxHeight="50vh" />
+          <EmailComposer placeholder="Write your message…" initialHtml={initial?.html ?? ''} onChange={onBodyChange} onSubmit={() => sendRef.current()} minHeight={260} maxHeight="50vh" />
           <PendingAttachments urls={attachments} uploading={files.uploading}
             onRemove={i => files.setUrls(prev => prev.filter((_, j) => j !== i))} />
           <SignaturePreview />
@@ -941,6 +1175,13 @@ function ComposeForm({ initial, onClose, onSent }: {
           <Button type="button" variant="ghost" size="icon" onClick={() => fileRef.current?.click()} title="Attach files (or drag & drop)" aria-label="Attach files"
             className="ml-2 rounded-full text-muted-foreground">
             <Paperclip className="h-4 w-4" />
+          </Button>
+          <span className="ml-auto mr-1 text-[11px] text-muted-foreground" aria-live="polite">{draftStatusLabel(draftStatus)}</span>
+          <Button type="button" variant="ghost" onClick={saveDraft} title="Save to Drafts and close" className="h-8 gap-1.5 rounded-full px-3 text-xs text-muted-foreground">
+            <Save className="h-3.5 w-3.5" /> Save draft
+          </Button>
+          <Button type="button" variant="ghost" size="icon" onClick={discard} title="Discard draft" aria-label="Discard draft" className="rounded-full text-muted-foreground">
+            <Trash2 className="h-4 w-4" />
           </Button>
         </div>
     </>

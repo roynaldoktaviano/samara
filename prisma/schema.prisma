@@ -245,6 +245,7 @@ model User {
   inventoryOpnamesCounted                InventoryOpname[]
   assignedWhatsappConversations          WhatsappConversation[]            @relation("WhatsappConversationAssignedTo")
   assignedEmailInboxConversations        EmailInboxConversation[]          @relation("EmailInboxConversationAssignedTo")
+  emailDrafts                            EmailDraft[]                      @relation("EmailDraftUser")
   assignedInstagramConversations         InstagramConversation[]           @relation("InstagramConversationAssignedTo")
   whatsappDistributionParticipants       WhatsappDistributionParticipant[]
   todos                                  Todo[]
@@ -5466,6 +5467,7 @@ model EmailInboxConversation {
   updatedAt          DateTime @updatedAt
 
   messages EmailInboxMessage[]
+  drafts   EmailDraft[]
 
   // NULLs are distinct in Postgres, so this doesn't stop several unassigned threads — code reuses one via findFirst
   @@unique([fromEmail, assignedToId])
@@ -5495,6 +5497,30 @@ model EmailInboxMessage {
   createdAt         DateTime                @default(now())
 
   @@index([conversationId, createdAt])
+}
+
+// Chat › Email draft — saved (auto-saved while typing, or "Save draft") and private to its author.
+// conversationId set = a reply on that thread (one per user + thread); null = a new message or
+// forward, with its own To / Subject. Deleted once it is sent or discarded.
+model EmailDraft {
+  id             String                  @id @default(cuid())
+  userId         String
+  user           User                    @relation("EmailDraftUser", fields: [userId], references: [id], onDelete: Cascade)
+  conversationId String?
+  conversation   EmailInboxConversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  toEmail        String?
+  toName         String?
+  subject        String?
+  // Sanitized composer HTML (src/lib/email-html.ts) and its plain-text version for previews
+  bodyHtml       String?
+  bodyText       String?
+  attachmentUrls String[]                @default([])
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  // NULLs are distinct in Postgres, so a user can hold any number of new-message drafts
+  @@unique([userId, conversationId])
+  @@index([userId, updatedAt])
 }
 
 // Per-yacht cashier terminal credentials. The cashier (cashier.<domain>/<vessel>) has no ERP

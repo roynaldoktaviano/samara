@@ -35,6 +35,7 @@ import { LEAD_STAGES, LEAD_STAGE_LABEL, LEAD_STAGE_COLOR, type LeadStage } from 
 import { toast } from 'sonner'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
+import LeadConversations, { type OpenConversation } from '@/components/leads/LeadConversations'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useTenantBrands } from '@/hooks/useTenantBrands'
@@ -200,6 +201,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const canFollowUp = ['ADMIN', 'SALES'].includes(role)
   const [waFollowUp, setWaFollowUp] = useState<Lead | null>(null)
   const [emailFollowUp, setEmailFollowUp] = useState<Lead | null>(null)
+  const [convoLead, setConvoLead] = useState<Lead | null>(null)
   const canExportGoogleAds = ['ADMIN', 'MARKETING', 'SUPER_ADMIN'].includes(role)
   const [exportingGoogleAds, setExportingGoogleAds] = useState(false)
 
@@ -256,6 +258,14 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [loadingFailures, setLoadingFailures] = useState(false)
 
   const PAGE_SIZE = 20
+
+  // "Open in Chat / Email" from the Conversations popup — replying happens in the inbox
+  const openConversation: OpenConversation = t => {
+    setConvoLead(null)
+    if (t.type === 'whatsapp') onOpenWhatsapp?.(t.id)
+    else if (t.type === 'meta') onOpenMetaChat?.(t.id)
+    else onOpenEmail?.(t.id)
+  }
 
   async function sendWhatsappFollowUp(payload: NewChatPayload) {
     const res = await fetch('/api/whatsapp/conversations', {
@@ -1059,12 +1069,20 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
               </div>
               {/* Phones: Edit stays here as an icon; the follow-up buttons get their own row below */}
               {detail && (
-                <Button size="icon" variant="outline" onClick={e => openEdit(detail, e)} aria-label="Edit lead" className="md:hidden shrink-0 rounded-full">
-                  <Edit className="h-4 w-4" />
-                </Button>
+                <div className="md:hidden flex items-center gap-2 shrink-0">
+                  <Button size="icon" variant="outline" onClick={() => setConvoLead(detail)} aria-label="View conversations" className="rounded-full">
+                    <MessagesSquare className="h-4 w-4" />
+                  </Button>
+                  <Button size="icon" variant="outline" onClick={e => openEdit(detail, e)} aria-label="Edit lead" className="rounded-full">
+                    <Edit className="h-4 w-4" />
+                  </Button>
+                </div>
               )}
               {detail && (
                 <div className="max-md:hidden flex items-center gap-2 flex-wrap justify-end">
+                  <Button size="sm" variant="outline" onClick={() => setConvoLead(detail)}>
+                    <MessagesSquare className="h-3.5 w-3.5 mr-1.5" /> Conversations
+                  </Button>
                   {canFollowUp && detail.email && (
                     <Button size="sm" variant="outline" className="text-info border-info/30 hover:bg-info/10 hover:text-info" onClick={() => setEmailFollowUp(detail)}>
                       <Mail className="h-3.5 w-3.5 mr-1.5" /> Follow up by Email
@@ -1349,6 +1367,17 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
           {waFollowUp && (
             <NewChatForm key={waFollowUp.id} onSubmit={sendWhatsappFollowUp} initialPhone={waFollowUp.phone ?? ''} initialName={waFollowUp.name} />
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Conversations with sales (WhatsApp / Instagram / Messenger / email), read-only ── */}
+      <Dialog open={!!convoLead} onOpenChange={open => { if (!open) setConvoLead(null) }}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Conversations{convoLead ? ` · ${convoLead.name}` : ''}</DialogTitle>
+            <DialogDescription>Every chat and email between sales and this lead — open it in the inbox to reply.</DialogDescription>
+          </DialogHeader>
+          {convoLead && <LeadConversations leadId={convoLead.id} onOpen={openConversation} />}
         </DialogContent>
       </Dialog>
 

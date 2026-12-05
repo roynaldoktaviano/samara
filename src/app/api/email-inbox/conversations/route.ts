@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
   const role = chatRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { to: rawTo, name, subject: rawSubject, body: rawBody, html: rawHtml, attachmentUrls } = await req.json()
+  const { to: rawTo, name, subject: rawSubject, body: rawBody, html: rawHtml, attachmentUrls, draftId } = await req.json()
   // Forward re-sends the original's files; only our own uploaded (http) URLs are accepted
   const attachments: string[] = Array.isArray(attachmentUrls) ? attachmentUrls.filter((u: unknown) => typeof u === 'string' && /^https?:\/\//.test(u)).slice(0, 20) : []
   const to = String(rawTo ?? '').trim()
@@ -74,6 +74,9 @@ export async function POST(req: NextRequest) {
     : await db.emailInboxConversation.create({
         data: { fromEmail: to, fromName: name?.trim() || null, subject, lastMessageAt: new Date(), lastMessagePreview: text, assignedToId: session.user.id },
       })
+
+  // Sent from a saved draft (Chat › Email › Drafts) — the draft is done with
+  if (typeof draftId === 'string' && draftId) await db.emailDraft.deleteMany({ where: { id: draftId, userId: session.user.id } }).catch(() => {})
 
   const message = await db.emailInboxMessage.create({
     data: {

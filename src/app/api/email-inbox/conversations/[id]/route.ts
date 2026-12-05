@@ -23,7 +23,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   // The thread's Lead (matched by the sender's address) for the lead panel beside it.
   const leadId = await findEmailThreadLeadId(db, conversation.fromEmail, conversation.assignedToId).catch(() => null)
-  return NextResponse.json({ ...conversation, leadId })
+  // The signed-in user's own saved reply on this thread — reopened in the reply box
+  const draft = await db.emailDraft.findUnique({
+    where: { userId_conversationId: { userId: session.user.id, conversationId: id } },
+    select: { id: true, bodyHtml: true, attachmentUrls: true, updatedAt: true },
+  }).catch(() => null) // EmailDraft table not on this tenant yet — the thread still opens
+  return NextResponse.json({ ...conversation, leadId, draft })
 }
 
 // No body = mark as read; { starred: boolean } = star/unstar; { archived: boolean } = archive /
