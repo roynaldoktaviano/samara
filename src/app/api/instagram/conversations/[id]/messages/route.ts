@@ -8,6 +8,7 @@ import { sendMetaDm, effectiveLastInboundAt, META_DM_REPLY_WINDOW_MS, META_DM_WI
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 import { recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { claimBlockedByLeadOwner } from '@/lib/chat-notice'
 
 // Admin composes a reply from the Chat UI. The message is saved immediately
 // (so the thread always reflects what was sent), then sent through Meta's Send
@@ -35,6 +36,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   // A SALES rep replying to an unassigned DM takes it (guarded so two reps can't both win).
   if (role === 'SALES' && conversation.assignedToId === null) {
+    // Not when the lead belongs to another active rep: only an Owner / Admin moves a lead.
+    const blocked = await claimBlockedByLeadOwner(db, 'instagram', id, conversation.leadId, session.user.id)
+    if (blocked) { emitTenantEvent(session.user.tenantId, 'chat'); return NextResponse.json({ error: blocked }, { status: 409 }) }
     const { count } = await db.instagramConversation.updateMany({ where: { id, assignedToId: null }, data: { assignedToId: session.user.id } })
     if (count === 0) return NextResponse.json({ error: 'Another sales rep just took this chat' }, { status: 409 })
     // Chat owner = lead owner — an unowned lead goes to whoever claimed its chat.

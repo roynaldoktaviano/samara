@@ -25,7 +25,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const lead = await db.lead.findUnique({ where: { id }, select: { name: true, ownerId: true, deletedAt: true, owner: { select: { id: true, name: true } } } })
   if (!lead || lead.deletedAt) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  if (!roleMatches(role, ['ADMIN'])) {
+  // Reassign / release = the real session role ADMIN (OWNER and an in-tenant super admin are mapped
+  // to ADMIN by effectiveSessionRole). Not chatRole: that also turns MARKETING_DIRECTOR into ADMIN
+  // for the chat inbox, and only Owner / Admin may move a lead between reps.
+  if (session.user.role !== 'ADMIN') {
+    if (!roleMatches(session.user.role, ['SALES'])) return NextResponse.json({ error: 'Only an Owner or Admin can change a lead’s sales owner' }, { status: 403 })
     if (ownerId !== session.user.id) return NextResponse.json({ error: 'Sales can only claim a lead for themselves' }, { status: 403 })
     if (!(await setLeadOwner(db, id, session.user.id, 'CLAIM', true))) {
       return NextResponse.json({ error: 'This lead was just taken by another sales rep' }, { status: 409 })

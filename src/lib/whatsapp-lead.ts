@@ -162,9 +162,16 @@ export function whatsappLeadSource(brand: WhatsappBrand): string {
 
 // Chat owner = lead owner — call after any change to a conversation's assignedToId. Moves
 // the Lead (and the Lead's other chats, e.g. on another brand's number) to the same person.
+// A CLAIM (a sales rep taking a chat) never takes the lead from another rep who still works here —
+// only an Owner / Admin moves a lead between reps; the claim routes refuse those up front
+// (claimBlockedByLeadOwner, src/lib/chat-notice.ts), this is the backstop.
 export async function syncLeadOwner(db: PrismaClient, conversationId: string, reason: LeadAssignmentReason): Promise<void> {
   const conv = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { leadId: true, assignedToId: true } })
   if (!conv?.leadId) return
+  if (reason === 'CLAIM') {
+    const lead = await db.lead.findUnique({ where: { id: conv.leadId }, select: { ownerId: true } })
+    if (lead?.ownerId && lead.ownerId !== conv.assignedToId && await isSalesUserStillEmployed(db, lead.ownerId)) return
+  }
   if (await recordLeadOwner(db, conv.leadId, conv.assignedToId, reason)) {
     await db.whatsappConversation.updateMany({ where: { leadId: conv.leadId, id: { not: conversationId } }, data: { assignedToId: conv.assignedToId } })
   }

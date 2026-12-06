@@ -25,7 +25,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
   const deal = await db.deal.findUnique({ where: { id }, select: { id: true, stage: true, ownerId: true, leadId: true, orderId: true, lead: { select: { name: true, ownerId: true } }, customer: { select: { name: true } } } })
   if (!deal) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const isAdmin = roleMatches(role, ['ADMIN'])
+  // Reassign / release = the real session role ADMIN (OWNER is mapped to ADMIN by effectiveSessionRole).
+  // Not chatRole — that also makes MARKETING_DIRECTOR an "ADMIN" for the chat inbox, and only Owner /
+  // Admin may move a deal (and with it the lead) between reps. Same rule as /api/leads/[id]/owner.
+  const isAdmin = session.user.role === 'ADMIN'
+  if (!isAdmin && !roleMatches(session.user.role, ['SALES'])) return NextResponse.json({ error: 'Only an Owner or Admin can change a deal’s sales owner' }, { status: 403 })
   const closed = isClosedDealStage(deal.stage)
   if (closed && !isAdmin) return NextResponse.json({ error: CLOSED_READ_ONLY_MSG }, { status: 409 })
   const name = deal.lead?.name ?? deal.customer?.name ?? deal.orderId ?? id

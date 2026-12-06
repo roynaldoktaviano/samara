@@ -55,7 +55,7 @@ interface Lead {
   createdAt: string
   isSubscribed: boolean | null
   stage: LeadStage
-  owner?: { id: string; name: string } | null
+  owner?: { id: string; name: string | null } | null
   productInterest?: string | null
   destinationId?: string | null
   travelStartDate?: string | null
@@ -183,6 +183,8 @@ const FAILURE_REASON_LABEL: Record<WebhookFailure['reason'], string> = {
 /* ─── Main Component ─────────────────────────────────────────────────────── */
 // Select value for "no owner" (a Radix SelectItem can't use an empty string).
 const UNOWNED_OWNER = '__unowned__'
+// GET /api/leads/sales-owners — reps a lead can be given to (resigned / inactive left out).
+type SalesOwnerOption = { id: string; name: string | null; email: string; status: 'away' | 'on leave' | null }
 
 export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
   // "New lead" notice / push clicked → open that lead's detail once.
@@ -257,10 +259,12 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
 
   // Sales owner — changed by ADMIN / OWNER only (an OWNER's session role is ADMIN). The lead's
   // chats and open deals follow the owner (POST /api/leads/[id]/owner).
-  const [salesUsers, setSalesUsers] = useState<{ id: string; name: string | null; email: string }[]>([])
+  const [salesUsers, setSalesUsers] = useState<SalesOwnerOption[]>([])
   const [ownerBusy, setOwnerBusy] = useState(false)
   const [bulkOwnerTarget, setBulkOwnerTarget] = useState<string | null>(null) // user id, or UNOWNED_OWNER
+  const [bulkOwnerIds, setBulkOwnerIds] = useState<string[]>([])               // selection when the dialog opened
   const [bulkOwnerErrors, setBulkOwnerErrors] = useState<string[]>([])
+  const [bulkOwnerFailed, setBulkOwnerFailed] = useState<string[]>([])
 
   // submissions the CF7 webhook rejected before they ever became a Lead
   const [failuresOpen, setFailuresOpen] = useState(false)
@@ -448,22 +452,26 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   }
 
   /* ── sales owner (ADMIN / OWNER) ── */
+  // Only reps who still work here (the API refuses the others); away / on leave come labelled.
   useEffect(() => {
     if (!isAdmin) return
-    fetch('/api/users')
+    fetch('/api/leads/sales-owners')
       .then(r => r.ok ? r.json() : [])
-      .then((users: { id: string; name: string | null; email: string; role: string }[]) =>
-        setSalesUsers(users.filter(u => u.role === 'SALES').sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email))))
+      .then(setSalesUsers)
       .catch(() => {})
   }, [isAdmin])
 
+  const repName = (u: { name: string | null; email?: string | null }) => u.name || u.email || 'Unnamed rep'
+  const repOption = (u: SalesOwnerOption) => `${repName(u)}${u.status ? ` (${u.status})` : ''}`
   const salesLabel = (id: string | null | undefined) => {
     if (!id) return 'nobody (unassigned)'
     const u = salesUsers.find(x => x.id === id)
-    return u ? (u.name ?? u.email) : 'the selected rep'
+    return u ? repName(u) : 'the selected rep'
   }
 
-  // One lead; returns the error text, or null when it worked.
+  // One lead; returns the error text, or null when it worked. The list itself is refreshed by the
+  // caller (fetchLeads) — patching `leads` here would fire the "clear selection when list changes"
+  // effect in the middle of a bulk run.
   const postOwner = async (leadId: string, ownerId: string | null): Promise<string | null> => {
     const res = await fetch(`/api/leads/${leadId}/owner`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ownerId }),
@@ -471,9 +479,23 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     const data = await res.json().catch(() => ({}))
     if (!res.ok) return data?.error ?? 'Failed to change owner'
     const owner = (data?.owner ?? null) as Lead['owner']
-    setLeads(cur => cur.map(l => l.id === leadId ? { ...l, owner } : l))
     setDetail(cur => cur?.id === leadId ? { ...cur, owner } : cur)
     return null
+  }
+
+  const openBulkOwner = (target: string) => {
+    setBulkOwnerErrors([])
+    setBulkOwnerFailed([])
+    setBulkOwnerIds([...selectedIds])
+    setBulkOwnerTarget(target)
+  }
+  const closeBulkOwner = () => {
+    // Leads that failed stay selected, so the admin can retry them with another rep.
+    if (bulkOwnerFailed.length) setSelectedIds(new Set(bulkOwnerFailed))
+    setBulkOwnerTarget(null)
+    setBulkOwnerErrors([])
+    setBulkOwnerFailed([])
+    setBulkOwnerIds([])
   }
 
   const changeOwner = async (lead: Lead, ownerId: string | null) => {
@@ -495,18 +517,28 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     setOwnerBusy(true)
     setBulkOwnerErrors([])
     const errors: string[] = []
-    for (const id of selectedIds) {
-      const l = leads.find(x => x.id === id)
-      if ((l?.owner?.id ?? null) === ownerId) continue
-      const err = await postOwner(id, ownerId)
-      if (err) errors.push(`${l?.name ?? id}: ${err}`)
+    const failed: string[] = []
+    let changed = 0, already = 0
+    try {
+      for (const id of bulkOwnerIds) {
+        const l = leads.find(x => x.id === id)
+        if (l && (l.owner?.id ?? null) === ownerId) { already++; continue }
+        const err = await postOwner(id, ownerId)
+        if (err) { errors.push(`${l?.name ?? id}: ${err}`); failed.push(id) } else changed++
+      }
+    } finally {
+      setOwnerBusy(false)
     }
-    setOwnerBusy(false)
-    fetchLeads(page)
-    if (errors.length) { setBulkOwnerErrors(errors); return }
-    toast.success(`${selectedIds.size} lead${selectedIds.size > 1 ? 's' : ''} → ${salesLabel(ownerId)}`)
-    setBulkOwnerTarget(null)
-    setSelectedIds(new Set())
+    await fetchLeads(page)
+    const summary = `${changed} lead${changed === 1 ? '' : 's'} → ${salesLabel(ownerId)}${already ? ` · ${already} already ${ownerId ? 'theirs' : 'unassigned'}` : ''}`
+    if (errors.length) {
+      setBulkOwnerErrors(errors)
+      setBulkOwnerFailed(failed)
+      if (changed) toast.success(summary)
+      return
+    }
+    toast.success(summary)
+    closeBulkOwner()
   }
 
   /* ── bulk delete ── */
@@ -747,12 +779,12 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
             {isAdmin && selectedIds.size > 0 && (
               <div className="max-md:hidden ml-auto flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">{selectedIds.size} selected</span>
-                <Select value="" onValueChange={v => { setBulkOwnerErrors([]); setBulkOwnerTarget(v) }} disabled={ownerBusy}>
+                <Select value="" onValueChange={openBulkOwner} disabled={ownerBusy}>
                   <SelectTrigger aria-label="Assign selected leads to a sales owner" size="sm" className="h-8 w-44">
                     <SelectValue placeholder={<span className="flex items-center gap-1.5"><UserPlus className="h-3.5 w-3.5" /> Assign owner…</span>} />
                   </SelectTrigger>
                   <SelectContent>
-                    {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                    {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{repOption(u)}</SelectItem>)}
                     <SelectItem value={UNOWNED_OWNER}>No owner (unassign)</SelectItem>
                   </SelectContent>
                 </Select>
@@ -826,7 +858,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                         </p>
                       )}
                       <p className="mt-1.5 text-[11px] text-muted-foreground truncate">
-                        {[l.owner ? `Sales: ${l.owner.name}` : 'Unassigned', l.nationality, formatDate(l.createdAt)].filter(Boolean).join(' · ')}
+                        {[l.owner ? `Sales: ${l.owner.name || 'Unnamed rep'}` : 'Unassigned', l.nationality, formatDate(l.createdAt)].filter(Boolean).join(' · ')}
                       </p>
                     </div>
                   </div>
@@ -957,7 +989,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                       <Badge className={`${LEAD_STAGE_COLOR[l.stage]} border-transparent`}>{LEAD_STAGE_LABEL[l.stage]}</Badge>
                     </TableCell>
                     <TableCell>
-                      {l.owner ? <span className="text-xs whitespace-nowrap">{l.owner.name}</span> : <span className="text-muted-foreground text-xs">—</span>}
+                      {l.owner ? <span className="text-xs whitespace-nowrap">{l.owner.name || 'Unnamed rep'}</span> : <span className="text-muted-foreground text-xs">—</span>}
                     </TableCell>
                     {channel === 'INSTANT_FORM' && (() => {
                       const mi = l.inquiries?.[0]
@@ -1228,11 +1260,11 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                         <SelectTrigger aria-label="Sales owner" className="w-full sm:w-56"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value={UNOWNED_OWNER}>No owner</SelectItem>
-                          {/* Current owner who is no longer a SALES user (role changed) still shows by name */}
+                          {/* Current owner who has left / is no longer a SALES user still shows by name */}
                           {detail.owner && !salesUsers.some(u => u.id === detail.owner?.id) && (
-                            <SelectItem value={detail.owner.id}>{detail.owner.name}</SelectItem>
+                            <SelectItem value={detail.owner.id}>{repName(detail.owner)} (inactive)</SelectItem>
                           )}
-                          {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                          {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{repOption(u)}</SelectItem>)}
                         </SelectContent>
                       </Select>
                       <p className="w-full max-md:hidden text-[11px] text-muted-foreground">
@@ -1247,7 +1279,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                     ['Phone', detail.phone],
                     ['Instagram', detail.instagram ? `@${detail.instagram}` : null],
                     ['Country', detail.nationality],
-                    ['Sales Owner', isAdmin ? null : (detail.owner?.name ?? 'Unassigned')],
+                    ['Sales Owner', isAdmin ? null : (detail.owner ? (detail.owner.name || 'Unnamed rep') : 'Unassigned')],
                     ['Yacht / Product Interest', detail.productInterest],
                     ['Destination', detail.destinationId ? destinationMap[detail.destinationId] : null],
                     ['Travel Dates', (detail.travelStartDate && detail.travelEndDate)
@@ -1518,31 +1550,31 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
       </AlertDialog>
 
       {/* ── Bulk Assign Owner Confirmation ────────────────────────────────── */}
-      <AlertDialog open={!!bulkOwnerTarget} onOpenChange={open => { if (!open && !ownerBusy) { setBulkOwnerTarget(null); setBulkOwnerErrors([]) } }}>
+      <AlertDialog open={!!bulkOwnerTarget} onOpenChange={open => { if (!open && !ownerBusy) closeBulkOwner() }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {bulkOwnerTarget === UNOWNED_OWNER ? 'Unassign' : 'Assign'} {selectedIds.size} Lead{selectedIds.size > 1 ? 's' : ''}
+              {bulkOwnerTarget === UNOWNED_OWNER ? 'Unassign' : 'Assign'} {bulkOwnerIds.length} Lead{bulkOwnerIds.length === 1 ? '' : 's'}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {bulkOwnerTarget === UNOWNED_OWNER
-                ? `Remove the sales owner from ${selectedIds.size} selected lead${selectedIds.size > 1 ? 's' : ''}? Their chats become unassigned too.`
-                : `Give ${selectedIds.size} selected lead${selectedIds.size > 1 ? 's' : ''} to ${salesLabel(bulkOwnerTarget)}? Their chats and open deals move along, and ${salesLabel(bulkOwnerTarget)} gets a notification for each.`}
+                ? `Remove the sales owner from ${bulkOwnerIds.length} selected lead${bulkOwnerIds.length === 1 ? '' : 's'}? Their chats become unassigned too.`
+                : `Give ${bulkOwnerIds.length} selected lead${bulkOwnerIds.length === 1 ? '' : 's'} to ${salesLabel(bulkOwnerTarget)}? Their chats and open deals move along, and ${salesLabel(bulkOwnerTarget)} is notified. Leads already theirs are skipped.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {bulkOwnerErrors.length > 0 && (
             <div className="text-xs text-destructive bg-destructive/8 border border-destructive/20 rounded-lg px-3 py-2 space-y-0.5">
-              <p className="font-semibold mb-1">Some leads could not be changed:</p>
+              <p className="font-semibold mb-1">{bulkOwnerErrors.length} lead{bulkOwnerErrors.length === 1 ? '' : 's'} could not be changed (they stay selected):</p>
               {bulkOwnerErrors.map((e, i) => <p key={i}>• {e}</p>)}
             </div>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={ownerBusy} onClick={() => { if (bulkOwnerErrors.length > 0) setSelectedIds(new Set()) }}>
+            <AlertDialogCancel disabled={ownerBusy} onClick={closeBulkOwner}>
               {bulkOwnerErrors.length > 0 ? 'Close' : 'Cancel'}
             </AlertDialogCancel>
             {bulkOwnerErrors.length === 0 && (
               <AlertDialogAction disabled={ownerBusy} onClick={e => { e.preventDefault(); confirmBulkOwner() }}>
-                {ownerBusy ? 'Saving…' : bulkOwnerTarget === UNOWNED_OWNER ? `Unassign ${selectedIds.size}` : `Assign ${selectedIds.size}`}
+                {ownerBusy ? 'Saving…' : bulkOwnerTarget === UNOWNED_OWNER ? `Unassign ${bulkOwnerIds.length}` : `Assign ${bulkOwnerIds.length}`}
               </AlertDialogAction>
             )}
           </AlertDialogFooter>

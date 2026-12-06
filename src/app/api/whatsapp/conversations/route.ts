@@ -9,6 +9,7 @@ import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { claimWhatsappConversation, pickNextSalesUserId, salesConversationScope } from '@/lib/whatsapp-distribution'
 import { autoLinkNewConversation, recordStaffReply, syncLeadOwner } from '@/lib/whatsapp-lead'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { claimBlockedByLeadOwner } from '@/lib/chat-notice'
 
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -54,6 +55,11 @@ export async function POST(req: NextRequest) {
 
   // Threads are per (number, brand) — the same number on another brand is a separate thread.
   const existing = await db.whatsappConversation.findUnique({ where: { phone_brand: { phone, brand } } })
+  // An unassigned thread on another active rep's lead: only an Owner / Admin moves a lead.
+  if (existing && role === 'SALES' && existing.assignedToId === null) {
+    const blocked = await claimBlockedByLeadOwner(db, 'whatsapp', existing.id, existing.leadId, session.user.id)
+    if (blocked) { emitTenantEvent(session.user.tenantId, 'chat'); return NextResponse.json({ error: blocked }, { status: 409 }) }
+  }
   if (existing && role === 'SALES' && !(await claimWhatsappConversation(db, existing.id, session.user.id))) {
     return NextResponse.json({ error: 'This number already has a conversation assigned to another sales rep' }, { status: 409 })
   }
@@ -66,7 +72,10 @@ export async function POST(req: NextRequest) {
       assignedToId: role === 'SALES' ? session.user.id : await pickNextSalesUserId(db, brand),
     },
   })
-  if (existing) await syncLeadOwner(db, conversation.id, role === 'SALES' ? 'CLAIM' : 'MANUAL').catch(() => {})
+  // A sales rep who just claimed the thread takes its (unowned / own) lead. An admin sending a template
+  // on an existing thread changes no holder, so nothing moves — copying the thread's holder onto the
+  // lead here used to overwrite (or clear) an owner an admin had set by hand.
+  if (existing && role === 'SALES') await syncLeadOwner(db, conversation.id, 'CLAIM').catch(() => {})
   else await autoLinkNewConversation(db, conversation.id).catch(e => console.error('[whatsapp] auto-link failed', e))
 
   const renderedBody = renderWhatsappTemplateBody(templateDef, templateParams ?? [])

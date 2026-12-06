@@ -8,6 +8,7 @@ import { findWhatsappTemplate, missingTemplateParams, renderWhatsappTemplateBody
 import { claimWhatsappConversation } from '@/lib/whatsapp-distribution'
 import { recordStaffReply, syncLeadOwner } from '@/lib/whatsapp-lead'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { claimBlockedByLeadOwner } from '@/lib/chat-notice'
 
 // Admin composes a reply from the Chat UI. The message is saved immediately
 // (so the thread always reflects what was sent from here, regardless of
@@ -33,7 +34,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (role === 'SALES' && conversation.assignedToId !== session.user.id) {
     if (conversation.assignedToId !== null) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     // Replying to an unassigned chat claims it — atomically, so if another rep got there
-    // first this reply is refused instead of two reps answering the same customer.
+    // first this reply is refused instead of two reps answering the same customer. Not when the
+    // lead belongs to another active rep: only an Owner / Admin moves a lead (the chat goes to its owner).
+    const blocked = await claimBlockedByLeadOwner(db, 'whatsapp', id, conversation.leadId, session.user.id)
+    if (blocked) { emitTenantEvent(session.user.tenantId, 'chat'); return NextResponse.json({ error: blocked }, { status: 409 }) }
     if (!(await claimWhatsappConversation(db, id, session.user.id))) {
       return NextResponse.json({ error: 'This chat was just taken by another sales rep' }, { status: 409 })
     }
