@@ -183,6 +183,15 @@ const FAILURE_REASON_LABEL: Record<WebhookFailure['reason'], string> = {
 /* ─── Main Component ─────────────────────────────────────────────────────── */
 // Select value for "no owner" (a Radix SelectItem can't use an empty string).
 const UNOWNED_OWNER = '__unowned__'
+// "I understand the chats move too" — must be ticked before an owner change goes through.
+function OwnerChangeAck({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
+  return (
+    <label className="flex items-start gap-2.5 rounded-lg border bg-muted/30 px-3 py-2.5 text-sm cursor-pointer select-none">
+      <Checkbox checked={checked} onCheckedChange={v => onChange(v === true)} disabled={disabled} className="mt-0.5" />
+      <span>{label}</span>
+    </label>
+  )
+}
 // GET /api/leads/sales-owners — reps a lead can be given to (resigned / inactive left out).
 type SalesOwnerOption = { id: string; name: string | null; email: string; status: 'away' | 'on leave' | null }
 
@@ -265,6 +274,9 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [bulkOwnerIds, setBulkOwnerIds] = useState<string[]>([])               // selection when the dialog opened
   const [bulkOwnerErrors, setBulkOwnerErrors] = useState<string[]>([])
   const [bulkOwnerFailed, setBulkOwnerFailed] = useState<string[]>([])
+  // Confirm popup before a single lead's owner changes; the checkbox must be ticked first.
+  const [ownerConfirm, setOwnerConfirm] = useState<{ lead: Lead; ownerId: string | null } | null>(null)
+  const [ownerAck, setOwnerAck] = useState(false)
 
   // submissions the CF7 webhook rejected before they ever became a Lead
   const [failuresOpen, setFailuresOpen] = useState(false)
@@ -487,6 +499,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     setBulkOwnerErrors([])
     setBulkOwnerFailed([])
     setBulkOwnerIds([...selectedIds])
+    setOwnerAck(false)
     setBulkOwnerTarget(target)
   }
   const closeBulkOwner = () => {
@@ -498,13 +511,22 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     setBulkOwnerIds([])
   }
 
-  const changeOwner = async (lead: Lead, ownerId: string | null) => {
+  // Picking a rep only opens the confirm popup; the change happens on "Change owner".
+  const askChangeOwner = (lead: Lead, ownerId: string | null) => {
     if ((lead.owner?.id ?? null) === ownerId) return
+    setOwnerAck(false)
+    setOwnerConfirm({ lead, ownerId })
+  }
+
+  const changeOwner = async () => {
+    if (!ownerConfirm) return
+    const { lead, ownerId } = ownerConfirm
     setOwnerBusy(true)
     try {
       const err = await postOwner(lead.id, ownerId)
       if (err) { toast.error(err); return }
       toast.success(ownerId ? `${lead.name} → ${salesLabel(ownerId)}` : `${lead.name} is now unassigned`)
+      setOwnerConfirm(null)
       fetchLeads(page)
     } finally {
       setOwnerBusy(false)
@@ -1254,7 +1276,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                       <p className="text-xs text-muted-foreground uppercase tracking-wide">Sales Owner</p>
                       <Select
                         value={detail.owner?.id ?? UNOWNED_OWNER}
-                        onValueChange={v => changeOwner(detail, v === UNOWNED_OWNER ? null : v)}
+                        onValueChange={v => askChangeOwner(detail, v === UNOWNED_OWNER ? null : v)}
                         disabled={ownerBusy}
                       >
                         <SelectTrigger aria-label="Sales owner" className="w-full sm:w-56"><SelectValue /></SelectTrigger>
@@ -1549,6 +1571,45 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* ── Change Sales Owner Confirmation (one lead) ───────────────────── */}
+      <AlertDialog open={!!ownerConfirm} onOpenChange={open => { if (!open && !ownerBusy) setOwnerConfirm(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change sales owner?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  <span className="font-medium text-foreground">{ownerConfirm?.lead.name}</span>:{' '}
+                  {ownerConfirm?.lead.owner ? (ownerConfirm.lead.owner.name || 'Unnamed rep') : 'no owner'}
+                  {' → '}
+                  <span className="font-medium text-foreground">{ownerConfirm?.ownerId ? salesLabel(ownerConfirm.ownerId) : 'no owner'}</span>
+                </p>
+                <ul className="list-disc pl-5 space-y-0.5 text-[13px]">
+                  <li>{ownerConfirm?.ownerId ? 'All WhatsApp / Instagram chats of this lead move to the new owner.' : 'All WhatsApp / Instagram chats of this lead become unassigned.'}</li>
+                  <li>Its open deals move along.</li>
+                  {ownerConfirm?.ownerId && <li>{salesLabel(ownerConfirm.ownerId)} gets a notification.</li>}
+                  {ownerConfirm?.lead.owner && <li>{ownerConfirm.lead.owner.name || 'The current owner'} is told the lead moved away.</li>}
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <OwnerChangeAck
+            checked={ownerAck}
+            onChange={setOwnerAck}
+            disabled={ownerBusy}
+            label={ownerConfirm?.ownerId
+              ? `I understand this lead's chats will also move to ${salesLabel(ownerConfirm.ownerId)}.`
+              : "I understand this lead's chats will become unassigned."}
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={ownerBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={ownerBusy || !ownerAck} onClick={e => { e.preventDefault(); if (ownerAck) changeOwner() }}>
+              {ownerBusy ? 'Saving…' : 'Change owner'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* ── Bulk Assign Owner Confirmation ────────────────────────────────── */}
       <AlertDialog open={!!bulkOwnerTarget} onOpenChange={open => { if (!open && !ownerBusy) closeBulkOwner() }}>
         <AlertDialogContent>
@@ -1562,6 +1623,16 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                 : `Give ${bulkOwnerIds.length} selected lead${bulkOwnerIds.length === 1 ? '' : 's'} to ${salesLabel(bulkOwnerTarget)}? Their chats and open deals move along, and ${salesLabel(bulkOwnerTarget)} is notified. Leads already theirs are skipped.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {bulkOwnerErrors.length === 0 && (
+            <OwnerChangeAck
+              checked={ownerAck}
+              onChange={setOwnerAck}
+              disabled={ownerBusy}
+              label={bulkOwnerTarget === UNOWNED_OWNER
+                ? 'I understand the WhatsApp / Instagram chats of these leads will become unassigned too.'
+                : `I understand the WhatsApp / Instagram chats of these leads will also move to ${salesLabel(bulkOwnerTarget)}.`}
+            />
+          )}
           {bulkOwnerErrors.length > 0 && (
             <div className="text-xs text-destructive bg-destructive/8 border border-destructive/20 rounded-lg px-3 py-2 space-y-0.5">
               <p className="font-semibold mb-1">{bulkOwnerErrors.length} lead{bulkOwnerErrors.length === 1 ? '' : 's'} could not be changed (they stay selected):</p>
@@ -1573,7 +1644,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
               {bulkOwnerErrors.length > 0 ? 'Close' : 'Cancel'}
             </AlertDialogCancel>
             {bulkOwnerErrors.length === 0 && (
-              <AlertDialogAction disabled={ownerBusy} onClick={e => { e.preventDefault(); confirmBulkOwner() }}>
+              <AlertDialogAction disabled={ownerBusy || !ownerAck} onClick={e => { e.preventDefault(); if (ownerAck) confirmBulkOwner() }}>
                 {ownerBusy ? 'Saving…' : bulkOwnerTarget === UNOWNED_OWNER ? `Unassign ${bulkOwnerIds.length}` : `Assign ${bulkOwnerIds.length}`}
               </AlertDialogAction>
             )}
