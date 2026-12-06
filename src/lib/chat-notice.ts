@@ -1,7 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
 import { isSalesUserStillEmployed, unavailableSalesUsers } from '@/lib/sales-availability'
-import { sendPushToUser } from '@/lib/push'
-import { chatLink, chatPushUrl } from '@/lib/chat-link'
 
 // Who hears about a customer's message — shared by the WhatsApp webhook (src/lib/whatsapp-webhook.ts)
 // and Instagram / Messenger (src/lib/meta-dm.ts), so both channels follow one rule:
@@ -48,41 +46,3 @@ export async function handBackTarget(
   return { to: next && next !== goneHolderId ? next : null, moveLead: !!next && next !== goneHolderId }
 }
 
-// ── Only Owner / Admin move a lead between reps (Roy, 6 Dec 2026) ─────────────────────────────
-// Chat holder = lead owner, so taking a chat normally takes its lead too. These guard the chat paths
-// that are NOT Owner / Admin (a sales claim or reply, a Marketing Director's inbox reassign) from
-// moving a lead that another rep who still works here already owns.
-
-/** The lead's owner when it is a rep OTHER than `userId` who still works here; else null. */
-export async function leadOwnedByOther(
-  db: PrismaClient, leadId: string | null | undefined, userId: string | null,
-): Promise<{ id: string; name: string | null } | null> {
-  if (!leadId) return null
-  const lead = await db.lead.findUnique({ where: { id: leadId }, select: { ownerId: true, deletedAt: true, owner: { select: { id: true, name: true } } } }).catch(() => null)
-  if (!lead?.owner || lead.deletedAt || lead.ownerId === userId) return null
-  return (await isSalesUserStillEmployed(db, lead.ownerId)) ? lead.owner : null
-}
-
-/**
- * A sales rep tries to take an unassigned chat (claim button, first reply, new template chat) whose
- * lead another active rep owns. Refused — and the chat goes to that owner, so it stops sitting
- * unassigned (the owner is told). Returns the error text for a 409, or null when the claim may go on.
- * The caller emits the 'chat' realtime event.
- */
-export async function claimBlockedByLeadOwner(
-  db: PrismaClient, kind: 'whatsapp' | 'instagram', conversationId: string, leadId: string | null | undefined, claimerId: string,
-): Promise<string | null> {
-  const owner = await leadOwnedByOther(db, leadId, claimerId)
-  if (!owner) return null
-  const where = { id: conversationId, assignedToId: null }
-  const { count } = kind === 'whatsapp'
-    ? await db.whatsappConversation.updateMany({ where, data: { assignedToId: owner.id } })
-    : await db.instagramConversation.updateMany({ where, data: { assignedToId: owner.id } })
-  if (count) {
-    const title = `${kind === 'whatsapp' ? 'WhatsApp' : 'Instagram / Messenger'} chat moved to you — it belongs to your lead`
-    const body = 'It was unassigned and another rep tried to take it.'
-    await db.notification.create({ data: { userId: owner.id, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink(kind, conversationId) } }).catch(() => {})
-    sendPushToUser(db, owner.id, { title, body, url: chatPushUrl(kind, conversationId) }).catch(() => {})
-  }
-  return `This person is ${owner.name ?? 'another sales rep'}’s lead — the chat went to them. Ask an Owner or Admin if it should be yours.`
-}
