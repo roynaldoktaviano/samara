@@ -356,8 +356,12 @@ export async function POST(request: NextRequest) {
     }, { timeout: 20000 })
 
     if (duplicate) return json({ ok: true, ownerType, ownerId, duplicate: true })
-    await flushDealPushes(db, pushes)
-    if (newLeadId) await notifyNewLead(db, newLeadId, { via: 'Website form', tenantId: tenant.id })
+    // Both at once: the deal maker's rows are committed, so its pushes (+ realtime ping) and the
+    // "New lead" notice don't wait on each other's push round-trips.
+    await Promise.all([
+      flushDealPushes(db, pushes, { tenantId: tenant.id }),
+      newLeadId ? notifyNewLead(db, newLeadId, { via: 'Website form', tenantId: tenant.id }) : null,
+    ])
 
     logActivity({
       userId: '', userName: 'Website CF7', userRole: 'SYSTEM',

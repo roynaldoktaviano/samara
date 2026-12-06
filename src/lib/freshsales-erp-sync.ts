@@ -48,6 +48,8 @@ import { BOOKING_STAGES, CONVERSATION_STAGES } from './lead-pipeline'
 import { yachtFromFreshsales } from './deal-product-interest'
 import { formatDealName } from './deal-name'
 import { sendPushToUser } from './push'
+import { leadLink, leadPushUrl } from './chat-link'
+import { notifyNewLead } from './lead-notify'
 
 type Json = Record<string, any>
 type Log = (m: string) => void
@@ -218,7 +220,7 @@ async function loadChatContacts(db: PrismaClient) {
  * the Freshsales owner, plus their Freshsales deals. Nothing already in the ERP is updated, linked,
  * retired or reassigned.
  */
-export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; createOnly?: boolean; log?: Log }): Promise<ReconcileResult> {
+export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: boolean; createOnly?: boolean; log?: Log; tenantId?: string | null }): Promise<ReconcileResult> {
   const createOnly = !!opts.createOnly
   if (opts.apply) assertFreshsalesConnected()
   const log = opts.log ?? console.log
@@ -773,6 +775,32 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     for (let i = 0; i < made.length; i += 50) {
       await retryDb(db, () => refreshDealAttribution(db, made.slice(i, i + 50).map(d => d.id))).catch(e => log(`  deal attribution failed: ${e}`))
     }
+    // A form lead that only reached Freshsales — a Meta instant form (always, see below) or a website
+    // form the CF7 → ERP webhook lost — recovered here: after 8 Dec nobody watches
+    // Freshsales, so its owner (and the lead watcher) must be told like for any new lead. Only
+    // form-made contacts (Trip Type / Referer filled) created in the last day — never old history,
+    // and not old-number Freshchat chats, which sales finish in Freshchat during the run-out.
+    const dayAgo = Date.now() - DAY_MS
+    const recovered = [...createdContacts].filter(id => {
+      const c = contacts.find(x => x.id === id)
+      const cf = (contactRawById.get(id)?.custom_field ?? {}) as Json
+      return !!c?.fsCreatedAt && +c.fsCreatedAt >= dayAgo && !!(cf.cf_trip_type || cf.cf_referer_field)
+    })
+    if (recovered.length) {
+      const fresh = await retryDb(db, () => db.lead.findMany({ where: { freshsalesContactId: { in: recovered }, deletedAt: null }, select: { id: true, freshsalesContactId: true } }))
+      // Meta Lead Ads (Instagram / Facebook instant forms) reach the ERP ONLY this way: Meta posts
+      // them to Freshsales, the ERP's own leadgen webhook gets none (30-day check, 6 Dec 2026: all 39
+      // instant-form leads were Freshsales-made). Freshsales tags them cf_form_source = ig / fb.
+      const viaOf = (cid: string | null) => {
+        const src = String(((contactRawById.get(cid ?? '')?.custom_field ?? {}) as Json).cf_form_source ?? '').toLowerCase()
+        if (src === 'ig') return 'Instagram instant form (via Freshsales)'
+        if (src === 'fb') return 'Facebook instant form (via Freshsales)'
+        if (src) return `Form "${src}" (via Freshsales)`
+        return 'Website form (recovered via Freshsales — the website webhook missed it)'
+      }
+      for (const l of fresh) await notifyNewLead(db, l.id, { via: viaOf(l.freshsalesContactId), tenantId: opts.tenantId ?? null })
+      if (fresh.length) log(`reconcile (create-only): ${fresh.length} Freshsales-made form lead(s) notified`)
+    }
     log('reconcile (create-only): written')
     return { counts, changes }
   }
@@ -808,7 +836,7 @@ async function notifyOwnerHandoffs(db: PrismaClient, handoffs: { dealId: string;
   const deals = await retryDb(db, () => db.deal.findMany({
     where: { id: { in: live.map(h => h.dealId) } },
     select: {
-      id: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true,
+      id: true, leadId: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true,
       lead: { select: { name: true } }, customer: { select: { name: true } },
       notes: { where: { kind: 'ENQUIRY' }, orderBy: { createdAt: 'desc' }, take: 1, select: { body: true } },
     },
@@ -827,8 +855,8 @@ async function notifyOwnerHandoffs(db: PrismaClient, handoffs: { dealId: string;
     const enquiry = d.notes[0]?.body.replace(/^New enquiry via /, 'via ') ?? null
     const body = (enquiry ?? 'Assigned to you in Freshsales').slice(0, 1000)
     try {
-      await db.notification.create({ data: { userId: h.to, type: 'LEAD_ASSIGNED', title, body } })
-      await sendPushToUser(db, h.to, { title, body, url: '/' }).catch(() => {})
+      await db.notification.create({ data: { userId: h.to, type: 'LEAD_ASSIGNED', title, body, ...(d.leadId ? { link: leadLink(d.leadId) } : {}) } })
+      await sendPushToUser(db, h.to, { title, body, url: d.leadId ? leadPushUrl(d.leadId) : '/' }).catch(() => {})
       if (h.from && h.from !== h.to) {
         await db.notification.create({
           data: { userId: h.from, type: 'LEAD_REASSIGNED', title: `Enquiry moved: ${label}`.slice(0, 300), body: `Assigned to ${users.get(h.to) ?? 'another sales rep'} in Freshsales — no action needed from you.` },
@@ -978,7 +1006,7 @@ const LEASE = 'erpSyncLease'
 const LEASE_STALE_MS = 30 * 60_000
 
 /** delta pull + reconcile under a lease, so the server and a manual script never overlap. */
-export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log, opts: { createOnly?: boolean } = {}) {
+export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log, opts: { createOnly?: boolean; tenantId?: string | null } = {}) {
   assertFreshsalesConnected()
   await db.freshsalesSyncState.upsert({ where: { entity: LEASE }, create: { entity: LEASE, status: 'IDLE' }, update: {} })
   const got = await db.freshsalesSyncState.updateMany({
@@ -988,7 +1016,7 @@ export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClien
   if (got.count !== 1) return 'locked' as const
   try {
     await pullFreshsalesDelta(db, fs, log)
-    const r = await reconcileFreshsalesToErp(db, { apply: true, createOnly: opts.createOnly, log })
+    const r = await reconcileFreshsalesToErp(db, { apply: true, createOnly: opts.createOnly, log, tenantId: opts.tenantId })
     await db.freshsalesSyncState.update({ where: { entity: LEASE }, data: { status: 'DONE', finishedAt: new Date(), cursor: { owner, counts: r.counts } } })
     return r
   } catch (e) {

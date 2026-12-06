@@ -1,5 +1,4 @@
 import type { PrismaClient } from '@prisma/client'
-import { sendPushToUser } from '@/lib/push'
 import { OPEN_STAGES } from '@/lib/deal-maker'
 
 // A WhatsApp chat matched to a website tap only by timing with 2+ candidate taps (LOW, src/lib/wa-tap.ts)
@@ -57,6 +56,7 @@ export async function ensureLowMatchTask(db: PrismaClient, inquiryId: string | n
     data: { userId: deal.ownerId, title, notes, type: 'Sales Pipeline', priority: 'MEDIUM', dueDate: new Date(Date.now() + TASK_MS), dealId },
   })
   const body = 'Matched by timing only (2+ website taps fit). Check it before it can be uploaded to Google / Meta.'
+  // Bell row + task only, no phone buzz: an attribution check (4h), not an enquiry — the rep was
+  // just buzzed for the chat itself, a third card for the same person would only be noise.
   await db.notification.create({ data: { userId: deal.ownerId, type: 'DEAL_ENQUIRY', title, body } })
-  await sendPushToUser(db, deal.ownerId, { title, body, url: '/' }).catch(() => {})
 }

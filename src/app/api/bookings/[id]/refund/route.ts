@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { promoteWaitingListForBooking } from '@/lib/waiting-list'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { sendPushToUsers } from '@/lib/push'
 import { renumberTripYear } from '@/lib/openTripNumbering'
 
 async function requireFinanceOrAdmin() {
@@ -76,6 +77,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
       // Notify salesperson
       if (booking.salespersonId) {
+        sendPushToUsers(db, [booking.salespersonId], { title: 'No Refund Decision', body: `Finance decided no refund for booking ${booking.bookingCode}. Reason: ${reason.trim()}`, tag: `refund:${id}` }).catch(() => {})
         db.notification.create({
           data: {
             userId:    booking.salespersonId,
@@ -116,6 +118,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
       // Notify salesperson that refund is approved, proof pending
       if (booking.salespersonId) {
+        sendPushToUsers(db, [booking.salespersonId], { title: 'Refund Approved', body: `Finance approved refund for booking ${booking.bookingCode}. Waiting for proof of transfer.`, tag: `refund:${id}` }).catch(() => {})
         db.notification.create({
           data: {
             userId:    booking.salespersonId,
@@ -155,6 +158,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
       // Notify salesperson to confirm with guest
       if (booking.salespersonId) {
+        sendPushToUsers(db, [booking.salespersonId], { title: 'Please confirm refund with guest', body: `Finance uploaded refund proof for booking ${booking.bookingCode}. Please confirm with guest and mark as confirmed.`, tag: `refund:${id}` }).catch(() => {})
         db.notification.create({
           data: {
             userId:    booking.salespersonId,

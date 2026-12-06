@@ -66,10 +66,14 @@ export async function pickNextSalesUserId(db: PrismaClient, brand: WhatsappBrand
   const { participants: pool, method } = await getDistributionPool(db, brand, channel)
   if (pool.length === 0) return null
   // Away / resigned / on approved leave today → skipped (src/lib/sales-availability.ts). If the
-  // whole pool is out, rotate over everyone rather than leave the lead without an owner.
+  // whole pool is Away / on leave, rotate over those reps rather than leave the lead without an
+  // owner — but never over someone who has LEFT (inactive / deleted): they'd get a chat nobody
+  // answers and no admin would hear of it. Nobody employed left → null (unassigned → admins told).
   const out = await unavailableSalesUsers(db, pool.map(p => p.userId))
   const available = pool.filter(p => !out.has(p.userId))
-  const participants = available.length ? available : pool
+  const employed = pool.filter(p => { const why = out.get(p.userId); return why !== 'inactive' && why !== 'user not found' })
+  const participants = available.length ? available : employed
+  if (participants.length === 0) return null
   if (method === 'PERCENTAGE') return pickWeighted(participants)
 
   // ROUND_ROBIN — atomic increment on a shared counter row (one per channel/brand); the

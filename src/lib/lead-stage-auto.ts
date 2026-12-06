@@ -1,6 +1,7 @@
 import type { PrismaClient, LeadStage } from '@prisma/client'
 import { BOOKING_STAGES, CONVERSATION_STAGES, FOLLOW_UP_DUE_DAYS, FOLLOW_UP_GAP_HOURS } from '@/lib/lead-pipeline'
 import { sendPushToUser } from '@/lib/push'
+import { leadLink, leadPushUrl } from '@/lib/chat-link'
 
 // Automatic Sales Pipeline moves (Roy, 2026-11-11) — see the stage list in lead-pipeline.ts.
 // Every hook here is best-effort: callers .catch() it so a pipeline hiccup never fails a send,
@@ -171,8 +172,8 @@ export async function runLeadFollowUpReminders(db: PrismaClient): Promise<number
     const next = l.stage === 'FOLLOW_UP_2' ? 'another follow-up or mark it Lost' : l.stage === 'FOLLOW_UP_1' ? 'the 2nd follow-up' : l.stage === 'ACTIVE_COMMUNICATION' ? 'the 1st follow-up' : 'a follow-up'
     const title = `Follow-up due: ${l.name}`
     const body = `No reply for ${FOLLOW_UP_DUE_DAYS} days since your last message — time for ${next}.`
-    await db.notification.create({ data: { userId: l.ownerId, type: 'LEAD_FOLLOW_UP', title, body } }).catch(() => {})
-    sendPushToUser(db, l.ownerId, { title, body, url: '/' }).catch(() => {})
+    await db.notification.create({ data: { userId: l.ownerId, type: 'LEAD_FOLLOW_UP', title, body, link: leadLink(l.id) } }).catch(() => {})
+    sendPushToUser(db, l.ownerId, { title, body, url: leadPushUrl(l.id) }).catch(() => {})
     sent++
   }
   return sent

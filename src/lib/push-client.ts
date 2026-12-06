@@ -26,7 +26,49 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   ])
 }
 
-export async function subscribeToPush(): Promise<{ ok: true } | { ok: false; error: string }> {
+const HEALED_AT_KEY = 'push-healed-at'
+const HEAL_EVERY_MS = 6 * 60 * 60 * 1000
+export const PUSH_HEALTH_EVENT = 'push-health-changed'
+
+function healedRecently(): boolean {
+  try { return Date.now() - Number(localStorage.getItem(HEALED_AT_KEY) ?? 0) < HEAL_EVERY_MS } catch { return false }
+}
+
+async function postSubscription(subscription: PushSubscription): Promise<{ ok: boolean; heal?: boolean }> {
+  const json = subscription.toJSON()
+  const res = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent }),
+  })
+  if (!res.ok) return { ok: false }
+  return res.json().catch(() => ({ ok: true }))
+}
+
+function newSubscription(registration: ServiceWorkerRegistration, publicKey: string) {
+  return registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+  })
+}
+
+/** This browser's push endpoint, if it has one (for asking the server about this device). */
+export async function currentPushEndpoint(): Promise<string | null> {
+  if (!isPushSupported()) return null
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined)
+  const subscription = await registration?.pushManager.getSubscription().catch(() => null)
+  return subscription?.endpoint ?? null
+}
+
+// Registers this device for push (asking permission if needed) and tells the server — run on
+// every app open once permission is granted, so the server always has the live registration.
+// Self-repair: when the server says this registration has gone deaf (pushes accepted by Apple /
+// Google but never confirmed by the device — src/lib/push-health.ts), it is thrown away and a
+// fresh one made, at most once per HEAL_EVERY_MS. Re-registering is exactly what fixed a
+// silently-dead iPhone by hand; this does it without anyone noticing.
+// `fresh`: re-create the registration regardless (the "Repair now" button — a tap, so browsers
+// that only allow subscribe() from a user gesture accept it).
+export async function subscribeToPush(opts: { fresh?: boolean } = {}): Promise<{ ok: true; healed?: boolean } | { ok: false; error: string }> {
   if (!isPushSupported()) return { ok: false, error: 'Push notifications are not supported in this browser' }
 
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -38,20 +80,36 @@ export async function subscribeToPush(): Promise<{ ok: true } | { ok: false; err
   try {
     const registration = await withTimeout(navigator.serviceWorker.ready, 8000, 'Service worker did not become ready in time')
     let subscription = await registration.pushManager.getSubscription()
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
-      })
+    if (!subscription) subscription = await newSubscription(registration, publicKey)
+
+    const saved = await postSubscription(subscription)
+    if (!saved.ok) return { ok: false, error: 'Failed to save subscription' }
+
+    if (opts.fresh || (saved.heal && !healedRecently())) {
+      try { localStorage.setItem(HEALED_AT_KEY, String(Date.now())) } catch {}
+      const deadEndpoint = subscription.endpoint
+      let freshEndpoint: string | null = null
+      await subscription.unsubscribe().catch(() => false)
+      try {
+        const fresh = await newSubscription(registration, publicKey)
+        freshEndpoint = fresh.endpoint
+        const resaved = await postSubscription(fresh)
+        if (!resaved.ok) return { ok: false, error: 'Failed to save subscription' }
+      } catch (err) {
+        // Some browsers only allow subscribe() from a tap — the health banner offers a button.
+        console.error('[push-client] re-subscribe after a dead registration failed:', err)
+        window.dispatchEvent(new Event(PUSH_HEALTH_EVENT))
+        return { ok: false, error: 'Notifications on this device need to be turned on again — tap Enable' }
+      } finally {
+        if (deadEndpoint && deadEndpoint !== freshEndpoint) {
+          fetch('/api/push/subscribe', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: deadEndpoint }) }).catch(() => {})
+        }
+      }
+      window.dispatchEvent(new Event(PUSH_HEALTH_EVENT))
+      return { ok: true, healed: true }
     }
 
-    const json = subscription.toJSON()
-    const res = await fetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent }),
-    })
-    if (!res.ok) return { ok: false, error: 'Failed to save subscription' }
+    window.dispatchEvent(new Event(PUSH_HEALTH_EVENT))
     return { ok: true }
   } catch (err) {
     console.error('[push-client] subscribe failed:', err)

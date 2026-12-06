@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { runLeadStagnantCheck, LEAD_STAGNANT_ENABLED } from '@/lib/lead-stagnant'
+import { emitTenantEvent } from '@/lib/realtime-bus'
 
 /**
  * Cron-only endpoint (no user session — polled by src/instrumentation-node.ts) that moves
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
 
   if (!LEAD_STAGNANT_ENABLED) return NextResponse.json({ ok: true, disabled: true })
 
-  const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { slug: true, databaseUrl: true } })
+  const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { id: true, slug: true, databaseUrl: true } })
 
   const results: { tenant: string; reassigned: number; escalated: number }[] = []
   for (const t of tenants) {
@@ -26,6 +27,8 @@ export async function GET(req: NextRequest) {
     try {
       const { reassigned, escalated } = await runLeadStagnantCheck(client)
       results.push({ tenant: t.slug, reassigned, escalated })
+      // "Lead reassigned to you" / escalation notices → open pages refetch their bell now.
+      if (reassigned + escalated > 0) emitTenantEvent(t.id, 'leads')
     } catch (err) {
       console.error(`[lead-stagnant-check] "${t.slug}" failed:`, err)
     }

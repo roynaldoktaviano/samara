@@ -18,6 +18,7 @@ export async function POST() {
     title: 'Test Notification',
     body: 'Notifications are working on this device ✅',
     url: '/',
+    tag: 'push-test',
   })
   return NextResponse.json({ ok: true, devices })
 }

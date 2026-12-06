@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { chatLink } from '@/lib/chat-link'
 import { emailConversationScope } from '@/lib/email-inbox'
 import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
 import { canMarkChatRead } from '@/lib/chat-read'
@@ -57,6 +58,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Restoring from Trash lands where it was (still archived if it had been archived)
     : trashing ? { trashedAt: body.trashed ? now : null }
     : null
+  if (!data) {
+    // Opening the chat = its bell notices were seen. Only the caller's own rows (an admin opening a
+    // rep's chat clears the admin's "Unassigned …" notices, never the rep's), so the bell's unread
+    // count keeps meaning "not handled yet" instead of growing without end.
+    const cleared = await db.notification.updateMany({ where: { userId: session.user.id, link: chatLink('email', id), isRead: false }, data: { isRead: true } }).catch(() => ({ count: 0 }))
+    if (cleared.count) emitTenantEvent(session.user.tenantId, 'chat')
+  }
   if (!data && !canMarkChatRead(existing.assignedToId, session.user.id)) return NextResponse.json({ marked: false })
   const conversation = await db.emailInboxConversation.update({ where: { id }, data: data ?? { unreadCount: 0 } })
   emitTenantEvent(session.user.tenantId, 'chat')

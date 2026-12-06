@@ -45,16 +45,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   await db.instagramConversation.update({ where: { id }, data: { assignedToId } })
   if (conversation.leadId) await setLeadOwner(db, conversation.leadId, assignedToId, 'MANUAL').catch(() => {})
-  emitTenantEvent(session.user.tenantId, 'chat')
 
   if (assignedToId && assignedToId !== conversation.assignedToId && assignedToId !== session.user.id) {
     const channel = conversation.platform === 'MESSENGER' ? 'Messenger' : 'Instagram'
     const who = conversation.displayName || (conversation.igUsername ? `@${conversation.igUsername}` : `${channel} user`)
     const title = `${channel} chat assigned to you: ${who}`
     const body = `Assigned by ${session.user.name ?? session.user.email ?? 'Admin'}`
-    db.notification.create({ data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink('instagram', id) } }).catch(() => {})
     sendPushToUser(db, assignedToId, { title, body, url: chatPushUrl('instagram', id) }).catch(() => {})
+    // Bell row first, then the realtime ping — so the new holder's open page finds it on refetch.
+    await db.notification.create({ data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink('instagram', id) } }).catch(() => {})
   }
+  emitTenantEvent(session.user.tenantId, 'chat')
 
   return NextResponse.json({ ok: true })
 }

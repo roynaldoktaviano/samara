@@ -11,6 +11,7 @@ import { recalcOpenTripPrice } from '@/lib/booking-pricing'
 import { roleMatches } from '@/lib/role-utils'
 import { renumberTripYear } from '@/lib/openTripNumbering'
 import { syncLeadStageFromBooking } from '@/lib/lead-stage-auto'
+import { sendPushToUsers } from '@/lib/push'
 
 function paymentStatus(depositPaid: number, totalPrice: number): 'pending' | 'partially_paid' | 'fully_paid' {
   if (depositPaid <= 0)          return 'pending'
@@ -374,7 +375,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
         // Notify Finance + Admin
         db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER', 'SUPER_ADMIN'] } }, select: { id: true } })
-          .then(financeUsers => db.notification.createMany({
+          .then(financeUsers => {
+            sendPushToUsers(db, financeUsers.map(u => u.id), { title: 'Refund decision needed', body: `Booking ${booking.bookingCode} was cancelled with confirmed payment. Please decide: refund or no refund.`, tag: `refund:${id}` }).catch(() => {})
+            return db.notification.createMany({
             data: financeUsers.map(u => ({
               userId:    u.id,
               type:      'REFUND_DECISION_NEEDED',
@@ -383,7 +386,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
               bookingId: id,
             })),
             skipDuplicates: true,
-          })).catch(() => {})
+          })
+          }).catch(() => {})
 
         logActivity({ userId, userName, userRole, action: 'UPDATE', entity: 'Booking', entityId: id,
           detail: `Cancel booking ${booking.bookingCode} with confirmed payment → pending refund decision`,

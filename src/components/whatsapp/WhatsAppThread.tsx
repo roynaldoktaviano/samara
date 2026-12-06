@@ -24,6 +24,7 @@ import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands
 import { useWhatsappTemplates, templateKey } from '@/components/whatsapp/useWhatsappTemplates'
 import { WHATSAPP_CHAT_CATEGORIES, WHATSAPP_CHAT_CATEGORY_LABEL, isNoLeadChatCategory, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
+import { chatOnScreen, useChatPresence } from '@/lib/use-chat-presence'
 
 const ACCENT = '#25D366' // WhatsApp green — this module only
 
@@ -42,6 +43,8 @@ interface Message {
   receiveOnlyPhoneNumberId?: string | null
   createdAt: string
   replyTo: QuotedMessage | null
+  // The customer's emoji reaction to this message (src/lib/whatsapp-webhook.ts).
+  reactionIn?: string | null
 }
 interface ConversationDetail {
   id: string; phone: string; contactName: string | null; brand: WhatsappBrand
@@ -107,6 +110,9 @@ function captionOf(m: { body: string | null; mediaUrl: string | null }) {
   if (!m.body || !m.body.trim()) return null
   return m.mediaUrl && alnum(m.body) === alnum(attachmentName(m.mediaUrl)) ? null : m.body
 }
+// Reactions saved before they were attached to the reacted-to bubble (or to a message the ERP
+// doesn't have) — a separate "Reacted 👍" row, shown as a small note rather than a bubble.
+const LEGACY_REACTION = /^Reacted (\S{1,16})$/u
 const isVisualMedia = (t: string | null | undefined) => !!t && (t.startsWith('image/') || t.startsWith('video/'))
 function byCreatedAt(a: Message, b: Message) { return a.createdAt.localeCompare(b.createdAt) }
 
@@ -231,7 +237,8 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     // A new customer message arrived while this chat is open and on screen — it's been
     // seen, so don't leave it counted as unread in the inbox/sidebar badge.
     const newestIn = [...latest].reverse().find(m => m.direction === 'IN')?.id ?? null
-    if (lastInboundId.current !== null && newestIn && newestIn !== lastInboundId.current && document.visibilityState === 'visible') markRead()
+    // Only when the window is in front: a chat left open on a desk PC must keep counting as unread.
+    if (lastInboundId.current !== null && newestIn && newestIn !== lastInboundId.current && chatOnScreen()) markRead()
     lastInboundId.current = newestIn ?? lastInboundId.current ?? ''
   }, [conversationId, markRead])
 
@@ -265,24 +272,9 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     }
   }, [loadDetail])
 
-  // Presence heartbeat while this chat is on screen — the webhook skips the bell/push for a
-  // rep already looking at it (see src/lib/chat-presence.ts).
-  useEffect(() => {
-    const url = `/api/whatsapp/conversations/${conversationId}/presence`
-    const beat = () => { if (document.visibilityState === 'visible') fetch(url, { method: 'POST' }).catch(() => {}) }
-    const leave = () => fetch(url, { method: 'DELETE', keepalive: true }).catch(() => {})
-    const onVisibility = () => (document.visibilityState === 'visible' ? beat() : leave())
-    beat()
-    const t = setInterval(beat, 20000)
-    document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', leave)
-    return () => {
-      clearInterval(t)
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', leave)
-      leave()
-    }
-  }, [conversationId])
+  // Presence heartbeat while the rep is actually on this chat — the webhook skips the bell/push for
+  // them (src/lib/use-chat-presence.ts, src/lib/chat-presence.ts).
+  useChatPresence(conversationId)
 
   // Keeps the 24h-window countdown current.
   useEffect(() => {
@@ -596,6 +588,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
               const isPending = 'match' in m
               const failed = m.status === 'FAILED'
               const canRetry = m.direction === 'OUT' && failed && !m.templateName && (isPending ? !!m.retry : true)
+              const legacyReaction = !isPending && m.direction === 'IN' && !m.mediaType && !m.replyTo ? m.body?.match(LEGACY_REACTION)?.[1] : undefined
               return (
                 <div key={m.id}>
                   {showDay && (
@@ -603,6 +596,11 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                       <span className="text-[11px] rounded-md bg-card/90 shadow-sm px-2.5 py-0.5 text-muted-foreground">{dayLabel(m.createdAt)}</span>
                     </div>
                   )}
+                  {legacyReaction ? (
+                    <p className="text-[11px] text-muted-foreground px-1" title="WhatsApp didn't tell us which message, or it isn't in the ERP">
+                      {contactLabel} reacted {legacyReaction} to a message · <span className="tabular-nums">{formatDate(m.createdAt, 'datetime')}</span>
+                    </p>
+                  ) : (
                   <div className={`group flex items-center gap-1.5 ${m.direction === 'OUT' ? 'justify-end' : 'justify-start'}`}>
                     {m.direction === 'OUT' && !isPending && (
                       <button type="button" onClick={() => { setReplyTo(m); textareaRef.current?.focus() }} title="Reply" aria-label="Reply to message"
@@ -610,8 +608,15 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                         <Reply className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    <div className={`${m.mediaUrl && isVisualMedia(m.mediaType) ? 'w-[min(85%,320px)]' : 'max-w-[85%] md:max-w-[70%]'} min-w-0 [overflow-wrap:anywhere] rounded-lg px-3 py-2 shadow-sm text-sm ${m.direction === 'OUT' ? 'text-white' : 'bg-card text-foreground'} ${isPending && !failed ? 'opacity-80' : ''}`}
+                    <div className={`${m.mediaUrl && isVisualMedia(m.mediaType) ? 'w-[min(85%,320px)]' : 'max-w-[85%] md:max-w-[70%]'} relative min-w-0 [overflow-wrap:anywhere] rounded-lg px-3 py-2 shadow-sm text-sm ${m.reactionIn ? 'mb-3.5' : ''} ${m.direction === 'OUT' ? 'text-white' : 'bg-card text-foreground'} ${isPending && !failed ? 'opacity-80' : ''}`}
                       style={m.direction === 'OUT' ? { backgroundColor: '#005c4b' } : undefined}>
+                      {/* The customer's reaction sits on the bubble's lower edge, like WhatsApp. */}
+                      {m.reactionIn && (
+                        <span className={`absolute -bottom-4 ${m.direction === 'OUT' ? 'right-2' : 'left-2'} rounded-full bg-card border shadow-sm px-1.5 text-sm leading-5 select-none`}
+                          title={`${contactLabel} reacted ${m.reactionIn}`}>
+                          {m.reactionIn}
+                        </span>
+                      )}
                       {m.replyTo && (
                         <div className={`rounded px-2 py-1 mb-1.5 border-l-2 text-xs ${m.direction === 'OUT' ? 'bg-black/15 border-white/50 text-white/80' : 'bg-foreground/5 border-success text-muted-foreground'}`}>
                           <p className="font-medium">{m.replyTo.direction === 'OUT' ? 'You' : contactLabel}</p>
@@ -660,6 +665,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                       </button>
                     )}
                   </div>
+                  )}
                 </div>
               )
             })}

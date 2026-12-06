@@ -6,6 +6,7 @@ import { withRetry } from '@/lib/db'
 import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { sendPushToUsers } from '@/lib/push'
 
 export async function GET(_: NextRequest) {
   const session  = await getServerSession(authOptions)
@@ -187,6 +188,7 @@ export async function POST(request: NextRequest) {
       db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER'] } }, select: { id: true } })
         .then(financeUsers => {
           if (!financeUsers.length) return
+          sendPushToUsers(db, financeUsers.map(u => u.id), { title: 'Payment proof received', body: `${invoiceNumber} (${booking.bookingCode}) is awaiting payment confirmation`, tag: `payment:${payment.id}` }).catch(() => {})
           return db.notification.createMany({
             data: financeUsers.map(u => ({
               userId: u.id,
@@ -251,6 +253,7 @@ export async function POST(request: NextRequest) {
     db.user.findMany({ where: { role: { in: ['FINANCE', 'ADMIN', 'OWNER'] } }, select: { id: true } })
       .then(financeUsers => {
         if (!financeUsers.length) return
+        sendPushToUsers(db, financeUsers.map(u => u.id), { title: 'Invoice requested by Sales', body: `${booking.bookingCode} — ${paymentType} requested by ${submittedByName ?? 'Sales'}`, tag: `payment:${payment.id}` }).catch(() => {})
         return db.notification.createMany({
           data: financeUsers.map(u => ({
             userId: u.id,

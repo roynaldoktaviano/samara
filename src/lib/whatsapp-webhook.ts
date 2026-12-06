@@ -7,7 +7,8 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { notifyNewLead } from '@/lib/lead-notify'
 import { pickNextSalesUserId } from '@/lib/whatsapp-distribution'
-import { autoLinkNewConversation } from '@/lib/whatsapp-lead'
+import { autoLinkNewConversation, syncLeadOwner } from '@/lib/whatsapp-lead'
+import { adminUserIds, chatHolderState, handBackTarget } from '@/lib/chat-notice'
 import { fillLeadContactFromText, isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
 import { recordWhatsappChatAttribution, type WhatsappReferral } from '@/lib/wa-chat-attribution'
 import { runChatDealMaker } from '@/lib/deal-chat'
@@ -226,8 +227,19 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
 
         // Inbound messages
         for (const msg of value.messages ?? []) {
-          const dup = await db.whatsappMessage.findUnique({ where: { providerMessageId: msg.id } })
+          const dup = await db.whatsappMessage.findUnique({ where: { providerMessageId: msg.id }, select: { id: true } })
           if (dup) continue
+
+          // A reaction is a badge on the reacted-to bubble (message_id = its WAMID), not a message
+          // of its own; an empty emoji means the customer took it back. Only when that message is
+          // in this customer's thread — else fall through to the old "Reacted 👍" line below.
+          if (msg.type === 'reaction' && msg.reaction?.message_id) {
+            const { count } = await db.whatsappMessage.updateMany({
+              where: { providerMessageId: msg.reaction.message_id, conversation: { phone: msg.from, brand } },
+              data: { reactionIn: msg.reaction.emoji || null },
+            })
+            if (count) { emitTenantEvent(tenant.id, 'chat'); continue }
+          }
 
           const contactName = value.contacts?.find(c => c.wa_id === msg.from)?.profile?.name ?? null
           let text: string | null = null
@@ -242,7 +254,8 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           } else if (msg.type === 'interactive') {
             text = msg.interactive?.button_reply?.title ?? msg.interactive?.list_reply?.title ?? null
           } else if (msg.type === 'reaction') {
-            // An empty emoji means the customer removed their reaction — nothing to show.
+            // Reacted-to message isn't stored here (handled above when it is) — keep a "Reacted 👍"
+            // line. An empty emoji means the customer removed their reaction — nothing to show.
             if (!msg.reaction?.emoji) continue
             text = `Reacted ${msg.reaction.emoji}`
           } else if (msg.type === 'location' && msg.location) {
@@ -362,31 +375,66 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           // the toast waited for some later event or the 2-min poll).
           const notifTitle = `WhatsApp from ${contactName || msg.from}`
           const notifBody = preview || 'New message'
-          const assignedToId = chatLeadJustLinked
+          let assignedToId = chatLeadJustLinked
             ? ((await db.whatsappConversation.findUnique({ where: { id: conversation.id }, select: { assignedToId: true } }).catch(() => null)) ?? conversation).assignedToId
             : conversation.assignedToId
-          if (existing?.category === 'SPAM') {
+          const isSpam = existing?.category === 'SPAM'
+          // Can the holder act on it? (src/lib/chat-notice.ts) A rep who has left can't even open the
+          // chat → it goes back to this brand's pool and the lead follows. Away / on leave → the
+          // holder keeps it, but the admins are told too so someone covers.
+          let holderAway = false
+          if (assignedToId && !isSpam) {
+            const state = await chatHolderState(db, assignedToId)
+            if (state === 'gone') {
+              const gone = assignedToId
+              const { to, moveLead } = await handBackTarget(db, chatLeadId, gone, () => pickNextSalesUserId(db, brand))
+              // Guarded on the gone holder: several messages delivered at once must not each re-pool
+              // the chat (and push a different rep each time) — the first one wins, the rest follow it.
+              const { count } = await db.whatsappConversation.updateMany({ where: { id: conversation.id, assignedToId: gone }, data: { assignedToId: to } })
+                .catch(e => { console.error('[whatsapp webhook] hand-back failed', e); return { count: 0 } })
+              if (count) {
+                if (moveLead && to && chatLeadId) await syncLeadOwner(db, conversation.id, 'AUTO_DISTRIBUTION').catch(e => console.error('[whatsapp webhook] lead owner sync failed', e))
+                assignedToId = to
+              } else {
+                assignedToId = (await db.whatsappConversation.findUnique({ where: { id: conversation.id }, select: { assignedToId: true } }).catch(() => null))?.assignedToId ?? null
+              }
+              // Taken over by someone Away / on leave (all-away pool fallback) → admins hear too.
+              if (assignedToId && assignedToId !== gone && (await chatHolderState(db, assignedToId)) === 'away') holderAway = true
+            } else if (state === 'away') {
+              holderAway = true
+            }
+          }
+          // Admins already looking at this chat are skipped. Returns who was buzzed, so the deal maker
+          // below doesn't buzz them a second time for the same message.
+          const tellAdmins = async (title: string): Promise<string[]> => {
+            const admins = (await adminUserIds(db)).filter(id => id !== assignedToId && !isViewing(tenant.id, id, conversation.id))
+            if (!admins.length) return []
+            for (const id of admins) sendPushToUser(db, id, { title, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
+            await db.notification.createMany({
+              data: admins.map(userId => ({ userId, type: 'WHATSAPP_MESSAGE', title, body: notifBody, link: chatLink('whatsapp', conversation.id) })),
+            }).then(() => emitTenantEvent(tenant.id, 'chat'), () => {})
+            return admins
+          }
+          let adminsTold: string[] = []
+          if (isSpam) {
             // Marked Spam — the message is kept (Chat › Spam) but nobody is notified
           } else if (assignedToId && isViewing(tenant.id, assignedToId, conversation.id)) {
-            // The rep has this chat open right now — the message just appears in their thread
-            // (the 'chat' event above), so a bell/push on top of it would only be noise.
+            // The rep is looking at this chat right now (focused window, src/components/whatsapp/
+            // WhatsAppThread.tsx) — the message just appears in their thread (the 'chat' event above).
           } else if (assignedToId) {
             sendPushToUser(db, assignedToId, { title: notifTitle, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
             await db.notification.create({
               data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title: notifTitle, body: notifBody, link: chatLink('whatsapp', conversation.id) },
             }).then(() => emitTenantEvent(tenant.id, 'chat'), () => {})
-          } else if (isNewConversation) {
-            // Nobody in this brand's distribution pool — the chat sits unassigned (every SALES
-            // rep can see and claim it), so tell admins once so it doesn't go unanswered.
-            const unassignedTitle = `Unassigned WhatsApp (${brand}) from ${contactName || msg.from}`
-            const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).catch(() => [])
-            for (const a of admins) sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('whatsapp', conversation.id) }).catch(() => {})
-            if (admins.length) {
-              await db.notification.createMany({
-                data: admins.map(a => ({ userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody, link: chatLink('whatsapp', conversation.id) })),
-              }).then(() => emitTenantEvent(tenant.id, 'chat'), () => {})
-            }
+            if (holderAway) adminsTold = await tellAdmins(`WhatsApp (${brand}, rep away) from ${contactName || msg.from}`.slice(0, 300))
+          } else {
+            // Nobody holds the chat (empty pool, released by an admin, holder left with an empty
+            // pool) — every message reaches the admins, not just the first; the push tag folds them
+            // into one card per chat on the phone.
+            adminsTold = await tellAdmins(`Unassigned WhatsApp (${brand}) from ${contactName || msg.from}`.slice(0, 300))
           }
+          // The deal maker below must not buzz the same rep a second time for this same message.
+          const alreadyBuzzed = isSpam ? [] : [...(assignedToId ? [assignedToId] : []), ...adminsTold]
 
           // Then the contact goes into the lead's history: always when the chat just got its Lead,
           // else when they'd been quiet 24h+ (src/lib/lead-contact.ts).
@@ -412,23 +460,29 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
             : null
           // Deal rules (parity B, src/lib/deal-maker.ts): a new Sales chat contact opens a deal in New
           // Enquiry, or joins this brand's open deal (+ 4h task when it came from an ad / website tap).
+          let dealMakerRan = false
           if (chatLeadId && (chatLeadJustLinked || isSessionStart || origin?.kind === 'AD')) {
-            await runChatDealMaker(db, { leadId: chatLeadId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt })
+            dealMakerRan = true
+            await runChatDealMaker(db, { leadId: chatLeadId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt, tenantId: tenant.id, skipPushFor: alreadyBuzzed })
               .catch(e => console.error('[whatsapp webhook] deal maker failed', e))
           } else if (!chatLeadId && origin?.inquiryId && (origin.kind === 'AD' || origin.kind === 'TAP')) {
             // A returning guest (number on a Guest, chat GUEST, no Lead) writing from an ad / website
             // tap is a new enquiry → the guest's deal, like a website form (handover §11 no. 13).
             // Best-effort: never fails the webhook (Meta would retry and the message is deduped).
             const inquiryId = origin.inquiryId
+            dealMakerRan = true
             await (async () => {
               const inq = await db.inquiry.findUnique({ where: { id: inquiryId }, select: { customerId: true } })
               if (inq?.customerId) {
-                await runChatDealMaker(db, { customerId: inq.customerId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt })
+                await runChatDealMaker(db, { customerId: inq.customerId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt, tenantId: tenant.id, skipPushFor: alreadyBuzzed })
               }
             })().catch(e => console.error('[whatsapp webhook] guest deal maker failed', e))
           }
           // Brand-new Lead from this number → "New lead" notice + Leads badge. After the deal maker,
           // so an owner it already told ("New enquiry: …") isn't told twice (src/lib/lead-notify.ts).
+          // The deal maker's bell rows ('New enquiry', 'LOW confidence' check …) are committed now —
+          // ping open pages so the toast doesn't wait for the 2-min poll.
+          if (dealMakerRan) emitTenantEvent(tenant.id, 'leads')
           if (leadCreated && chatLeadId) await notifyNewLead(db, chatLeadId, { via: `WhatsApp (${brand})`, tenantId: tenant.id, push: false })
         }
       }

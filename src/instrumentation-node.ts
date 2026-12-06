@@ -179,8 +179,11 @@ export async function startNodeInstrumentation() {
   // FRESHSALES_DISCONNECTED=1 stops it for good at the cutover (only the Leads source refresh keeps running then).
   // FRESHSALES_ERP_SYNC=create-only (Roy, 4 Dec 2026): the safety net only — people who are in
   // Freshsales but missing from the ERP (a website form the CF7 webhook lost) are added as a Lead +
-  // their deals with the Freshsales owner; nothing already in the ERP is changed, and the Freshchat
-  // import / mirror / chat-assignee steps are skipped.
+  // their deals with the Freshsales owner; nothing already in the ERP is changed and the
+  // chat-assignee step is skipped. The Freshchat import + mirror still run in create-only (Roy,
+  // 5 Dec 2026: "chatnya terputus") — sales still reply from Freshchat on the old Samara number and
+  // Meta never echoes those replies to the ERP, so without the mirror the ERP thread only shows the
+  // customer's side. The mirror only adds messages (deduped); FRESHCHAT_MIRROR=off skips it.
   if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off' && process.env.FRESHSALES_DISCONNECTED !== '1') {
     const createOnly = process.env.FRESHSALES_ERP_SYNC === 'create-only'
     let syncing = false
@@ -196,26 +199,25 @@ export async function startNodeInstrumentation() {
         const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
         if (!apiKey || !domain) return
         const log = (m: string) => console.log(`[freshsales-erp-sync] ${m.trim()}`)
-        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log, { createOnly })
-        if (createOnly) {
-          const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
-          const changed = await refreshLeadEntrySources(db)
-          if (changed) log(`lead entry source: ${changed} updated`)
-          return
-        }
+        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log, { createOnly, tenantId: tenant?.id ?? null })
         // Read-only Freshchat chat history (WhatsApp / IG / Messenger / web) — new + recently active
         // conversations; needs FRESHCHAT_API_TOKEN + FRESHCHAT_API_URL in the server env.
-        const { freshchatFromEnv, runFreshchatSync } = await import('@/lib/freshchat-import')
-        const fc = freshchatFromEnv(log)
-        if (fc) {
-          await runFreshchatSync(db, fc, { log })
-          // …and copy new messages into the ERP's own WhatsApp / IG / Messenger threads
-          const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
-          await mirrorFreshchatToErpChats(db, { apply: true, log })
+        if (process.env.FRESHCHAT_MIRROR !== 'off') {
+          const { freshchatFromEnv, runFreshchatSync } = await import('@/lib/freshchat-import')
+          const fc = freshchatFromEnv(log)
+          if (fc) {
+            await runFreshchatSync(db, fc, { log })
+            // …and copy new messages into the ERP's own WhatsApp / IG / Messenger threads
+            const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
+            await mirrorFreshchatToErpChats(db, { apply: true, log })
+          } else log('freshchat: FRESHCHAT_API_TOKEN / FRESHCHAT_API_URL missing — chats not mirrored')
         }
-        // Chats copied from Freshchat are held by their Freshchat assignee (ERP only — never written back)
-        const { syncChatAssigneesFromFreshchat } = await import('@/lib/lead-chat-owner')
-        await syncChatAssigneesFromFreshchat(db, log)
+        // Chats copied from Freshchat are held by their Freshchat assignee (ERP only — never written
+        // back). Not in create-only: ERP chat owners are no longer overwritten from Freshchat.
+        if (!createOnly) {
+          const { syncChatAssigneesFromFreshchat } = await import('@/lib/lead-chat-owner')
+          await syncChatAssigneesFromFreshchat(db, log)
+        }
         // Re-derive each lead's source (Leads page tabs) now that new chats / details are in.
         const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
         const changed = await refreshLeadEntrySources(db)

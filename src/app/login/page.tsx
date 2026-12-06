@@ -66,7 +66,19 @@ export default function LoginPage() {
     }
 
     const session = await getSession();
-    const dest = session?.user?.isSuperAdmin ? "/super-admin" : "/";
+    let dest = session?.user?.isSuperAdmin ? "/super-admin" : "/";
+    // Came here from a tapped notification after the session expired (/?open=whatsapp:<id> →
+    // middleware → /login?callbackUrl=…): go back to exactly that chat / lead. Same-origin only, so
+    // the login page can't be used as an open redirect.
+    if (!session?.user?.isSuperAdmin) {
+      const cb = new URLSearchParams(window.location.search).get("callbackUrl");
+      if (cb) {
+        try {
+          const u = new URL(cb, window.location.origin);
+          if (u.origin === window.location.origin && !u.pathname.startsWith("/login")) dest = u.pathname + u.search + u.hash;
+        } catch { /* malformed callbackUrl — keep the default */ }
+      }
+    }
     const branding = getTenantBranding(session?.user?.tenantSlug, {
       logoUrl: session?.user?.tenantLogoUrl,
     });

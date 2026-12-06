@@ -51,7 +51,13 @@ async function reconcileOwnership(db: PrismaClient, conversationId: string, lead
   ])
   if (!lead || !conv) return
   if (lead.ownerId && lead.ownerId !== conv.assignedToId) {
-    if (conv.assignedToId && !(await isSalesUserStillEmployed(db, lead.ownerId))) return
+    // Gone owner: the lead follows the chat's holder instead (one rep holds chat + lead + deal,
+    // and the deal maker then reuses that rep rather than spending a second round-robin turn).
+    // With no holder the chat stays unassigned, so the "unassigned → admins" notice still fires.
+    if (!(await isSalesUserStillEmployed(db, lead.ownerId))) {
+      if (conv.assignedToId) await recordLeadOwner(db, leadId, conv.assignedToId, 'AUTO_DISTRIBUTION')
+      return
+    }
     await db.whatsappConversation.update({ where: { id: conversationId }, data: { assignedToId: lead.ownerId } })
   } else if (!lead.ownerId && conv.assignedToId) {
     await recordLeadOwner(db, leadId, conv.assignedToId, 'AUTO_DISTRIBUTION')

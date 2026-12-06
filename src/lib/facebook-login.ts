@@ -15,7 +15,26 @@ import { WHATSAPP_BRAND_LABELS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } fro
 // instagram_basic, instagram_manage_messages → its id is "Facebook Login for Business Configuration ID".
 
 const GRAPH = `https://graph.facebook.com/${WHATSAPP_GRAPH_VERSION}`
-const PAGE_FIELDS = ['messages', 'message_echoes', 'message_reactions', 'messaging_postbacks', 'message_deliveries', 'message_reads']
+// standby: messages + replies of a conversation another connected app (Freshchat) holds — see
+// MetaMessagingBody in src/lib/meta-dm.ts. Also re-applied to connected Pages by
+// scripts/meta-dm-subscribe.ts.
+export const PAGE_FIELDS = ['messages', 'message_echoes', 'message_reactions', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'standby']
+
+/**
+ * The fields to POST to /{page-id}/subscribed_apps: PAGE_FIELDS plus whatever THIS app already has on
+ * the Page. That POST replaces the app's whole field list, so sending PAGE_FIELDS alone would silently
+ * drop e.g. `leadgen` when Meta lead forms (src/app/api/webhooks/meta-leads) run on the same app — and
+ * lead-form enquiries would stop arriving. Throws when it can't tell which entry is this app's.
+ */
+export async function pageFieldsToSubscribe(pageId: string, pageToken: string, appId: string | null): Promise<string[]> {
+  const res = await fetch(`${GRAPH}/${pageId}/subscribed_apps`, { headers: { Authorization: `Bearer ${pageToken}` } })
+  const j = await res.json().catch(() => ({})) as { data?: { id?: string; subscribed_fields?: string[] }[]; error?: { message?: string } }
+  if (!res.ok || j.error) throw new Error(`Could not read the Page's current webhook fields: ${j.error?.message ?? res.status}`)
+  const apps = j.data ?? []
+  if (!appId && apps.length > 1) throw new Error('Meta App ID is not set — cannot tell which subscription is ours, not changing it')
+  const mine = appId ? apps.find(a => a.id === appId) : apps[0]
+  return [...new Set([...(mine?.subscribed_fields ?? []), ...PAGE_FIELDS])]
+}
 
 const PAGE_NAME_KEYS: Record<WhatsappBrand, TenantSecretKey> = {
   SAMARA: 'metaDmSamaraPageName', MISCHIEF: 'metaDmMischiefPageName', OTIUM: 'metaDmOtiumPageName', SILOINA: 'metaDmSiloinaPageName',
@@ -108,8 +127,9 @@ export async function connectFacebookLogin(tenantId: string, brand: WhatsappBran
 
   let subscribeError: string | null = null
   try {
+    const fields = await pageFieldsToSubscribe(page.id, page.access_token!, (await appConfig(tenantId))?.appId ?? null)
     const sub = await fbJson<{ success?: boolean }>(await fetch(
-      `${GRAPH}/${page.id}/subscribed_apps?${new URLSearchParams({ subscribed_fields: PAGE_FIELDS.join(',') })}`,
+      `${GRAPH}/${page.id}/subscribed_apps?${new URLSearchParams({ subscribed_fields: fields.join(',') })}`,
       { method: 'POST', headers: { Authorization: `Bearer ${page.access_token}` } },
     ))
     if (!sub.success) subscribeError = 'Facebook did not confirm the Page webhook subscription'

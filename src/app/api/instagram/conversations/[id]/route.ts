@@ -6,6 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { salesCanAccessConversation } from '@/lib/whatsapp-distribution'
 import { canMarkChatRead } from '@/lib/chat-read'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { chatLink } from '@/lib/chat-link'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -43,6 +44,11 @@ export async function PATCH(_req: NextRequest, { params }: { params: Promise<{ i
   const db = await getDb(session)
   const existing = await db.instagramConversation.findUnique({ where: { id }, select: { assignedToId: true } })
   if (!existing || (role === 'SALES' && !salesCanAccessConversation(existing, session.user.id))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  // Opening the chat = its bell notices were seen. Only the caller's own rows (an admin opening a
+  // rep's chat clears the admin's "Unassigned …" notices, never the rep's), so the bell's unread
+  // count keeps meaning "not handled yet" instead of growing without end.
+  const cleared = await db.notification.updateMany({ where: { userId: session.user.id, link: chatLink('instagram', id), isRead: false }, data: { isRead: true } }).catch(() => ({ count: 0 }))
+  if (cleared.count) emitTenantEvent(session.user.tenantId, 'chat')
   if (!canMarkChatRead(existing.assignedToId, session.user.id)) return NextResponse.json({ marked: false })
   const conversation = await db.instagramConversation.update({ where: { id }, data: { unreadCount: 0 } }).catch(() => null)
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })

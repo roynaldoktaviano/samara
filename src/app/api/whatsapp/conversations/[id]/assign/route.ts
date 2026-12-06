@@ -45,14 +45,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   await db.whatsappConversation.update({ where: { id }, data: { assignedToId } })
   await syncLeadOwner(db, id, 'MANUAL').catch(() => {})
-  emitTenantEvent(session.user.tenantId, 'chat')
 
   if (assignedToId && assignedToId !== conversation.assignedToId && assignedToId !== session.user.id) {
     const title = `WhatsApp chat assigned to you: ${conversation.contactName || conversation.phone}`
     const body = `Reassigned by ${session.user.name ?? session.user.email ?? 'Admin'}`
-    db.notification.create({ data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink('whatsapp', id) } }).catch(() => {})
     sendPushToUser(db, assignedToId, { title, body, url: chatPushUrl('whatsapp', id) }).catch(() => {})
+    // Bell row first, then the realtime ping — so the new holder's open page finds it on refetch.
+    await db.notification.create({ data: { userId: assignedToId, type: 'WHATSAPP_MESSAGE', title, body, link: chatLink('whatsapp', id) } }).catch(() => {})
   }
+  emitTenantEvent(session.user.tenantId, 'chat')
 
   return NextResponse.json({ ok: true })
 }

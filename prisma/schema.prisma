@@ -2274,6 +2274,12 @@ model PushSubscription {
   auth      String
   userAgent String?
   createdAt DateTime @default(now())
+  // Delivery tracking (src/lib/push.ts + POST /api/push/ack). lastSentAt = the OLDEST push sent
+  // since the device last confirmed one (only set when nothing is pending), lastDeliveredAt = the
+  // last time the device's service worker confirmed a push arrived. lastSentAt > lastDeliveredAt
+  // for a while ⇒ the push service accepts our sends but the device never gets them.
+  lastSentAt      DateTime?
+  lastDeliveredAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -5280,6 +5286,10 @@ model WhatsappMessage {
   replyToId String?
   replyTo   WhatsappMessage?  @relation("WhatsappMessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
   replies   WhatsappMessage[] @relation("WhatsappMessageReplies")
+
+  // The customer's emoji reaction to this message, shown as a badge on its bubble like
+  // WhatsApp does (not as a message of its own). Null = none / removed.
+  reactionIn String?
 
   @@index([conversationId, createdAt])
 }

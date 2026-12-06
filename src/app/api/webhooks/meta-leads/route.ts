@@ -346,8 +346,10 @@ async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string, 
   }, { timeout: 20000 })
 
   if (!result.duplicate) {
-    await flushDealPushes(db, result.pushes)
-    if (newLeadId) await notifyNewLead(db, newLeadId, { via: 'Meta lead form', tenantId })
+    await Promise.all([
+      flushDealPushes(db, result.pushes, { tenantId }),
+      newLeadId ? notifyNewLead(db, newLeadId, { via: 'Meta lead form', tenantId }) : null,
+    ])
     logActivity({
       userId: '', userName: 'Meta Lead Ads', userRole: 'SYSTEM',
       action: 'CREATE', entity: result.ownerType === 'customer' ? 'Customer' : 'Lead', entityId: result.ownerId,

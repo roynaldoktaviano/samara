@@ -43,6 +43,10 @@ export async function runChatDealMaker(db: PrismaClient, p: {
   actingUserId?: string | null
   /** Manual "Sales" triage / "Create lead": only make sure the lead has an open deal for this brand — no note. */
   ensureOnly?: boolean
+  /** Realtime ping after the deal maker's bell rows are committed. */
+  tenantId?: string | null
+  /** Who the chat notice already buzzed for this message (holder / admins) — no second push for it. */
+  skipPushFor?: string[] | null
 }): Promise<void> {
   const guestOnly = !p.leadId && !!p.customerId
   if (!p.leadId && !guestOnly) return
@@ -94,6 +98,9 @@ export async function runChatDealMaker(db: PrismaClient, p: {
     initialStage,
     actingUserId: p.actingUserId ?? null,
     at: p.at,
+    tenantId: p.tenantId ?? null,
+    skipPushFor: p.skipPushFor ?? null,
+    whatsappConversationId: p.whatsappConversationId ?? null,
   })
   // Website tap matched by timing with 2+ candidates → a "check by hand" task for the deal owner.
   if (p.origin?.kind === 'TAP') await ensureLowMatchTask(db, p.origin.inquiryId).catch(e => console.error('[deal-chat] low-match task failed', e))

@@ -181,6 +181,9 @@ const FAILURE_REASON_LABEL: Record<WebhookFailure['reason'], string> = {
 }
 
 /* ─── Main Component ─────────────────────────────────────────────────────── */
+// Select value for "no owner" (a Radix SelectItem can't use an empty string).
+const UNOWNED_OWNER = '__unowned__'
+
 export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
   // "New lead" notice / push clicked → open that lead's detail once.
   deepLinkId?: string | null
@@ -251,6 +254,13 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
   const [bulkDeleting, setBulkDeleting] = useState(false)
   const [bulkErrors, setBulkErrors] = useState<string[]>([])
+
+  // Sales owner — changed by ADMIN / OWNER only (an OWNER's session role is ADMIN). The lead's
+  // chats and open deals follow the owner (POST /api/leads/[id]/owner).
+  const [salesUsers, setSalesUsers] = useState<{ id: string; name: string | null; email: string }[]>([])
+  const [ownerBusy, setOwnerBusy] = useState(false)
+  const [bulkOwnerTarget, setBulkOwnerTarget] = useState<string | null>(null) // user id, or UNOWNED_OWNER
+  const [bulkOwnerErrors, setBulkOwnerErrors] = useState<string[]>([])
 
   // submissions the CF7 webhook rejected before they ever became a Lead
   const [failuresOpen, setFailuresOpen] = useState(false)
@@ -435,6 +445,68 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     } finally {
       setDeleting(false)
     }
+  }
+
+  /* ── sales owner (ADMIN / OWNER) ── */
+  useEffect(() => {
+    if (!isAdmin) return
+    fetch('/api/users')
+      .then(r => r.ok ? r.json() : [])
+      .then((users: { id: string; name: string | null; email: string; role: string }[]) =>
+        setSalesUsers(users.filter(u => u.role === 'SALES').sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email))))
+      .catch(() => {})
+  }, [isAdmin])
+
+  const salesLabel = (id: string | null | undefined) => {
+    if (!id) return 'nobody (unassigned)'
+    const u = salesUsers.find(x => x.id === id)
+    return u ? (u.name ?? u.email) : 'the selected rep'
+  }
+
+  // One lead; returns the error text, or null when it worked.
+  const postOwner = async (leadId: string, ownerId: string | null): Promise<string | null> => {
+    const res = await fetch(`/api/leads/${leadId}/owner`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ownerId }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) return data?.error ?? 'Failed to change owner'
+    const owner = (data?.owner ?? null) as Lead['owner']
+    setLeads(cur => cur.map(l => l.id === leadId ? { ...l, owner } : l))
+    setDetail(cur => cur?.id === leadId ? { ...cur, owner } : cur)
+    return null
+  }
+
+  const changeOwner = async (lead: Lead, ownerId: string | null) => {
+    if ((lead.owner?.id ?? null) === ownerId) return
+    setOwnerBusy(true)
+    try {
+      const err = await postOwner(lead.id, ownerId)
+      if (err) { toast.error(err); return }
+      toast.success(ownerId ? `${lead.name} → ${salesLabel(ownerId)}` : `${lead.name} is now unassigned`)
+      fetchLeads(page)
+    } finally {
+      setOwnerBusy(false)
+    }
+  }
+
+  const confirmBulkOwner = async () => {
+    if (!bulkOwnerTarget) return
+    const ownerId = bulkOwnerTarget === UNOWNED_OWNER ? null : bulkOwnerTarget
+    setOwnerBusy(true)
+    setBulkOwnerErrors([])
+    const errors: string[] = []
+    for (const id of selectedIds) {
+      const l = leads.find(x => x.id === id)
+      if ((l?.owner?.id ?? null) === ownerId) continue
+      const err = await postOwner(id, ownerId)
+      if (err) errors.push(`${l?.name ?? id}: ${err}`)
+    }
+    setOwnerBusy(false)
+    fetchLeads(page)
+    if (errors.length) { setBulkOwnerErrors(errors); return }
+    toast.success(`${selectedIds.size} lead${selectedIds.size > 1 ? 's' : ''} → ${salesLabel(ownerId)}`)
+    setBulkOwnerTarget(null)
+    setSelectedIds(new Set())
   }
 
   /* ── bulk delete ── */
@@ -675,6 +747,15 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
             {isAdmin && selectedIds.size > 0 && (
               <div className="max-md:hidden ml-auto flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">{selectedIds.size} selected</span>
+                <Select value="" onValueChange={v => { setBulkOwnerErrors([]); setBulkOwnerTarget(v) }} disabled={ownerBusy}>
+                  <SelectTrigger aria-label="Assign selected leads to a sales owner" size="sm" className="h-8 w-44">
+                    <SelectValue placeholder={<span className="flex items-center gap-1.5"><UserPlus className="h-3.5 w-3.5" /> Assign owner…</span>} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                    <SelectItem value={UNOWNED_OWNER}>No owner (unassign)</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button
                   variant="destructive" size="sm"
                   onClick={() => { setBulkErrors([]); setBulkDeleteOpen(true) }}
@@ -1136,6 +1217,29 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                   <p className="max-md:hidden text-[11px] text-muted-foreground">
                     Stages move on their own as you reply from the ERP, create a booking, generate the invoice and confirm the first payment — pick one here to move it by hand.
                   </p>
+                  {isAdmin && (
+                    <div className="flex items-center justify-between flex-wrap gap-2 border-t pt-2.5">
+                      <p className="text-xs text-muted-foreground uppercase tracking-wide">Sales Owner</p>
+                      <Select
+                        value={detail.owner?.id ?? UNOWNED_OWNER}
+                        onValueChange={v => changeOwner(detail, v === UNOWNED_OWNER ? null : v)}
+                        disabled={ownerBusy}
+                      >
+                        <SelectTrigger aria-label="Sales owner" className="w-full sm:w-56"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={UNOWNED_OWNER}>No owner</SelectItem>
+                          {/* Current owner who is no longer a SALES user (role changed) still shows by name */}
+                          {detail.owner && !salesUsers.some(u => u.id === detail.owner?.id) && (
+                            <SelectItem value={detail.owner.id}>{detail.owner.name}</SelectItem>
+                          )}
+                          {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <p className="w-full max-md:hidden text-[11px] text-muted-foreground">
+                        This person&rsquo;s WhatsApp / Instagram chats and open deals move with the owner. The new owner gets a notification.
+                      </p>
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm max-md:gap-x-4 max-md:rounded-xl max-md:border max-md:bg-card max-md:p-4">
                   {[
@@ -1143,7 +1247,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                     ['Phone', detail.phone],
                     ['Instagram', detail.instagram ? `@${detail.instagram}` : null],
                     ['Country', detail.nationality],
-                    ['Sales Owner', detail.owner?.name ?? 'Unassigned'],
+                    ['Sales Owner', isAdmin ? null : (detail.owner?.name ?? 'Unassigned')],
                     ['Yacht / Product Interest', detail.productInterest],
                     ['Destination', detail.destinationId ? destinationMap[detail.destinationId] : null],
                     ['Travel Dates', (detail.travelStartDate && detail.travelEndDate)
@@ -1409,6 +1513,38 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
             >
               {deleting ? 'Deleting…' : 'Delete Lead'}
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ── Bulk Assign Owner Confirmation ────────────────────────────────── */}
+      <AlertDialog open={!!bulkOwnerTarget} onOpenChange={open => { if (!open && !ownerBusy) { setBulkOwnerTarget(null); setBulkOwnerErrors([]) } }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {bulkOwnerTarget === UNOWNED_OWNER ? 'Unassign' : 'Assign'} {selectedIds.size} Lead{selectedIds.size > 1 ? 's' : ''}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {bulkOwnerTarget === UNOWNED_OWNER
+                ? `Remove the sales owner from ${selectedIds.size} selected lead${selectedIds.size > 1 ? 's' : ''}? Their chats become unassigned too.`
+                : `Give ${selectedIds.size} selected lead${selectedIds.size > 1 ? 's' : ''} to ${salesLabel(bulkOwnerTarget)}? Their chats and open deals move along, and ${salesLabel(bulkOwnerTarget)} gets a notification for each.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {bulkOwnerErrors.length > 0 && (
+            <div className="text-xs text-destructive bg-destructive/8 border border-destructive/20 rounded-lg px-3 py-2 space-y-0.5">
+              <p className="font-semibold mb-1">Some leads could not be changed:</p>
+              {bulkOwnerErrors.map((e, i) => <p key={i}>• {e}</p>)}
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={ownerBusy} onClick={() => { if (bulkOwnerErrors.length > 0) setSelectedIds(new Set()) }}>
+              {bulkOwnerErrors.length > 0 ? 'Close' : 'Cancel'}
+            </AlertDialogCancel>
+            {bulkOwnerErrors.length === 0 && (
+              <AlertDialogAction disabled={ownerBusy} onClick={e => { e.preventDefault(); confirmBulkOwner() }}>
+                {ownerBusy ? 'Saving…' : bulkOwnerTarget === UNOWNED_OWNER ? `Unassign ${selectedIds.size}` : `Assign ${selectedIds.size}`}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

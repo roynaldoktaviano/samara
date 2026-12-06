@@ -17,7 +17,8 @@ import { WHATSAPP_BRANDS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } from '@/l
 
 export const IG_GRAPH = `https://graph.instagram.com/${WHATSAPP_GRAPH_VERSION}`
 const SCOPES = ['instagram_business_basic', 'instagram_business_manage_messages']
-const SUBSCRIBED_FIELDS = ['messages', 'messaging_postbacks', 'messaging_seen', 'message_reactions']
+// standby: see PAGE_FIELDS in src/lib/facebook-login.ts
+export const SUBSCRIBED_FIELDS = ['messages', 'messaging_postbacks', 'messaging_seen', 'message_reactions', 'standby']
 const DAY_MS = 24 * 60 * 60 * 1000
 // Refresh once a token is within this long of expiring (Meta only refreshes tokens ≥ 24h old).
 const REFRESH_WITHIN_MS = 15 * DAY_MS

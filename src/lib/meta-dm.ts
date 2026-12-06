@@ -14,6 +14,8 @@ import { runChatDealMaker } from '@/lib/deal-chat'
 import { recordLeadInbound, recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { IG_GRAPH, getIgLoginToken } from '@/lib/instagram-login'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
+import { adminUserIds, chatHolderState, handBackTarget } from '@/lib/chat-notice'
+import { setLeadOwner } from '@/lib/whatsapp-lead'
 
 // Facebook Messenger + Instagram Direct, both through the Messenger Platform (one Meta
 // App, each brand's Facebook Page with its linked Instagram account). Inbound events come
@@ -261,19 +263,27 @@ export interface MetaMessagingEvent {
 }
 export interface MetaMessagingBody {
   object?: string
-  entry?: { id: string; time?: number; messaging?: MetaMessagingEvent[] }[]
+  /**
+   * `standby`: the same events, delivered while another app connected to the Page / IG account
+   * (Freshchat) holds the conversation (Meta's handover protocol / conversation routing) — the
+   * ERP then gets the customer's messages and that app's replies (as echoes) here instead of in
+   * `messaging`. Needs the `standby` webhook field (Page + Instagram) in the Meta App.
+   */
+  entry?: { id: string; time?: number; messaging?: MetaMessagingEvent[]; standby?: MetaMessagingEvent[] }[]
 }
 
 /** True if the payload carries Messenger/Instagram DM events (vs. e.g. leadgen changes). */
 export function hasMetaMessagingEvents(body: MetaMessagingBody): boolean {
-  return (body.object === 'page' || body.object === 'instagram') && !!body.entry?.some(e => e.messaging?.length)
+  return (body.object === 'page' || body.object === 'instagram') && !!body.entry?.some(e => e.messaging?.length || e.standby?.length)
 }
 
 async function fetchProfile(platform: MetaDmPlatform, userId: string, auth: { token: string; graph: string } | null) {
   if (!auth) return null
   const fields = platform === 'INSTAGRAM' ? 'name,username,profile_pic' : 'first_name,last_name,profile_pic'
   try {
-    const res = await fetch(`${auth.graph}/${userId}?fields=${fields}`, { headers: { Authorization: `Bearer ${auth.token}` } })
+    // Bounded: a hanging Graph call would hold back the rep's push for a brand-new enquiry (and
+    // every later event in the batch). On timeout the poller's / event's name is used instead.
+    const res = await fetch(`${auth.graph}/${userId}?fields=${fields}`, { headers: { Authorization: `Bearer ${auth.token}` }, signal: AbortSignal.timeout(3000) })
     if (!res.ok) return null
     const p = await res.json() as { name?: string; username?: string; first_name?: string; last_name?: string; profile_pic?: string }
     return {
@@ -343,7 +353,9 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
 
   try {
     for (const entry of body.entry ?? []) {
-      for (const event of entry.messaging ?? []) {
+      // Standby events are stored exactly like messaging ones (Roy, 5 Dec 2026: chats Freshchat
+      // held never reached the ERP); the mid check below keeps a message seen in both only once.
+      for (const event of [...(entry.messaging ?? []), ...(entry.standby ?? [])]) {
         const isEcho = !!event.message?.is_echo
         const ourAccountId = isEcho ? event.sender.id : event.recipient.id
         const customerId = isEcho ? event.recipient.id : event.sender.id
@@ -402,8 +414,13 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         const preview = previewOf(described.text, firstMediaType)
         // When the message was actually sent — the Messenger poller hands in older messages.
         const now = event.timestamp ? new Date(event.timestamp) : new Date()
-        // Picked up long after it was sent (poller backfill) — store it, but don't ping anyone.
-        const stale = Date.now() - now.getTime() > 15 * 60_000
+        // Picked up long after it was sent. `stale` (15 min+) keeps old history from moving the
+        // pipeline / deal maker; `quiet` (24h+, the poller's first-run backfill) is the only thing that
+        // silences the notice — a real message that arrives late (the ERP was down for a deploy, Meta
+        // redelivered after a 500) still has to reach the rep.
+        const ageMs = Date.now() - now.getTime()
+        const stale = ageMs > 15 * 60_000
+        const quiet = ageMs > 24 * 60 * 60_000
 
         // ── Echo: a reply sent from our side ──
         if (isEcho) {
@@ -446,18 +463,23 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         let before = await db.instagramConversation.findUnique({ where: key, select: { id: true, leadId: true, lastInboundAt: true } })
         // First Meta message from someone whose history was copied over from Freshchat
         // (src/lib/freshchat-mirror.ts) — continue that thread instead of opening a second one.
+        let adoptedThread = false
         if (!before) {
           const adopted = await adoptFreshchatHistoryThread(db, {
             platform, brand, externalUserId: customerId, ourAccountId,
             username: profile?.username ?? null, displayName: profile?.displayName ?? event.customerName ?? null, profilePicUrl: profile?.profilePicUrl ?? null,
           }).catch(() => null)
-          if (adopted) before = await db.instagramConversation.findUnique({ where: key, select: { id: true, leadId: true, lastInboundAt: true } })
+          if (adopted) {
+            adoptedThread = true
+            before = await db.instagramConversation.findUnique({ where: key, select: { id: true, leadId: true, lastInboundAt: true } })
+          }
         }
         let conversation = before && await touch(before.id)
         let isNew = false
-        // Thread opened by our side (e.g. a private reply to a Page comment) — the customer's first
-        // message is when it enters the distribution pool, same as a thread they started.
-        if (conversation && !isEcho && !before?.lastInboundAt && !conversation.assignedToId) {
+        // Thread opened by our side (e.g. a private reply to a Page comment), or Freshchat history
+        // copied over with nobody to hold it — the customer's first message to the ERP is when it
+        // enters the distribution pool, same as a thread they started.
+        if (conversation && !isEcho && (!before?.lastInboundAt || adoptedThread) && !conversation.assignedToId) {
           const pick = await pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM')
           if (pick) {
             await db.instagramConversation.updateMany({ where: { id: conversation.id, assignedToId: null }, data: { assignedToId: pick } })
@@ -543,7 +565,7 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
             // Deal rules: a note on this brand's open deal only — DMs never open a deal by themselves;
             // sales use the chat panel's "Create deal" (src/lib/deal-chat.ts).
             if (!stale) {
-              await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', text: preview, at: now })
+              await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', text: preview, at: now, tenantId, skipPushFor: conversation.assignedToId ? [conversation.assignedToId] : [] })
                 .catch(e => console.error('[meta-dm] deal maker failed', e))
             }
           }
@@ -553,7 +575,7 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           // Email / phone typed in the DM → onto the lead (Meta doesn't share them otherwise).
           if (leadId) await fillLeadContactFromText(db, leadId, described.text)
           // Brand-new Lead from this DM → "New lead" notice + Leads badge (src/lib/lead-notify.ts).
-          if (created && leadId && !stale) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
+          if (created && leadId && !quiet) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
           // Linking to an existing lead may have handed the chat to that lead's owner.
           if (justLinked && !created) {
             conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
@@ -562,22 +584,53 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           console.error('[meta-dm] lead link/history failed', e)
         }
 
-        if (stale) continue
+        if (quiet) continue
         const who = conversation.displayName || (conversation.igUsername ? `@${conversation.igUsername}` : null) || profile?.displayName || 'customer'
         const label = META_DM_PLATFORM_LABELS[platform]
         const title = isNew ? `New ${label} DM: ${who}` : `${label}: ${who}`
         const notifBody = preview || 'New message'
-        if (conversation.assignedToId && !isViewing(tenantId, conversation.assignedToId, conversation.id)) {
-          db.notification.create({ data: { userId: conversation.assignedToId, type: 'WHATSAPP_MESSAGE', title, body: notifBody, link: chatLink('instagram', conversation.id) } }).catch(() => {})
-          sendPushToUser(db, conversation.assignedToId, { title, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})
-        } else if (!conversation.assignedToId && isNew) {
-          const unassignedTitle = `Unassigned ${label} DM: ${who}`
-          db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).then(admins => {
-            for (const a of admins) {
-              db.notification.create({ data: { userId: a.id, type: 'WHATSAPP_MESSAGE', title: unassignedTitle, body: notifBody, link: chatLink('instagram', conversation.id) } }).catch(() => {})
-              sendPushToUser(db, a.id, { title: unassignedTitle, body: notifBody, url: chatPushUrl('instagram', conversation.id) }).catch(() => {})
+        const convId = conversation.id
+        // Same rule as WhatsApp (src/lib/chat-notice.ts): a holder who has left → back to the pool;
+        // Away / on leave → holder + admins; nobody → admins on every message.
+        let holder = conversation.assignedToId
+        let holderAway = false
+        if (holder) {
+          const state = await chatHolderState(db, holder)
+          if (state === 'gone') {
+            const gone = holder
+            const leadId = conversation.leadId
+            const { to, moveLead } = await handBackTarget(db, leadId, gone, () => pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM'))
+            // Guarded on the gone holder (concurrent deliveries); the lead (+ its other chats) only
+            // follows when the pool picked — an active lead owner keeps their lead and chats.
+            const { count } = await db.instagramConversation.updateMany({ where: { id: convId, assignedToId: gone }, data: { assignedToId: to } })
+              .catch(e => { console.error('[meta-dm] hand-back failed', e); return { count: 0 } })
+            if (count) {
+              if (moveLead && to && leadId) await setLeadOwner(db, leadId, to, 'AUTO_DISTRIBUTION').catch(e => console.error('[meta-dm] lead owner hand-back failed', e))
+              holder = to
+            } else {
+              holder = (await db.instagramConversation.findUnique({ where: { id: convId }, select: { assignedToId: true } }).catch(() => null))?.assignedToId ?? null
             }
-          }).catch(() => {})
+            if (holder && holder !== gone && (await chatHolderState(db, holder)) === 'away') holderAway = true
+          } else if (state === 'away') {
+            holderAway = true
+          }
+        }
+        const tellAdmins = async (adminTitle: string) => {
+          const admins = (await adminUserIds(db)).filter(id => id !== holder && !isViewing(tenantId, id, convId))
+          if (!admins.length) return
+          for (const id of admins) sendPushToUser(db, id, { title: adminTitle, body: notifBody, url: chatPushUrl('instagram', convId) }).catch(() => {})
+          await db.notification.createMany({ data: admins.map(userId => ({ userId, type: 'WHATSAPP_MESSAGE', title: adminTitle, body: notifBody, link: chatLink('instagram', convId) })) }).catch(() => {})
+        }
+        if (holder && isViewing(tenantId, holder, convId)) {
+          // Looking at this thread right now (focused window) — the message just appears in it.
+        } else if (holder) {
+          sendPushToUser(db, holder, { title, body: notifBody, url: chatPushUrl('instagram', convId) }).catch(() => {})
+          // Awaited: the bell row must exist before the realtime ping below, or the open page's
+          // refetch misses it and the toast waits for the 2-min poll.
+          await db.notification.create({ data: { userId: holder, type: 'WHATSAPP_MESSAGE', title, body: notifBody, link: chatLink('instagram', convId) } }).catch(() => {})
+          if (holderAway) await tellAdmins(`${label} (rep away): ${who}`.slice(0, 300))
+        } else {
+          await tellAdmins(`Unassigned ${label} DM: ${who}`.slice(0, 300))
         }
       }
     }

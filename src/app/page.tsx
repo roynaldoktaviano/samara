@@ -108,7 +108,9 @@ import WhatsappDistributionSettings from '@/components/whatsapp/WhatsappDistribu
 import WhatsappTemplateSettings from '@/components/whatsapp/WhatsappTemplateSettings'
 import WhatsappProfileSettings from '@/components/whatsapp/WhatsappProfileSettings'
 import ChatResponseTime from '@/components/chat/ChatResponseTime'
+import NotificationHealth from '@/components/chat/NotificationHealth'
 import { PushNotificationSettings } from '@/components/PushNotificationSettings'
+import { PushHealthBanner } from '@/components/PushHealthBanner'
 import SalesPipeline from '@/components/leads/SalesPipeline'
 import FreshsalesArchive from '@/components/freshsales/FreshsalesArchive'
 import Banks from '@/components/banks/Banks'
@@ -242,10 +244,31 @@ const NOTIF_COLOR: Record<string, string> = {
   PO_FULLY_PAID: 'text-success',
 }
 
-function playChime() {
+// One AudioContext for the whole page. A context made outside a user gesture starts 'suspended'
+// (always on iOS / Safari, and on Chrome before the first interaction), and the chime always plays
+// from a fetch callback — so the context is unlocked on the first tap / key press (see
+// unlockChime, wired up in Home) and resumed before each chime. A new context per chime also
+// leaked an audio thread every time.
+let chimeCtx: AudioContext | null = null
+function getChimeCtx(): AudioContext | null {
+  if (chimeCtx) return chimeCtx
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    const ctx = new AudioCtx();
+    chimeCtx = new AudioCtx()
+  } catch { /* AudioContext not supported */ }
+  return chimeCtx
+}
+function unlockChime() {
+  const ctx = getChimeCtx()
+  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {})
+}
+
+function playChime() {
+  try {
+    const ctx = getChimeCtx()
+    if (!ctx) return
+    // 'suspended', or 'interrupted' (WebKit, after the app was in the background)
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
     ([
       [880, 0,    0.5],
       [659, 0.18, 0.5],
@@ -323,6 +346,8 @@ export default function Home() {
   const [openParam] = useState(() => typeof window === 'undefined' ? null : parseChatLink(new URLSearchParams(window.location.search).get('open')))
   // Same for a "New lead" push (`?open=lead:<id>`) → Leads page with that lead open.
   const [openLeadParam] = useState(() => typeof window === 'undefined' ? null : parseLeadLink(new URLSearchParams(window.location.search).get('open')))
+  // A push with nowhere specific to go (approvals, HR, POs…) lands on `?open=bell` → open the bell.
+  const [openBellParam] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'bell')
   const [currentView, setCurrentView] = useState<View>(() => {
     if (typeof window === 'undefined') return 'calendar'
     if (openParam) return openParam.channel === 'email' ? 'chat-email' : 'chat-inbox'
@@ -427,26 +452,54 @@ export default function Home() {
   const notifRef    = useRef<HTMLDivElement>(null)
   const userMenuRef = useRef<HTMLDivElement>(null)
   const seenNotifIds = useRef<Set<string> | null>(null) // null = not yet initialised
+  const notifFetchSeq = useRef(0)
+
+  // Unlock the chime's AudioContext on any tap / key press (kept registered: iOS can suspend it
+  // again after the app was in the background).
+  // pointerup / touchend / click: for touch, only those count as a user gesture (iOS ignores a resume
+  // from pointerdown).
+  useEffect(() => {
+    const events = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const
+    for (const ev of events) document.addEventListener(ev, unlockChime, { passive: true })
+    return () => { for (const ev of events) document.removeEventListener(ev, unlockChime) }
+  }, [])
+  // When the service worker last reported a push for this browser (see the 'push-received' handler).
+  const lastPushAt = useRef(0)
 
   const fetchNotifications = useCallback(async () => {
+    // One message fires several refetches (SSE 'chat', SSE 'leads', the service worker's
+    // 'push-received'); only the newest response may land, or an older one overwrites the bell.
+    const seq = ++notifFetchSeq.current
     try {
-      const res = await fetch('/api/notifications')
+      const res = await fetch('/api/notifications', { cache: 'no-store' })
       if (!res.ok) return
+      // Server time from the same response — notice ages must not depend on this device's clock.
+      const serverNow = Date.parse(res.headers.get('date') ?? '') || Date.now()
       const data: Notification[] = await res.json()
+      if (seq !== notifFetchSeq.current) return
       setNotifications(data)
 
       // "New" = an unread id we haven't seen before — NOT a rise in the unread count: the API
       // returns only the newest 50, so anyone sitting on 50+ unread (most Sales reps) would
       // never see the count rise and so never get the toast/chime. Nothing fires on first load.
-      const newOnes = seenNotifIds.current ? data.filter(n => !n.isRead && !seenNotifIds.current!.has(n.id)) : []
-      seenNotifIds.current = new Set(data.map(n => n.id))
+      // The seen set only grows, so a notice is never toasted twice.
+      const seen = seenNotifIds.current
+      const newOnes = seen ? data.filter(n => !n.isRead && !seen.has(n.id)) : []
+      if (!seen) seenNotifIds.current = new Set()
+      for (const n of data) seenNotifIds.current!.add(n.id)
       if (newOnes.length) {
-        playChime()
+        // Tab in the background AND this browser's service worker just got a push → the OS
+        // notification already alerted; a second sound from the hidden tab is noise. Bell-only
+        // notices (no push) and browsers without a live subscription still chime.
+        const osCovers = document.visibilityState !== 'visible' && Date.now() - lastPushAt.current < 15_000
+        if (!osCovers) playChime()
         setBellShake(true)
         setTimeout(() => setBellShake(false), 700)
 
-        // Show a toast for each new unread notification
-        newOnes.slice(0, 3).forEach(n => {
+        // A toast for each new unread notification — only fresh ones: after the app comes back from
+        // the background, a burst of old notices (already seen as OS notifications) would just pile up.
+        const fresh = newOnes.filter(n => serverNow - new Date(n.createdAt).getTime() < 3 * 60_000)
+        fresh.slice(0, 3).forEach(n => {
           if (n.type === 'PAYMENT_CONFIRMED')          toast.success(n.title, { description: n.body })
           else if (n.type === 'PAYMENT_REJECTED')      toast.error(n.title,   { description: n.body })
           else if (n.type === 'DEPOSIT_DUE_H0')        toast.error(n.title,   { description: n.body })
@@ -458,6 +511,43 @@ export default function Home() {
       }
     } catch { /* silent */ }
   }, [openChatLink])
+
+  // Once: the session object is replaced on every refetch (focus, 5-min poll), which would pop the
+  // bell open again and again for the life of the page.
+  const bellParamUsed = useRef(false)
+  useEffect(() => {
+    if (openBellParam && session && !bellParamUsed.current) {
+      bellParamUsed.current = true
+      setNotifOpen(true)
+    }
+  }, [openBellParam, session])
+
+  // Messages from public/sw.js. 'push-received': a push just arrived — refresh the bell now
+  // (the worker skips the OS notification while this window is in front, so the toast + chime
+  // here is the alert; the short delay lets the server finish writing the Notification row).
+  // 'open-url': the user tapped a notification while this window was already open — open
+  // what it points at in place instead of reloading the page.
+  useEffect(() => {
+    if (!session || !('serviceWorker' in navigator)) return
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as { type?: string; url?: string } | null
+      if (msg?.type === 'push-received') {
+        lastPushAt.current = Date.now()
+        setTimeout(fetchNotifications, 1500)
+      } else if (msg?.type === 'open-url' && typeof msg.url === 'string') {
+        const target = new URL(msg.url, window.location.origin)
+        const open = target.searchParams.get('open')
+        if (open === 'bell' || (!open && target.pathname === '/')) {
+          fetchNotifications()
+          setNotifOpen(true)
+        } else if (!openChatLink(open) && target.pathname !== '/') {
+          window.location.href = target.href
+        }
+      }
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [session, fetchNotifications, openChatLink])
 
   const generateReminders = useCallback(async () => {
     try {
@@ -751,9 +841,44 @@ export default function Home() {
       'leads': fetchNotifications,
       'chat': () => { fetchUnreadWhatsapp(); fetchUnreadInstagram(); fetchUnreadEmailInbox(); fetchNotifications(); window.dispatchEvent(new Event('chat-changed')) },
     }
-    const es = new EventSource('/api/realtime/events')
-    es.onmessage = (e) => { topicHandlers[e.data]?.() }
-    return () => es.close()
+    // The browser retries a dropped stream by itself, but NOT one that failed with an HTTP error
+    // (e.g. Caddy's 502 while pm2 restarts on a deploy) — that EventSource is dead for good, and
+    // the page would get no live updates until a reload. So reconnect by hand with backoff, and
+    // catch up on everything once back (events sent while disconnected are gone).
+    let es: EventSource | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempt = 0
+    let dropped = false
+    let stopped = false
+    const catchUp = () => { for (const h of Object.values(topicHandlers)) h() }
+    const connect = () => {
+      if (stopped) return
+      es = new EventSource('/api/realtime/events')
+      // Any reconnect — the browser's own after a network blip, or ours after an HTTP error —
+      // catches up on what was missed while the stream was down.
+      es.onopen = () => { if (dropped || attempt > 0) catchUp(); dropped = false; attempt = 0 }
+      es.onmessage = (e) => { topicHandlers[e.data]?.() }
+      es.onerror = () => {
+        dropped = true
+        if (!es || es.readyState !== EventSource.CLOSED || stopped) return // CONNECTING: the browser is retrying
+        es.close()
+        clearTimeout(timer)
+        timer = setTimeout(connect, Math.min(30_000, 2_000 * 2 ** attempt++))
+      }
+    }
+    // Back on screen with a dead stream (phone woke up, laptop lid opened) → reconnect now.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || stopped) return
+      if (!es || es.readyState === EventSource.CLOSED) { clearTimeout(timer); attempt = Math.max(attempt, 1); connect() }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      es?.close()
+    }
   }, [session, fetchPendingRequestOrders, fetchPendingTransfers, fetchPendingDraftPOs, fetchPendingMyApprovals, fetchPendingPayments, fetchPendingRefunds, fetchPendingPurchasingFinance, fetchPendingHrLeaveRequests, fetchPendingHrBusinessTrips, fetchPendingHrOvertime, fetchPendingHrRecruitment, fetchMyRecruitmentSummary, fetchUnreadWhatsapp, fetchUnreadInstagram, fetchUnreadEmailInbox, fetchNotifications, fetchAssignedWorks])
 
   // Generate deposit-due reminders on mount, then every 5 minutes
@@ -994,6 +1119,7 @@ export default function Home() {
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
       case 'chat-whatsapp-profile': return <WhatsappProfileSettings />
+      case 'chat-notification-health': return <NotificationHealth />
       case 'chat-response-time': return <ChatResponseTime onOpenLead={id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') }} />
       case 'open-trips':   return <OpenTrips />
       case 'expenses':     return <Expenses />
@@ -1639,6 +1765,8 @@ export default function Home() {
               sidebar). `clip` cuts horizontal overflow without creating a scroll container, so
               sticky resolves against `main.overflow-auto` above. */}
           <div data-erp-main className="p-3 sm:p-4 xl:p-6 overflow-x-clip">
+            {/* Sales whose phone isn't getting pushes — can't be dismissed (src/components/PushHealthBanner.tsx) */}
+            <PushHealthBanner role={userRole} />
             {/* Phones: every data table in here turns into a card list (globals.css) */}
             <ResponsiveTables />
             <AnimatePresence mode="wait">

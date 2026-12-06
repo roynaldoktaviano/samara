@@ -8,6 +8,7 @@ import { parseAddress, inboundRecipientAddresses, matchRepUserForRecipients } fr
 import { sendPushToUser } from '@/lib/push'
 import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
+import { adminUserIds } from '@/lib/chat-notice'
 
 // Resend Inbound webhook (event: email.received). Point the Resend webhook at:
 //   https://<app-domain>/api/webhooks/email-inbox?tenant=<slug>
@@ -166,14 +167,15 @@ export async function POST(request: NextRequest) {
   // Bell + push to the thread's owner on EVERY inbound email (was only when the thread got a new
   // owner, so a customer's follow-up came in silently). The bell row is written before the
   // realtime ping so the client's refetch already finds it. A brand-new thread nobody could be
-  // given (shared-inbox mail, no rep/lead owner) goes to the admins instead.
+  // given (shared-inbox mail, no rep/lead owner) goes to the admins instead — on every email, not
+  // just the first, so a follow-up before anyone took the thread isn't silent either.
   const who = sender.name ?? fromEmail
-  const title = newlyAssigned ? `New email: ${who}` : `Email from ${who}`
+  const title = newlyAssigned ? `New email: ${who}` : ownerId ? `Email from ${who}` : `Unassigned email from ${who}`
   const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')
   const recipients = spam ? []
     : ownerId
     ? [ownerId]
-    : !existing ? (await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } }).catch(() => [])).map(u => u.id) : []
+    : await adminUserIds(db)
   for (const userId of recipients) sendPushToUser(db, userId, { title, body: notifBody, url: chatPushUrl('email', conversation.id) }).catch(() => {})
   if (recipients.length) {
     await db.notification.createMany({

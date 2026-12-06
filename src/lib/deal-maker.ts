@@ -7,6 +7,7 @@ import { normalizeEmail } from '@/lib/contact-identity'
 import { formatDealName } from '@/lib/deal-name'
 import { detectBookingType, enquiryChannelOf } from '@/lib/deal-classify'
 import { refreshDealAttribution } from '@/lib/deal-attribution'
+import { emitTenantEvent } from '@/lib/realtime-bus'
 
 /**
  * Deal maker — the ERP's version of Freshsales snippet 92 (go-live parity checklist, section B).
@@ -91,8 +92,19 @@ export async function nextDealOrderId(db: Db): Promise<string> {
 /** leadId: tapping the push / bell notice opens that lead (a guest-only deal has none → home). */
 export interface PushNotice { userId: string; title: string; body: string; leadId?: string | null }
 
-export async function flushDealPushes(db: PrismaClient, pushes: PushNotice[]) {
-  for (const p of pushes) await sendPushToUser(db, p.userId, { title: p.title, body: p.body, url: p.leadId ? leadPushUrl(p.leadId) : '/' }).catch(() => {})
+/**
+ * Sends the deal maker's notices after commit. The realtime ping goes first (the bell rows are
+ * already committed, so open pages toast right away), then every push in parallel — one slow push
+ * endpoint must not hold back the others. `skipPushFor`: someone the caller's own notice already
+ * buzzed for this same message (the chat push) — their bell row stays, only the second buzz goes.
+ */
+export async function flushDealPushes(db: PrismaClient, pushes: PushNotice[], opts: { tenantId?: string | null; skipPushFor?: string[] | null } = {}) {
+  if (!pushes.length) return
+  emitTenantEvent(opts.tenantId, 'leads')
+  const skip = new Set(opts.skipPushFor ?? [])
+  await Promise.all(pushes
+    .filter(p => !skip.has(p.userId))
+    .map(p => sendPushToUser(db, p.userId, { title: p.title, body: p.body, url: p.leadId ? leadPushUrl(p.leadId) : '/' }).catch(() => {})))
 }
 
 /** Every lead / guest id that is this same person (exact email or E.164), incl. archived leads. */
@@ -142,6 +154,12 @@ export interface DealMakerInput {
   /** Stage for a NEW deal (a chat whose first staff reply already happened, a manual lead). */
   initialStage?: LeadStage
   at?: Date
+  /** For the realtime ping after commit (runDealMakerLocked). */
+  tenantId?: string | null
+  /** Already buzzed for this message by the caller (chat push / admin notice) — no second OS push, bell rows kept. */
+  skipPushFor?: string[] | null
+  /** The chat this enquiry came in on: its holder takes a new deal before round-robin when the contact owner has left. */
+  whatsappConversationId?: string | null
 }
 
 export type DealMakerResult = { dealId: string; action: 'created' | 'joined' | 'merged'; ownerId: string | null; pushes: PushNotice[] }
@@ -207,19 +225,29 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     await db.dealNote.create({
       data: { dealId: target.id, kind: 'ENQUIRY', body: `${input.enquiry ? 'Enquired again' : 'Contacted again'} via ${via}${input.summary ? ` — ${input.summary}` : ''}`.slice(0, 4000), createdById: input.actingUserId ?? null, createdAt: at },
     })
-    if (input.enquiry && target.ownerId) {
+    if (input.enquiry) {
       const label = dealLabel(person, {
         tripType: target.tripType ?? input.tripType, productInterest: target.productInterest ?? input.productInterest,
         travelStartDate: target.travelStartDate ?? input.travelStartDate, travelEndDate: target.travelEndDate ?? input.travelEndDate,
       })
       const title = `Follow up within 4h: ${label} enquired again`
       const body = `New enquiry via ${via} on an open deal${input.summary ? ` — ${input.summary}` : ''}`.slice(0, 1000)
-      await db.todo.create({
-        data: { userId: target.ownerId, title: title.slice(0, 300), notes: body, type: 'Sales Pipeline', priority: 'HIGH', dueDate: new Date(at.getTime() + REENQUIRY_TASK_MS), dealId: target.id },
-      })
       const leadId = target.leadId ?? person.cardLeadId
-      await db.notification.create({ data: { userId: target.ownerId, type: 'DEAL_ENQUIRY', title: title.slice(0, 300), body, link: leadId ? leadLink(leadId) : null } })
-      pushes.push({ userId: target.ownerId, title, body, leadId })
+      const link = leadId ? leadLink(leadId) : null
+      if (target.ownerId && await isSalesUserStillEmployed(db as PrismaClient, target.ownerId, at)) {
+        await db.todo.create({
+          data: { userId: target.ownerId, title: title.slice(0, 300), notes: body, type: 'Sales Pipeline', priority: 'HIGH', dueDate: new Date(at.getTime() + REENQUIRY_TASK_MS), dealId: target.id },
+        })
+        await db.notification.create({ data: { userId: target.ownerId, type: 'DEAL_ENQUIRY', title: title.slice(0, 300), body, link } })
+        pushes.push({ userId: target.ownerId, title, body, leadId })
+      } else {
+        // The open deal has no owner, or one who has left (imported from Freshsales with Helena …):
+        // tell the admins, who hand it out — a real enquiry must never reach nobody.
+        const adminTitle = `${title} (${target.ownerId ? 'owner inactive' : 'no owner'})`.slice(0, 300)
+        const admins = (await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } })).map(u => u.id)
+        if (admins.length) await db.notification.createMany({ data: admins.map(userId => ({ userId, type: 'DEAL_ENQUIRY', title: adminTitle, body, link })) })
+        for (const userId of admins) pushes.push({ userId, title: adminTitle, body, leadId })
+      }
     }
     return { dealId: target.id, action: 'joined', ownerId: target.ownerId, pushes }
   }
@@ -229,6 +257,12 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
   // Contact owner even when Away / on leave today (Freshsales rule, Marc 14 Nov); only a resigned /
   // inactive owner falls back to round-robin — the pool itself skips Away / leave / resigned reps.
   if (person.contactOwnerId && await isSalesUserStillEmployed(db as PrismaClient, person.contactOwnerId, at)) ownerId = person.contactOwnerId
+  // Contact owner gone, but a rep already holds the chat this came in on → that rep (one rep holds
+  // chat + lead + deal; a round-robin pick would get a push for a chat they can't open).
+  if (!ownerId && input.whatsappConversationId) {
+    const holder = (await db.whatsappConversation.findUnique({ where: { id: input.whatsappConversationId }, select: { assignedToId: true } }))?.assignedToId
+    if (holder && await isSalesUserStillEmployed(db as PrismaClient, holder, at)) ownerId = holder
+  }
   if (!ownerId) {
     const ch = DISTRIBUTION_CHANNEL[input.channel]
     ownerId = await pickNextSalesUserId(db as PrismaClient, input.brand, ch)
@@ -265,10 +299,20 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
   if (input.productInterest && person.cardLeadId) {
     await db.lead.updateMany({ where: { id: person.cardLeadId, productInterest: null }, data: { productInterest: input.productInterest } })
   }
-  // The lead takes the deal owner when it has none yet (its chats follow the lead owner).
-  if (ownerId && person.cardLeadId && !person.cardLeadOwnerId) {
-    const { count } = await db.lead.updateMany({ where: { id: person.cardLeadId, ownerId: null }, data: { ownerId, ownerAssignedAt: at } })
-    if (count) await db.leadAssignmentLog.create({ data: { leadId: person.cardLeadId, toUserId: ownerId, reason: 'AUTO_DISTRIBUTION' } })
+  // The lead takes the deal owner when it has none yet, or when its owner has left (else the new
+  // owner's "New enquiry" push opens "Lead not found" — SALES only see leads they own). Its chats
+  // follow: the ones nobody holds or the gone owner held move to the new owner, so they can reply.
+  const leadOwnerGone = !!person.cardLeadOwnerId && person.cardLeadOwnerId !== ownerId
+    && !(await isSalesUserStillEmployed(db as PrismaClient, person.cardLeadOwnerId, at))
+  if (ownerId && person.cardLeadId && (!person.cardLeadOwnerId || leadOwnerGone)) {
+    const from = person.cardLeadOwnerId ?? null
+    const { count } = await db.lead.updateMany({ where: { id: person.cardLeadId, ownerId: from }, data: { ownerId, ownerAssignedAt: at } })
+    if (count) {
+      await db.leadAssignmentLog.create({ data: { leadId: person.cardLeadId, fromUserId: from, toUserId: ownerId, reason: 'AUTO_DISTRIBUTION' } })
+      const heldByNobody = { leadId: person.cardLeadId, OR: [{ assignedToId: null }, ...(from ? [{ assignedToId: from }] : [])] }
+      await db.whatsappConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })
+      await db.instagramConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })
+    }
   }
   if (ownerId && ownerId !== input.actingUserId) {
     const title = `New enquiry: ${dealLabel(person, input)}`
@@ -295,7 +339,7 @@ export async function runDealMakerLocked(db: PrismaClient, input: DealMakerInput
     await lockContact(tx, keys)
     return runDealMaker(tx, input)
   }, { timeout: 20000 })
-  await flushDealPushes(db, result.pushes)
+  await flushDealPushes(db, result.pushes, { tenantId: input.tenantId, skipPushFor: input.skipPushFor })
   // Per-deal ad attribution (chats, manual entry) — best-effort
   await refreshDealAttribution(db, [result.dealId]).catch(e => console.error('[deal-maker] attribution', e))
   return result

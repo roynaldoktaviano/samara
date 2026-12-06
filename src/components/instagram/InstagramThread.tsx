@@ -17,6 +17,7 @@ import { formatDate } from '@/lib/format'
 import { chatDisplayName } from '@/lib/chat-display-name'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY as PANEL_PREF_KEY } from '@/components/chat/ChatLeadSection'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
+import { useChatPresence } from '@/lib/use-chat-presence'
 
 const IG_BLUE = '#3897F0'
 const MESSENGER_BLUE = '#0866FF'
@@ -198,6 +199,10 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
     })()
     return () => { cancelled = true }
   }, [conversationId])
+
+  // Presence heartbeat while the rep is actually on this thread — src/lib/meta-dm.ts then skips the
+  // bell + phone push for each DM in it (same as WhatsApp, src/lib/use-chat-presence.ts).
+  useChatPresence(conversationId)
 
   // Realtime: page.tsx re-dispatches the server's 'chat' SSE topic as 'chat-changed' the moment a
   // DM lands (webhook or the Messenger poller), so new messages show without waiting on a poll.

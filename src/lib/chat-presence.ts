@@ -7,7 +7,8 @@
 // the TTL counts as gone, so a crashed tab can't silence notifications for long.
 // In-process only — same single-Node-process assumption as src/lib/realtime-bus.ts.
 
-const TTL_MS = 45_000
+// Heartbeat every 20s (src/lib/use-chat-presence.ts); a lost "left" call expires quickly.
+const TTL_MS = 30_000
 
 const globalForPresence = globalThis as unknown as { chatPresence: Map<string, number> | undefined }
 const presence = globalForPresence.chatPresence ?? new Map<string, number>()
