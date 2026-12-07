@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText } from 'lucide-react'
+import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,7 +14,7 @@ import { formatDate } from '@/lib/format'
 import { roleMatches } from '@/lib/role-utils'
 import {
   LEAD_STAGES, LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, LEAD_LOST_REASON_LABEL, CONVERSATION_STAGES, FOLLOW_UP_DUE_DAYS,
-  isFollowUpDue, DEAL_PAYMENT_STATUS_LABEL, TRIP_TYPE_REQUIRED_STAGES, type LeadStage, type LeadLostReason, type DealPaymentStatus,
+  isFollowUpDue, DEAL_PAYMENT_STATUS_LABEL, type LeadStage, type LeadLostReason, type DealPaymentStatus,
 } from '@/lib/lead-pipeline'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
@@ -22,10 +22,13 @@ import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/w
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LeadDetailDialog from '@/components/leads/LeadDetailDialog'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
-import WonPaymentDialog, { type WonDetails } from '@/components/leads/WonPaymentDialog'
+import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
+import LinkBookingDialog from '@/components/leads/LinkBookingDialog'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
+
+const TRIP_TYPE_LABEL: Record<DealTripType, string> = { PRIVATE_CHARTER: 'Private Charter', OPEN_TRIP: 'Open Trip' }
 
 const WA_GREEN = '#25D366'
 const IG_PINK = '#E1306C'
@@ -211,9 +214,12 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const [editDealId, setEditDealId] = useState<string | null>(null)
   // Lead details popup (profile, needs, messages) — opened from the deal panel, board stays put
   const [infoLead, setInfoLead] = useState<{ leadId: string; dealId: string } | null>(null)
+  // "Link booking" — a deal whose booking was made under another name (agent's guest, repeat guest)
+  const [linkDeal, setLinkDeal] = useState<PipelineLead | null>(null)
   const [lostTarget, setLostTarget] = useState<PipelineLead | null>(null)
-  const [wonTarget, setWonTarget] = useState<PipelineLead | null>(null)
   const [busy, setBusy] = useState(false)
+  // A stage move waiting on missing deal fields — asked for in one popup, then resent with them.
+  const [req, setReq] = useState<PendingRequirements<PipelineLead> | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropStage, setDropStage] = useState<LeadStage | null>(null)
   const [mobileStage, setMobileStage] = useState<LeadStage>(COLUMNS[0])
@@ -286,26 +292,48 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     return () => { alive = false }
   }, [selectedLeadId, selectedBookingGuest])
 
-  async function changeStage(lead: PipelineLead, stage: LeadStage, extra?: { lostReason: string; lostNote: string } | WonDetails) {
+  async function changeStage(lead: PipelineLead, stage: LeadStage, extra?: { lostReason: string; lostNote: string } | DealRequirementValues) {
     if (stage === lead.stage) return
     if (stage === 'CLOSED_LOST' && !extra) { setLostTarget(lead); return }
-    // Parity C3: trip type before In Active Communication; payment status at Won
-    if (TRIP_TYPE_REQUIRED_STAGES.includes(stage) && !lead.tripType) {
-      toast.error(`Set the trip type (Private Charter / Open Trip) first — Edit under Trip details.`)
-      setSelectedId(lead.id)
+    // Won is always confirmed with its payment status + amount (Won deals become read-only)
+    if (stage === 'CLOSED_WON' && !extra) {
+      setReq({ target: lead, stage, missing: [...(!lead.tripType ? ['tripType' as const] : []), 'paymentStatus', 'amount'], given: {} })
       return
     }
-    if (stage === 'CLOSED_WON' && !extra) { setWonTarget(lead); return }
     setBusy(true)
     try {
       const res = await fetch(`/api/deals/${lead.id}/stage`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, ...extra }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(data?.error ?? 'Failed to change stage'); return }
+      if (!res.ok) {
+        // Missing trip type / channel / booking type / payment → ask for them right here
+        const missing = missingFrom(data)
+        if (res.status === 400 && missing.length && stage !== 'CLOSED_LOST') {
+          setReq({ target: lead, stage, missing, given: (extra ?? {}) as DealRequirementValues })
+          return
+        }
+        toast.error(data?.error ?? 'Failed to change stage')
+        return
+      }
       toast.success(`${lead.name} → ${LEAD_STAGE_LABEL[stage]}`)
       setLostTarget(null)
-      setWonTarget(null)
+      setReq(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setTripTypeOf(lead: PipelineLead, tripType: DealTripType) {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/deals/${lead.id}/trip-type`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tripType }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(data?.error ?? 'Failed to set trip type'); return }
+      toast.success(`Trip type: ${TRIP_TYPE_LABEL[tripType]}`)
       await load()
     } finally {
       setBusy(false)
@@ -667,6 +695,12 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                         {selected.booking.bookingCode} · {selected.booking.status.replace(/_/g, ' ')}
                       </button>
                     )}
+                    {!selected.booking && !isClosed(selected.stage) && (
+                      <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => setLinkDeal(selected)}
+                        title="Booked under another name (agent's guest, repeat guest)? Link the booking so it moves this deal.">
+                        <Link2 className="h-3.5 w-3.5" /> Link booking
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -752,6 +786,23 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                       <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
                         Open guest
                       </Button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[11px] text-muted-foreground">Trip type</p>
+                    <Select value={selected.tripType ?? undefined} onValueChange={v => setTripTypeOf(selected, v as DealTripType)}
+                      disabled={busy || (isClosed(selected.stage) && !isAdmin)}>
+                      <SelectTrigger aria-label="Trip type"
+                        className={cn('w-full', !selected.tripType && 'border-warning text-warning')}>
+                        <SelectValue placeholder="Set trip type — Private Charter / Open Trip" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="PRIVATE_CHARTER">Private Charter</SelectItem>
+                        <SelectItem value="OPEN_TRIP">Open Trip</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {!selected.tripType && !isClosed(selected.stage) && (
+                      <p className="text-[11px] text-muted-foreground">Needed before In Active Communication.</p>
                     )}
                   </div>
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -887,14 +938,23 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
           else onOpenEmail?.(t.id)
         }} />
       <LeadEditSheet open={!!editLeadId} leadId={editLeadId} dealId={editDealId} onClose={() => { setEditLeadId(null); setEditDealId(null) }} onSaved={() => { setEditLeadId(null); setEditDealId(null); load() }} />
-      <WonPaymentDialog
-        open={!!wonTarget}
-        dealName={wonTarget ? cardTitle(wonTarget) : undefined}
-        amount={wonTarget?.tripAmount}
-        currency={wonTarget?.tripAmountCurrency}
+      <LinkBookingDialog
+        open={!!linkDeal}
+        dealId={linkDeal?.id ?? null}
+        dealName={linkDeal ? cardTitle(linkDeal) : undefined}
+        onClose={() => setLinkDeal(null)}
+        onLinked={() => { setLinkDeal(null); load() }}
+      />
+      <DealRequirementsDialog
+        open={!!req}
+        dealName={req ? cardTitle(req.target) : undefined}
+        stage={req?.stage ?? null}
+        missing={req?.missing ?? []}
+        amount={req?.target.tripAmount}
+        currency={req?.target.tripAmountCurrency}
         busy={busy}
-        onCancel={() => setWonTarget(null)}
-        onConfirm={won => wonTarget && changeStage(wonTarget, 'CLOSED_WON', won)}
+        onCancel={() => setReq(null)}
+        onConfirm={v => req && changeStage(req.target, req.stage, { ...req.given, ...v })}
       />
       <LostReasonDialog
         open={!!lostTarget}

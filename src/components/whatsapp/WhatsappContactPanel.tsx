@@ -8,6 +8,7 @@ import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands
 import { StatusBadge, BookingStatusBadge } from '@/components/ui/status-badge'
 import { formatDate, formatMoney } from '@/lib/format'
 import ChatLeadSection from '@/components/chat/ChatLeadSection'
+import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 
 function label(s: string) { return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) }
@@ -81,7 +82,12 @@ export default function WhatsappContactPanel({ conversationId, leadId, assignedT
           {category === 'UNSORTED' && <p className="text-[11px] text-warning">Not sorted yet. Spam moves the chat to Chat › Spam.</p>}
         </div>
       )}
-      {noLeadCategory ? (
+      {noLeadCategory === 'VENDOR' ? (
+        // Vendor / Agent: pick, search or create the agent / supplier this number belongs to
+        <div className="flex-1 overflow-y-auto p-4">
+          <ChatVendorLink key={conversationId} channel="whatsapp" conversationId={conversationId} onChanged={onLeadChanged} />
+        </div>
+      ) : noLeadCategory ? (
         <div className="flex-1 p-4">
           <div className="rounded-md border border-dashed bg-muted/40 p-4 text-center space-y-2">
             <Ban className="h-5 w-5 mx-auto text-muted-foreground" />

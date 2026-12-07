@@ -26,6 +26,9 @@ export async function GET(req: NextRequest) {
     orderBy: { lastMessageAt: 'desc' },
     include: {
       assignedTo: { select: { id: true, name: true } },
+      // Vendor / Agent the thread is linked to (src/lib/chat-vendor-link.ts) — named on the row's badge
+      agent: { select: { name: true } },
+      supplier: { select: { name: true } },
       // Gmail-style row: "Name, me 3" + the newest message's attachment chips
       _count: { select: { messages: true } },
       messages: { where: { attachmentUrls: { isEmpty: false } }, orderBy: { createdAt: 'desc' }, take: 1, select: { attachmentUrls: true } },
@@ -39,11 +42,27 @@ export async function GET(req: NextRequest) {
   })
   const repliedIds = new Set(directions.filter(r => r.direction === 'OUT').map(r => r.conversationId))
   const inboundIds = new Set(directions.filter(r => r.direction === 'IN').map(r => r.conversationId))
-  return NextResponse.json(conversations.map(({ _count, messages, ...c }) => ({
+  // "Awaiting reply": our side wrote last (a failed send doesn't count) and the contact hasn't
+  // answered since. awaitingSince = our FIRST unanswered email, so a second nudge doesn't reset it.
+  const ids = conversations.map(c => c.id)
+  const awaiting = ids.length ? await db.$queryRaw<{ cid: string; since: Date }[]>`
+    WITH t AS (
+      SELECT "conversationId" AS cid, max("createdAt") FILTER (WHERE direction = 'IN') AS last_in
+      FROM "EmailInboxMessage" WHERE "conversationId" = ANY(${ids}) GROUP BY 1
+    )
+    SELECT t.cid, min(m."createdAt") AS since
+    FROM t JOIN "EmailInboxMessage" m
+      ON m."conversationId" = t.cid AND m.direction = 'OUT' AND m.status <> 'FAILED'
+     AND m."createdAt" > coalesce(t.last_in, '-infinity'::timestamp)
+    GROUP BY 1` : []
+  const awaitingSince = new Map(awaiting.map(a => [a.cid, a.since]))
+  return NextResponse.json(conversations.map(({ _count, messages, agent, supplier, ...c }) => ({
     ...c,
+    vendorName: agent?.name ?? supplier?.name ?? null,
     messageCount: _count.messages,
     hasReply: repliedIds.has(c.id),
     hasInbound: inboundIds.has(c.id),
+    awaitingSince: awaitingSince.get(c.id) ?? null,
     attachmentUrls: messages[0]?.attachmentUrls ?? [],
   })))
 }

@@ -22,7 +22,7 @@ import { UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, Chevron
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
-import WonPaymentDialog, { type WonDetails } from '@/components/leads/WonPaymentDialog'
+import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import { isHttpUrl } from '@/lib/url-safety'
 import { WebsiteJourney } from '@/components/shared/WebsiteJourney'
 import { DealAttributionList } from '@/components/shared/DealAttributionList'
@@ -242,7 +242,8 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [metaYachts, setMetaYachts] = useState<string[]>([])
   const [stageBusy, setStageBusy] = useState(false)
   const [lostTarget, setLostTarget] = useState<Lead | null>(null)
-  const [wonTarget, setWonTarget] = useState<Lead | null>(null)
+  // A stage move waiting on missing deal fields — asked for in one popup, then resent with them.
+  const [req, setReq] = useState<PendingRequirements<Lead> | null>(null)
   const [destinationMap, setDestinationMap] = useState<Record<string, string>>({})
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -403,20 +404,29 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
 
   const closeDetail = () => { setDetailOpen(false); setDetail(null); setInquiries(null); setContacts(null); setPageViews(null) }
 
-  const changeStage = async (lead: Lead, stage: LeadStage, extra?: { lostReason: string; lostNote: string } | WonDetails) => {
+  const changeStage = async (lead: Lead, stage: LeadStage, extra?: { lostReason: string; lostNote: string } | DealRequirementValues) => {
     if (stage === 'CLOSED_LOST' && !extra) { setLostTarget(lead); return }
-    // Won = deposit received — needs the payment status (parity C3)
-    if (stage === 'CLOSED_WON' && !extra) { setWonTarget(lead); return }
+    // Won = deposit received — always confirmed with the payment status + amount (parity C3)
+    if (stage === 'CLOSED_WON' && !extra) { setReq({ target: lead, stage, missing: ['paymentStatus', 'amount'], given: {} }); return }
     setStageBusy(true)
     try {
       const res = await fetch(`/api/leads/${lead.id}/stage`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, ...extra }),
       })
-      const data = await res.json()
-      if (!res.ok) { toast.error(data?.error ?? 'Failed to update stage'); return }
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        // Missing trip type / channel / booking type / payment → ask for them right here
+        const missing = missingFrom(data)
+        if (res.status === 400 && missing.length && stage !== 'CLOSED_LOST') {
+          setReq({ target: lead, stage, missing, given: (extra ?? {}) as DealRequirementValues })
+          return
+        }
+        toast.error(data?.error ?? 'Failed to update stage')
+        return
+      }
       toast.success(`Stage updated to ${LEAD_STAGE_LABEL[stage]}`)
       setLostTarget(null)
-      setWonTarget(null)
+      setReq(null)
       setDetail(cur => cur ? { ...cur, ...data } : data)
       fetchLeads(page)
     } finally {
@@ -1163,14 +1173,16 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
       </>}
 
       {/* ── Add / Edit Lead Sheet ─────────────────────────────────────────── */}
-      <WonPaymentDialog
-        open={!!wonTarget}
-        dealName={wonTarget ? (detail?.id === wonTarget.id && detail.dealName) || leadDealName({ ...wonTarget, tripType: (wonTarget as { tripType?: DealTripType | null }).tripType ?? null }) : undefined}
-        amount={(wonTarget as { tripAmount?: number | null } | null)?.tripAmount}
-        currency={(wonTarget as { tripAmountCurrency?: string | null } | null)?.tripAmountCurrency}
+      <DealRequirementsDialog
+        open={!!req}
+        dealName={req ? (detail?.id === req.target.id && detail.dealName) || leadDealName({ ...req.target, tripType: (req.target as { tripType?: DealTripType | null }).tripType ?? null }) : undefined}
+        stage={req?.stage ?? null}
+        missing={req?.missing ?? []}
+        amount={(req?.target as { tripAmount?: number | null } | undefined)?.tripAmount}
+        currency={(req?.target as { tripAmountCurrency?: string | null } | undefined)?.tripAmountCurrency}
         busy={stageBusy}
-        onCancel={() => setWonTarget(null)}
-        onConfirm={won => wonTarget && changeStage(wonTarget, 'CLOSED_WON', won)}
+        onCancel={() => setReq(null)}
+        onConfirm={v => req && changeStage(req.target, req.stage, { ...req.given, ...v })}
       />
       <LostReasonDialog
         open={!!lostTarget}

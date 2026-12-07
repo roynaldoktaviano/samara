@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WON_CURRENCY_OPTIONS } from '@/components/leads/WonPaymentDialog'
+import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { LEAD_FORM_EMPTY, ProfileFields, QualificationFields, TRIP_TYPE_OPTIONS, toLeadFormState, type LeadFormState } from '@/components/leads/LeadEditSheet'
@@ -77,6 +78,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   const [lostQualified, setLostQualified] = useState<'yes' | 'no' | ''>('')
   // Won needs the payment status first (parity C3 — Won = deposit received).
   const [wonPending, setWonPending] = useState(false)
+  // A stage move waiting on missing deal fields — asked for in one popup, then resent with them.
+  const [req, setReq] = useState<PendingRequirements<null> | null>(null)
   const [wonPayment, setWonPayment] = useState<DealPaymentStatus | ''>('')
   const [wonAmount, setWonAmount] = useState('')
   const [wonCurrency, setWonCurrency] = useState('USD')
@@ -241,7 +244,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     if (moved) await setQualified(lostQualified === 'yes', true)
   }
 
-  async function moveStage(target: LeadStage, extra?: { lostReason: LeadLostReason; lostNote: string } | { paymentStatus: DealPaymentStatus; amount: number; currency: string }): Promise<boolean> {
+  async function moveStage(target: LeadStage, extra?: { lostReason: LeadLostReason; lostNote: string } | DealRequirementValues): Promise<boolean> {
     if (!leadId) return false
     setStageBusy(true)
     try {
@@ -249,7 +252,17 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: target, ...extra }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(body?.error ?? 'Failed to move stage'); return false }
+      if (!res.ok) {
+        // Missing trip type / channel / booking type / payment → ask for them right here
+        const missing = missingFrom(body)
+        if (res.status === 400 && missing.length && target !== 'CLOSED_LOST') {
+          setReq({ target: null, stage: target, missing, given: (extra ?? {}) as DealRequirementValues })
+          return false
+        }
+        toast.error(body?.error ?? 'Failed to move stage')
+        return false
+      }
+      setReq(null)
       setStage(target)
       setLostPending(false)
       setWonPending(false)
@@ -430,6 +443,18 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
           <Button size="sm" variant="brand" className="h-8 flex-1 text-xs" onClick={() => save()} loading={saving} disabled={!form.firstName.trim()}>Save lead</Button>
         </div>
       )}
+
+      <DealRequirementsDialog
+        open={!!req}
+        dealName={dealName ?? undefined}
+        stage={req?.stage ?? null}
+        missing={req?.missing ?? []}
+        amount={Number(form.tripAmount) > 0 ? Number(form.tripAmount) : null}
+        currency={form.tripAmountCurrency}
+        busy={stageBusy}
+        onCancel={() => setReq(null)}
+        onConfirm={v => { if (req) void moveStage(req.stage, { ...req.given, ...v }) }}
+      />
     </section>
   )
 }

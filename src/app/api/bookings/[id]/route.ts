@@ -11,6 +11,7 @@ import { recalcOpenTripPrice } from '@/lib/booking-pricing'
 import { roleMatches } from '@/lib/role-utils'
 import { renumberTripYear } from '@/lib/openTripNumbering'
 import { syncLeadStageFromBooking } from '@/lib/lead-stage-auto'
+import { linkBookingDealAfterCreate } from '@/lib/deal-booking'
 import { sendPushToUsers } from '@/lib/push'
 
 function paymentStatus(depositPaid: number, totalPrice: number): 'pending' | 'partially_paid' | 'fully_paid' {
@@ -243,7 +244,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const body    = await request.json()
     const { status, cancelReason, completeBooking, guests, totalPrice, depositPaid,
             discount, discountType, discountValue, vatType, vatValue, depositDueDate, finalDueDate, currency, exchangeRate, services,
-            hasDiving, hasSurfing, hasPhotoPackage, notes, crewRequired } = body
+            hasDiving, hasSurfing, hasPhotoPackage, notes, crewRequired, dealId } = body
 
     const existing = await db.booking.findUnique({
       where:  { id },
@@ -331,6 +332,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       }, db).catch(() => {})
 
       scheduleTripSheetSync(db, tripSheetId)
+      // The held booking is now a real one — put its Sales Pipeline deal on it (wizard pick / auto match)
+      await linkBookingDealAfterCreate(db, id, typeof dealId === 'string' ? dealId : null, session.user.id)
+        .catch(e => console.error('[bookings] Failed to match a deal:', e))
       // Deposit edited by hand can make it paid → Sales Pipeline Won (src/lib/lead-stage-auto.ts)
       await syncLeadStageFromBooking(db, id, session.user.id).catch(e => console.error('[bookings] lead stage sync failed', e))
       return NextResponse.json({ id, bookingCode: existing.bookingCode, status: paymentStatus(paid, total) })

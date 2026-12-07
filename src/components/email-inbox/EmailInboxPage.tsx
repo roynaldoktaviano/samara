@@ -20,6 +20,7 @@ import { formatDate } from '@/lib/format'
 import EmailComposer, { SignaturePreview, EMAIL_BODY_CLASSES, type ComposerValue } from './EmailComposer'
 import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments, DropOverlay } from './attachments'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
+import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { DraftSaver, draftStatusLabel, type DraftStatus } from './draft-saver'
 import { parseEmailList, MAX_EMAIL_LIST } from '@/lib/email-list'
@@ -41,10 +42,14 @@ interface ConversationSummary {
   hasReply: boolean
   // The contact has written at least once — a thread we started only reaches the Inbox once they reply
   hasInbound: boolean
+  // Our side wrote last and the contact hasn't answered since — when our first unanswered email went out
+  awaitingSince: string | null
   archivedAt: string | null
   trashedAt: string | null
   // What the thread is (Lead / Guest / Vendor / Internal / Spam) — null = not sorted yet
   category: EmailCategory | null
+  // Agent / Supplier the thread is linked to (Vendor / Agent threads)
+  vendorName?: string | null
   attachmentUrls: string[]
   assignedTo: { id: string; name: string | null } | null
 }
@@ -61,7 +66,7 @@ interface Message {
   sentByName: string | null
   createdAt: string
 }
-interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'hasInbound' | 'attachmentUrls'> {
+interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'hasInbound' | 'awaitingSince' | 'attachmentUrls'> {
   messages: Message[]
   // Lead with the sender's address (src/lib/email-inbox-lead.ts), edited in the panel beside the thread
   leadId: string | null
@@ -81,22 +86,25 @@ interface DraftRow {
   updatedAt: string
   conversation: { id: string; subject: string; fromEmail: string; fromName: string | null; unreadCount: number; assignedToId: string | null } | null
 }
-type Folder = 'inbox' | 'unread' | 'starred' | 'sent' | 'drafts' | 'archived' | 'trash'
+type Folder = 'inbox' | 'unread' | 'starred' | 'sent' | 'awaiting' | 'drafts' | 'archived' | 'trash'
 type Sort = 'newest' | 'oldest'
 
 // Views over the same thread list, Gmail-style: Inbox = threads the contact has written in (an
 // email we sent stays in Sent only until they reply), Sent = threads we've written in, Archived /
 // Trash = threads put away with Archive / Delete (a new inbound email brings them back to Inbox).
+// Awaiting reply = guest/lead threads where we wrote last and they haven't answered — the
+// follow-up list (vendor / internal / spam threads left out).
 const FOLDERS: { key: Folder; label: string }[] = [
   { key: 'inbox', label: 'Inbox' },
   { key: 'unread', label: 'Unread' },
   { key: 'starred', label: 'Starred' },
   { key: 'sent', label: 'Sent' },
+  { key: 'awaiting', label: 'Awaiting reply' },
   { key: 'drafts', label: 'Drafts' },
   { key: 'archived', label: 'Archived' },
   { key: 'trash', label: 'Trash' },
 ]
-function inFolder(c: Pick<ConversationSummary, 'unreadCount' | 'starred' | 'hasReply' | 'hasInbound' | 'archivedAt' | 'trashedAt'>, f: Folder) {
+function inFolder(c: Pick<ConversationSummary, 'unreadCount' | 'starred' | 'hasReply' | 'hasInbound' | 'awaitingSince' | 'category' | 'archivedAt' | 'trashedAt'>, f: Folder) {
   if (f === 'trash') return !!c.trashedAt
   if (c.trashedAt) return false
   switch (f) {
@@ -104,12 +112,26 @@ function inFolder(c: Pick<ConversationSummary, 'unreadCount' | 'starred' | 'hasR
     case 'unread': return c.unreadCount > 0
     case 'starred': return c.starred
     case 'sent': return c.hasReply
+    case 'awaiting': return !!c.awaitingSince && !c.archivedAt && !(c.category && NO_LEAD_EMAIL_CATEGORIES.includes(c.category))
     case 'archived': return !!c.archivedAt
     case 'drafts': return false // drafts are listed from their own rows, not the thread list
   }
 }
 
 const iconBtn = 'size-8 text-muted-foreground hover:text-foreground'
+
+/** "Waiting 4d" — how long since our first unanswered email; amber from 3 days, when a nudge is due. */
+function WaitingPill({ since }: { since: string }) {
+  const hours = Math.max(0, (Date.now() - new Date(since).getTime()) / 3_600_000)
+  const label = hours < 1 ? '<1h' : hours < 24 ? `${Math.floor(hours)}h` : `${Math.floor(hours / 24)}d`
+  const due = hours >= 72
+  return (
+    <span title={`No reply since ${new Date(since).toLocaleString()}`}
+      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${due ? 'bg-warning/15 text-warning' : 'bg-muted text-muted-foreground'}`}>
+      Waiting {label}
+    </span>
+  )
+}
 
 // Gmail-like letter avatars: a stable color per address
 const AVATAR_COLORS = ['#e8453c', '#f4511e', '#f6bf26', '#33b679', '#0b8043', '#039be5', '#3f51b5', '#7986cb', '#8e24aa', '#d81b60', '#616161', '#795548']
@@ -688,7 +710,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
               <Inbox className="h-10 w-10 mx-auto mb-3 opacity-30" />
               {conversations.length === 0 ? 'No emails yet — inbound messages will show up here.'
                 : q ? 'No matches'
-                : folder === 'starred' ? 'No starred emails' : folder === 'unread' ? 'You’re all caught up' : folder === 'sent' ? 'No sent emails'
+                : folder === 'starred' ? 'No starred emails' : folder === 'unread' ? 'You’re all caught up' : folder === 'sent' ? 'No sent emails' : folder === 'awaiting' ? 'Nobody is waiting on a follow-up'
                 : folder === 'archived' ? 'No archived emails' : folder === 'trash' ? 'Trash is empty' : 'No emails in your inbox'}
             </div>
           ) : filtered.map(c => {
@@ -711,6 +733,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                       {c.fromName || c.fromEmail}
                       {c.messageCount > 1 && <span className="ml-1.5 text-[11px] text-muted-foreground">({c.messageCount})</span>}
                     </p>
+                    {c.awaitingSince && (folder === 'awaiting' || folder === 'sent') && <WaitingPill since={c.awaitingSince} />}
                     {c.hasReply && <span title="Replied"><Reply className="h-3.5 w-3.5 text-muted-foreground" /></span>}
                     <button type="button" title={c.starred ? 'Starred' : 'Not starred'} aria-label="Star" aria-pressed={c.starred}
                       onKeyDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); toggleStar(c.id, !c.starred) }}
@@ -728,7 +751,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                   )}
                   {(c.assignedTo || c.category) && (
                     <div className="flex items-center gap-1.5 mt-1.5 min-w-0">
-                      {c.category && <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${EMAIL_CATEGORY_COLOR[c.category]}`}>{EMAIL_CATEGORY_LABEL[c.category]}</span>}
+                      {c.category && <span className={`min-w-0 truncate rounded px-1.5 py-0.5 text-[10px] font-medium ${EMAIL_CATEGORY_COLOR[c.category]}`}>{c.category === 'VENDOR' && c.vendorName ? `${EMAIL_CATEGORY_LABEL[c.category]} · ${c.vendorName}` : EMAIL_CATEGORY_LABEL[c.category]}</span>}
                       {c.assignedTo && <p className="truncate text-[11px] text-muted-foreground/80">Owner: {c.assignedTo.name ?? '—'}</p>}
                     </div>
                   )}
@@ -901,7 +924,10 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                   </div>
                   {!detail.category && <p className="text-[11px] text-muted-foreground">Not sorted yet. Spam goes straight to Trash.</p>}
                 </div>
-                {detail.category && NO_LEAD_EMAIL_CATEGORIES.includes(detail.category) ? (
+                {detail.category === 'VENDOR' ? (
+                  // Vendor / Agent: pick, search or create the agent / supplier it comes from (src/components/chat/ChatVendorLink.tsx)
+                  <ChatVendorLink key={detail.id} channel="email" conversationId={detail.id} onChanged={() => { loadDetail(detail.id); loadConversations() }} />
+                ) : detail.category && NO_LEAD_EMAIL_CATEGORIES.includes(detail.category) ? (
                   <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
                     Marked as {EMAIL_CATEGORY_LABEL[detail.category]} — not a customer, so no lead or deal from this email. Pick Lead or Guest above if that’s wrong.
                   </p>

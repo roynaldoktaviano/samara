@@ -38,6 +38,7 @@ import { getAgentCommissionPct } from '@/lib/agent-commission'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { toast } from 'sonner'
+import BookingDealPicker from '@/components/bookings/BookingDealPicker'
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 type Source  = 'AGENT' | 'DIRECT'
@@ -177,6 +178,8 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
 
   /* step-2 */
   const [guests,    setGuests]  = useState<SelectedGuest[]>([])
+  // Sales Pipeline deal for this booking ('' = auto match on the server, 'none', or a deal id)
+  const [dealPick,  setDealPick] = useState('')
   const [custSearch,setCSearch]       = useState('')
   const [custFocused,setCustFocused]  = useState(false)
   const [crewReq,    setCrewReq]    = useState(false)
@@ -654,7 +657,7 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
     setPhase('source'); setSource(null); setTrip(null); setStep(1)
     setAgentId('')
     setYachtId(''); setStart(''); setEnd(''); setDest(''); setDestId(''); setNotes('')
-    setOTId(''); setGuests([]); setCSearch(''); setCustFocused(false); setCrewReq(false); setHasDiving(false); setHasSurfing(false); setHasPhotoPackage(false)
+    setOTId(''); setGuests([]); setDealPick(''); setCSearch(''); setCustFocused(false); setCrewReq(false); setHasDiving(false); setHasSurfing(false); setHasPhotoPackage(false)
     setCurrency('USD'); setBase(''); setDisc('0'); setDiscMode('percent'); setDiscFixed('')
     setVatMode('percent'); setVatPct('0'); setVatFixed('')
     setSvc([]); setDeposit(''); setDepDue(''); setFinalDue('')
@@ -972,6 +975,7 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
 notes:         resolvedNotes,
           guests: guests.map(guestPayload),
           services: services.filter(s => s.name.trim()).map(s => ({ name: s.name, price: s.price, qty: parseInt(s.qty) || 1 })),
+          dealId: dealPick || undefined,
         }
         const res = await fetch(`/api/bookings/${completeBookingId}`, {
           method: 'PATCH',
@@ -1020,6 +1024,7 @@ notes:         resolvedNotes,
         guests: guests.map(guestPayload),
         services: services.filter(s => s.name.trim()).map(s => ({ name: s.name, price: s.price, qty: parseInt(s.qty) || 1 })),
         confirmCloseOpenTrips,
+        ...(!complimentary && dealPick && { dealId: dealPick }),
         ...(complimentary && !collaboration && { isComplimentary: true, complimentaryReason: compReason.trim(), picId }),
         ...(collaboration && {
           isComplimentary: true, isCollaboration: true, complimentaryReason: compReason.trim(),
@@ -3338,6 +3343,20 @@ notes:         resolvedNotes,
             </div>
               )
             })()}
+
+            {/* Sales Pipeline deal — only when no guest comes from a Lead (that lead's deal is linked
+                on its own); booked under another name than the enquirer (agent's guest / repeat guest) */}
+            {!guests.some(g => g.leadId) && (
+              <BookingDealPicker
+                agentId={source === 'AGENT' && agentId ? agentId : null}
+                customerIds={guests.filter(g => !g.isPlaceholder && !g.leadId && g.customerId && !g.customerId.includes(':')).map(g => g.customerId)}
+                tripType={tripType ?? ''}
+                startDate={(tripType === 'OPEN_TRIP' ? selectedOT?.startDate : startDate) || null}
+                guestCount={guests.length}
+                value={dealPick}
+                onChange={setDealPick}
+              />
+            )}
 
             {/* Booking Summary */}
             <div className="rounded-xl border p-3 text-xs space-y-1.5 bg-muted/30">

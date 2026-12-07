@@ -4,7 +4,7 @@ import {
 } from '@/lib/lead-pipeline'
 import { roleMatches } from '@/lib/role-utils'
 import { isClosedDealStage } from '@/lib/deal-maker'
-import { amountUsdFields } from '@/lib/deal-classify'
+import { amountUsdFields, isDealBookingType, isDealEnquiryChannel } from '@/lib/deal-classify'
 import type { DealBookingType, DealEnquiryChannel } from '@prisma/client'
 
 // Manual deal edits from the Sales Pipeline board, the Leads page and the chat lead panel.
@@ -39,7 +39,10 @@ export async function primaryDealOfLead(db: PrismaClient, leadId: string) {
   return deals.find(d => !isClosedDealStage(d.stage)) ?? deals[0] ?? null
 }
 
-export type StageChangeResult = { ok: true } | { ok: false; status: number; error: string }
+// Fields a stage move still needs — the UI asks for exactly these in one popup and resends the
+// move with them (src/components/leads/DealRequirementsDialog.tsx).
+export type DealRequirement = 'tripType' | 'enquiryChannel' | 'bookingType' | 'paymentStatus' | 'amount'
+export type StageChangeResult = { ok: true } | { ok: false; status: number; error: string; missing?: DealRequirement[] }
 
 export async function changeDealStage(db: PrismaClient, p: {
   dealId: string
@@ -50,6 +53,10 @@ export async function changeDealStage(db: PrismaClient, p: {
   // Won only: the agreed amount, when the deal doesn't carry one yet (marketing audit: Won needs > 0)
   amount?: unknown
   currency?: unknown
+  // Filled in from the "missing fields" popup together with the move (saved with it)
+  tripType?: unknown
+  enquiryChannel?: unknown
+  bookingType?: unknown
   user: { id: string; name?: string | null; role: string }
 }): Promise<StageChangeResult> {
   if (!isLeadStage(p.stage)) return { ok: false, status: 400, error: 'Invalid stage' }
@@ -60,20 +67,32 @@ export async function changeDealStage(db: PrismaClient, p: {
   const isAdmin = roleMatches(p.user.role, ['ADMIN'])
   if (isClosedDealStage(deal.stage) && !isAdmin) return { ok: false, status: 409, error: CLOSED_READ_ONLY_MSG }
   if (target === 'CLOSED_LOST' && !isLeadLostReason(p.lostReason)) return { ok: false, status: 400, error: 'Pick a lost reason before marking this deal as Lost.' }
-  // Parity C3: trip type confirmed before In Active Communication (and the booking stages after it)
-  if (TRIP_TYPE_REQUIRED_STAGES.includes(target) && !deal.tripType) return { ok: false, status: 400, error: TRIP_TYPE_NEEDED_MSG(target) }
-  // Marketing audit 2026-11-24: enquiry channel + booking type known before the deal goes further
+  const newTripType = p.tripType === 'PRIVATE_CHARTER' || p.tripType === 'OPEN_TRIP' ? p.tripType : null
+  const newChannel = isDealEnquiryChannel(p.enquiryChannel) ? p.enquiryChannel : null
+  const newBookingType = isDealBookingType(p.bookingType) ? p.bookingType : null
+  // Every missing field at once, so the UI can ask for all of them in one popup.
+  const missing: DealRequirement[] = []
+  // Parity C3: trip type confirmed before In Active Communication (and the booking stages after it).
+  // Marketing audit 2026-11-24: enquiry channel + booking type known before the deal goes further.
   if (TRIP_TYPE_REQUIRED_STAGES.includes(target)) {
-    const missing = [!deal.enquiryChannel && 'enquiry channel', !deal.bookingType && 'booking type'].filter((x): x is string => !!x)
-    if (missing.length) return { ok: false, status: 400, error: CLASSIFICATION_NEEDED_MSG(target, missing) }
+    if (!deal.tripType && !newTripType) missing.push('tripType')
+    if (!deal.enquiryChannel && !newChannel) missing.push('enquiryChannel')
+    if (!deal.bookingType && !newBookingType) missing.push('bookingType')
   }
   // Parity C3: Won (= deposit received) needs the payment status
   const payment = isDealPaymentStatus(p.paymentStatus) ? p.paymentStatus : deal.paymentStatus
-  if (target === 'CLOSED_WON' && !(isDealPaymentStatus(payment) && WON_PAYMENT_STATUSES.includes(payment))) return { ok: false, status: 400, error: PAYMENT_NEEDED_MSG }
+  if (target === 'CLOSED_WON' && !(isDealPaymentStatus(payment) && WON_PAYMENT_STATUSES.includes(payment))) missing.push('paymentStatus')
   // Marketing audit 2026-11-24: a Won deal carries its real amount (> 0) + the original currency
   const newAmount = target === 'CLOSED_WON' ? positiveAmount(p.amount) : null
   const newCurrency = newAmount !== null && isWonCurrency(p.currency) ? p.currency : null
-  if (target === 'CLOSED_WON' && newAmount === null && !(deal.amount && deal.amount > 0)) return { ok: false, status: 400, error: AMOUNT_NEEDED_MSG }
+  if (target === 'CLOSED_WON' && newAmount === null && !(deal.amount && deal.amount > 0)) missing.push('amount')
+  if (missing.length) {
+    const error = missing.includes('tripType') ? TRIP_TYPE_NEEDED_MSG(target)
+      : missing.includes('enquiryChannel') || missing.includes('bookingType')
+        ? CLASSIFICATION_NEEDED_MSG(target, [missing.includes('enquiryChannel') && 'enquiry channel', missing.includes('bookingType') && 'booking type'].filter((x): x is string => !!x))
+        : missing.includes('paymentStatus') ? PAYMENT_NEEDED_MSG : AMOUNT_NEEDED_MSG
+    return { ok: false, status: 400, error, missing }
+  }
 
   const note = typeof p.lostNote === 'string' && p.lostNote.trim() ? p.lostNote.trim() : null
   await db.$transaction(async tx => {
@@ -82,6 +101,9 @@ export async function changeDealStage(db: PrismaClient, p: {
       where: { id: deal.id },
       data: {
         stage: target, stageUpdatedAt: new Date(), stageUpdatedById: p.user.id,
+        ...(newTripType && newTripType !== deal.tripType ? { tripType: newTripType } : {}),
+        ...(newChannel && newChannel !== deal.enquiryChannel ? { enquiryChannel: newChannel } : {}),
+        ...(newBookingType && newBookingType !== deal.bookingType ? { bookingType: newBookingType } : {}),
         ...(target === 'CLOSED_LOST' ? { lostReason: p.lostReason as LeadLostReason, lostNote: note } : { lostReason: null, lostNote: null }),
         ...(target === 'CLOSED_WON' && isDealPaymentStatus(p.paymentStatus) ? { paymentStatus: p.paymentStatus } : {}),
         ...(newAmount !== null ? { amount: newAmount, currency: newCurrency ?? deal.currency ?? 'USD', ...(await amountUsdFields(tx, newAmount, newCurrency ?? deal.currency ?? 'USD')) } : {}),

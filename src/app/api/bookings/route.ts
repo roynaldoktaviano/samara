@@ -11,7 +11,7 @@ import { canManageCollaboration, normalizeBudgetCurrency, parseBudgetItems, type
 import { parseContractUrls } from '@/lib/collaboration-contracts-server'
 import { resolveClawbackRatePerNight } from '@/lib/agent-clawback'
 import { renumberTripYear } from '@/lib/openTripNumbering'
-import { linkBookingDeals } from '@/lib/deal-booking'
+import { linkBookingDeals, linkBookingDealAfterCreate } from '@/lib/deal-booking'
 import { CONVERSATION_STAGES } from '@/lib/lead-pipeline'
 import type { Prisma } from '@prisma/client'
 
@@ -184,6 +184,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const {
       tripType, source, agentId, agentContactId, useB2BCommission, yachtId, openTripId,
+      dealId,              // Sales Pipeline deal picked in the wizard ('none' = don't link; empty = auto)
       startDate, endDate, destination, destinationId,
       totalPrice, depositPaid, discount, discountType, discountValue, vatType, vatValue, voucherCode,
       currency, exchangeRate,
@@ -554,6 +555,12 @@ export async function POST(request: NextRequest) {
       ]
       await linkBookingDeals(db, booking.id, people, session.user.id)
         .catch(err => console.error('[bookings] Failed to link deal(s):', err))
+    }
+    // Booked under another name than the enquirer (agent's guest, repeat guest under a new name):
+    // the deal picked in the wizard, else the single open deal of the same agent / guest + trip.
+    if (!isOnHold) {
+      await linkBookingDealAfterCreate(db, booking.id, typeof dealId === 'string' ? dealId : null, session.user.id)
+        .catch(err => console.error('[bookings] Failed to match a deal:', err))
     }
 
     // Close any conflicting open trips (private charter override), then recompute the

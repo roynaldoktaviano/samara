@@ -16,6 +16,7 @@ import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands
 import { formatDate } from '@/lib/format'
 import { chatDisplayName } from '@/lib/chat-display-name'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY as PANEL_PREF_KEY } from '@/components/chat/ChatLeadSection'
+import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { useChatPresence } from '@/lib/use-chat-presence'
 
@@ -559,8 +560,13 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
         </div>
         <div className="flex-1 overflow-y-auto p-4">
           {detail ? (
-            <ChatLeadSection channel="instagram" conversationId={conversationId} leadId={detail.leadId} assignedToId={detail.assignedToId}
-              onChanged={() => { loadDetail(); onConversationUpdate() }} />
+            <div className="space-y-5">
+              {/* A DM from an agent / supplier — connect it to them (saved on their contacts) */}
+              <ChatVendorLink key={conversationId} channel="instagram" conversationId={conversationId} compact
+                onChanged={() => { loadDetail(); onConversationUpdate() }} />
+              <ChatLeadSection channel="instagram" conversationId={conversationId} leadId={detail.leadId} assignedToId={detail.assignedToId}
+                onChanged={() => { loadDetail(); onConversationUpdate() }} />
+            </div>
           ) : (
             <div className="flex justify-center pt-8"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
           )}

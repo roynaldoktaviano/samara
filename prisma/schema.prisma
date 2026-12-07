@@ -562,26 +562,26 @@ model Lead {
 // Won / Lost deals are read-only (only ADMIN can reopen; the Freshsales sync is the exception
 // until cutover). Lead.stage etc. mirror the person's primary deal via DB trigger.
 model Deal {
-  id               String              @id @default(cuid())
+  id                String              @id @default(cuid())
   // Order ID in Google / Meta conversion uploads: the Freshsales deal ID for deals that exist in
   // Freshsales (migrated, or born during dual-write and matched), else "ERP-<n>" — never numeric,
   // so it can't collide with a Freshsales ID.
-  orderId          String?             @unique
-  freshsalesDealId String?             @unique
-  leadId           String?
-  lead             Lead?               @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  customerId       String?
-  customer         Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  brand            WhatsappBrand       @default(SAMARA)
-  tripType         TripType?
+  orderId           String?             @unique
+  freshsalesDealId  String?             @unique
+  leadId            String?
+  lead              Lead?               @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customerId        String?
+  customer          Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  brand             WhatsappBrand       @default(SAMARA)
+  tripType          TripType?
   // Yacht of this enquiry ("Samara I" / "Samara II" / "Otium" / "Mischief" / "Samara I + Samara II") —
   // Freshsales Product Interest minus its PC / OT half (that's tripType). src/lib/deal-product-interest.ts
-  productInterest  String?
+  productInterest   String?
   // Never sent to Google / Meta offline feeds (Freshsales never_upload.json). src/lib/ad-offline-feed.ts
-  neverUpload      Boolean             @default(false)
+  neverUpload       Boolean             @default(false)
   // Test / dummy deal (Abel, Ursula Wastian, "Test" …): left out of every report and every Google /
   // Meta upload. src/lib/deal-quality.ts
-  isTest           Boolean             @default(false)
+  isTest            Boolean             @default(false)
   // Sales ticked "Qualified lead" (chat lead panel) — the kind of lead we want more of, Won or Lost.
   // Sent once as QL_PC / QL_OT to Google (offline sheets) and QualifiedLead to Meta CAPI
   // (src/lib/ad-offline-feed.ts). Null = not ticked.
@@ -589,40 +589,40 @@ model Deal {
   qualifiedLeadById String?
   // Direct / Agent / Repeat — detected when the deal is made (src/lib/deal-quality.ts
   // detectBookingType), sales can change it. Agent revenue is left out of ad ROAS.
-  bookingType      DealBookingType?
+  bookingType       DealBookingType?
   // How the guest reached out (standard list); required before In Active Communication
-  enquiryChannel   DealEnquiryChannel?
+  enquiryChannel    DealEnquiryChannel?
   // Trip type the enquiry asked for — set once when the deal is made, never changed (tripType is
   // what sales book)
-  enquiryTripType  TripType?
+  enquiryTripType   TripType?
   // amount in USD and the rate used (USD per 1 unit of `currency`); src/lib/deal-amount.ts
-  amountUsd        Float?
-  fxRate           Float?
-  stage            LeadStage           @default(NEW)
-  stageUpdatedAt   DateTime?
-  stageUpdatedById String?
-  stageUpdatedBy   User?               @relation("DealStageUpdatedBy", fields: [stageUpdatedById], references: [id], onDelete: SetNull)
-  ownerId          String?
-  owner            User?               @relation("DealOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  ownerAssignedAt  DateTime?
-  amount           Float?
-  currency         String?
-  lostReason       LeadLostReason?
-  lostNote         String?
+  amountUsd         Float?
+  fxRate            Float?
+  stage             LeadStage           @default(NEW)
+  stageUpdatedAt    DateTime?
+  stageUpdatedById  String?
+  stageUpdatedBy    User?               @relation("DealStageUpdatedBy", fields: [stageUpdatedById], references: [id], onDelete: SetNull)
+  ownerId           String?
+  owner             User?               @relation("DealOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  ownerAssignedAt   DateTime?
+  amount            Float?
+  currency          String?
+  lostReason        LeadLostReason?
+  lostNote          String?
   // Freshsales "Payment status": DEPOSIT_PAID | PAID | NOT_PAID. Required to enter Won (parity C3;
   // Won = deposit received). Set from the booking's payments when the booking moves the deal.
-  paymentStatus    String?
-  bookingId        String?
-  booking          Booking?            @relation("DealBooking", fields: [bookingId], references: [id], onDelete: SetNull)
-  travelStartDate  DateTime?
-  travelEndDate    DateTime?
-  guestCount       Int?
+  paymentStatus     String?
+  bookingId         String?
+  booking           Booking?            @relation("DealBooking", fields: [bookingId], references: [id], onDelete: SetNull)
+  travelStartDate   DateTime?
+  travelEndDate     DateTime?
+  guestCount        Int?
   // How it came in: WEBSITE_FORM, META_FORM, WHATSAPP, INSTAGRAM, MESSENGER, MANUAL, BOOKING,
   // FRESHSALES (made by the Freshsales sync) or MIGRATED (from the pre-Deal lead card).
-  channel          String?
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
-  deletedAt        DateTime?
+  channel           String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  deletedAt         DateTime?
 
   inquiries    Inquiry[]
   notes        DealNote[]
@@ -909,15 +909,15 @@ model Inquiry {
 }
 
 model Agent {
-  id                       String                 @id @default(cuid())
+  id                       String                   @id @default(cuid())
   name                     String
-  commission               Float                  @default(0)
-  commissionOpenTrip       Float                  @default(0)
-  commissionPrivateCharter Float                  @default(0)
+  commission               Float                    @default(0)
+  commissionOpenTrip       Float                    @default(0)
+  commissionPrivateCharter Float                    @default(0)
   // B2B commission rate — an alternate rate a booking can opt into (chosen by sales at
   // booking time via Booking.useB2BCommission) instead of the trip-type-based OT/PC rate above.
-  commissionB2B            Float                  @default(0)
-  isActive                 Boolean                @default(true)
+  commissionB2B            Float                    @default(0)
+  isActive                 Boolean                  @default(true)
   country                  String?
   address                  String?
   email                    String?
@@ -930,14 +930,14 @@ model Agent {
   contract                 String?
   contractFile             String?
   contractFileName         String?
-  calendarToken            String?                @unique
-  calendarActive           Boolean                @default(false)
+  calendarToken            String?                  @unique
+  calendarActive           Boolean                  @default(false)
   portalPasswordHash       String?
   portalPasswordSetAt      DateTime?
   portalPasswordSetById    String?
-  portalActive             Boolean                @default(false)
+  portalActive             Boolean                  @default(false)
   salespersonId            String?
-  salesperson              User?                  @relation("AgentSalesperson", fields: [salespersonId], references: [id], onDelete: SetNull)
+  salesperson              User?                    @relation("AgentSalesperson", fields: [salespersonId], references: [id], onDelete: SetNull)
   bookings                 Booking[]
   contacts                 AgentContact[]
   calendarAccessLogs       CalendarAccessLog[]
@@ -951,11 +951,15 @@ model Agent {
   // clawbackRatePerNight is the global fallback rate; AgentClawbackRate rows are more
   // specific per-yacht/per-trip-type overrides (same "default + overrides" shape as the
   // destination rate card on CabinPricingTier).
-  clawbackRatePerNight     Float                  @default(0)
+  clawbackRatePerNight     Float                    @default(0)
   clawbackEntries          AgentClawbackEntry[]
   clawbackRates            AgentClawbackRate[]
-  createdAt                DateTime               @default(now())
-  updatedAt                DateTime               @updatedAt
+  // Chats / email threads linked to this agent from the chat panel ("This chat is Vendor / Agent")
+  whatsappConversations    WhatsappConversation[]
+  instagramConversations   InstagramConversation[]
+  emailConversations       EmailInboxConversation[]
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
 
   @@index([salespersonId])
   @@index([name])
@@ -1037,6 +1041,8 @@ model AgentContact {
   name        String
   email       String?
   whatsapp    String?
+  // IG handle (without @) — filled when an Instagram DM is linked to the agent from the chat panel
+  instagram   String?
   jobTitle    String?
   dateOfBirth DateTime?
   addedById   String?
@@ -2276,13 +2282,13 @@ model ActivityLog {
 // Populated by POST /api/push/subscribe after the client calls pushManager.subscribe();
 // consumed by src/lib/push.ts to actually send a web push via the `web-push` library.
 model PushSubscription {
-  id        String   @id @default(cuid())
-  userId    String
-  endpoint  String   @unique
-  p256dh    String
-  auth      String
-  userAgent String?
-  createdAt DateTime @default(now())
+  id              String    @id @default(cuid())
+  userId          String
+  endpoint        String    @unique
+  p256dh          String
+  auth            String
+  userAgent       String?
+  createdAt       DateTime  @default(now())
   // Delivery tracking (src/lib/push.ts + POST /api/push/ack). lastSentAt = the OLDEST push sent
   // since the device last confirmed one (only set when nothing is pending), lastDeliveredAt = the
   // last time the device's service worker confirmed a push arrived. lastSentAt > lastDeliveredAt
@@ -3068,6 +3074,11 @@ model Supplier {
   orders       PurchaseOrder[]
   requestItems PurchaseRequestItem[]
   quotations   PurchaseQuotation[]
+
+  // Chats / email threads linked to this supplier from the chat panel ("This chat is Vendor / Agent")
+  whatsappConversations  WhatsappConversation[]
+  instagramConversations InstagramConversation[]
+  emailConversations     EmailInboxConversation[]
 }
 
 // Saved bank accounts for PO reimbursements — lets Purchasing/Admin pick a
@@ -5251,6 +5262,12 @@ model WhatsappConversation {
   lastInboundAt   DateTime?
   lastOutboundAt  DateTime?
   firstResponseAt DateTime?
+  // Vendor / Agent this chat belongs to — picked or created in the chat panel (src/lib/chat-vendor-link.ts).
+  // At most one of the two is set.
+  agentId         String?
+  agent           Agent?               @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  supplierId      String?
+  supplier        Supplier?            @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   messages WhatsappMessage[]
 
@@ -5398,6 +5415,12 @@ model InstagramConversation {
   unreadCount        Int            @default(0)
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
+  // Vendor / Agent this chat belongs to — picked or created in the chat panel (src/lib/chat-vendor-link.ts).
+  // At most one of the two is set.
+  agentId            String?
+  agent              Agent?         @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  supplierId         String?
+  supplier           Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   messages InstagramMessage[]
 
@@ -5462,15 +5485,15 @@ enum EmailInboxMessageStatus {
 // One thread per (sender, sales rep): mail a guest sends to Efrinda lands in Efrinda's thread, mail
 // to Laika in Laika's — reps never see each other's email (src/app/api/webhooks/email-inbox).
 model EmailInboxConversation {
-  id                 String   @id @default(cuid())
+  id                 String    @id @default(cuid())
   fromEmail          String
   fromName           String?
   subject            String
-  lastMessageAt      DateTime @default(now())
+  lastMessageAt      DateTime  @default(now())
   lastMessagePreview String?
-  unreadCount        Int      @default(0)
+  unreadCount        Int       @default(0)
   // Gmail-style star (one owner per thread, so a single flag is enough)
-  starred            Boolean  @default(false)
+  starred            Boolean   @default(false)
   // Gmail-style Archive (out of Inbox, kept under Archived) and Delete (to Trash, restorable).
   // A new inbound email clears both so the thread comes back to the Inbox.
   archivedAt         DateTime?
@@ -5481,9 +5504,16 @@ model EmailInboxConversation {
   // Sales rep who owns the thread — emails go out From/Reply-To their own address and only
   // they (plus ADMIN) see it. Null = unassigned (admins only), claimed by whoever replies first.
   assignedToId       String?
-  assignedTo         User?    @relation("EmailInboxConversationAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  assignedTo         User?     @relation("EmailInboxConversationAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  // Vendor / Agent this chat belongs to — picked or created in the chat panel (src/lib/chat-vendor-link.ts).
+  // At most one of the two is set.
+  agentId    String?
+  agent      Agent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   messages EmailInboxMessage[]
   drafts   EmailDraft[]
