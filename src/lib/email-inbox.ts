@@ -1,6 +1,7 @@
 import { Resend } from 'resend'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { renderEmailSignatureHtml, renderEmailSignatureText, type EmailSignature } from '@/lib/email-signature'
+import { sendViaSmtp, describeSmtpError, type SmtpCredentials } from '@/lib/zoho-smtp'
 
 // Unlike WhatsApp/Instagram, actually sendable today — reuses the same Resend
 // API key already wired up for marketing campaigns (src/lib/resend-mailer.ts).
@@ -10,15 +11,24 @@ import { renderEmailSignatureHtml, renderEmailSignatureText, type EmailSignature
 // /api/webhooks/email-inbox.
 //
 // Per-rep identity: a sales rep whose login email is on the From domain sends as
-// themselves ("Rina – Samara Yachting <rina@samarayachting.com>") with Reply-To
-// rina@<reply domain>, so the webhook can route the answer back to their thread.
+// themselves ("Rina – Samara Yachting <rina@samarayachting.com>") with NO Reply-To, so the
+// guest answers their real mailbox; each rep's Zoho forwards rina@ → rina@<reply domain>,
+// and the webhook routes the forwarded copy back to their thread (Roy, 7 Dec 2026).
 // Anyone else (or no sender) falls back to the shared From / Reply-To addresses.
+//
+// Reps who connected their Zoho mailbox (User.emailSmtpUser/Password) send through Zoho SMTP
+// instead, so sales mail rides Zoho's reputation rather than the Resend stream the marketing
+// blasts use (src/lib/zoho-smtp.ts). If Zoho fails, the email still goes out via Resend.
 export interface SendEmailReplyResult {
   ok: boolean
   providerMessageId?: string
   /** The signature HTML that was appended — stored on the message so the thread shows it. */
   signatureHtml?: string
   error?: string
+  /** Which path actually delivered it. */
+  via?: 'smtp' | 'resend'
+  /** Set when the rep's Zoho mailbox failed and Resend delivered it instead. */
+  smtpError?: string
 }
 
 export interface EmailSender {
@@ -36,6 +46,8 @@ export interface SendEmailReplyOptions {
   signature?: EmailSignature | null
   /** Sanitized rich-text body (see email-html.ts); `body` is then its plain-text version. */
   html?: string | null
+  /** The rep's Zoho mailbox login (smtpCredentialsForUser) — null/absent = send via Resend. */
+  smtp?: SmtpCredentials | null
 }
 
 /** "Samara Yachting <inquiry@samarayachting.com>" → { name: 'Samara Yachting', email: 'inquiry@samarayachting.com' } */
@@ -49,7 +61,7 @@ export function parseAddress(raw: string | undefined | null): { name: string | n
 const domainOf = (email: string | null | undefined) => email?.split('@')[1]?.toLowerCase() ?? null
 const localPartOf = (email: string) => email.split('@')[0].toLowerCase()
 
-/** Personal From / Reply-To for `sender`, or the shared ones when they're not on the From domain. */
+/** Personal From (no Reply-To — replies go to the rep's own mailbox) for `sender`, or the shared From / Reply-To when they're not on the From domain. */
 export function resolveSenderAddresses(sharedFrom: string, sharedReplyTo: string | null, sender?: EmailSender | null) {
   const shared = parseAddress(sharedFrom)
   const fromDomain = domainOf(shared.email)
@@ -59,10 +71,9 @@ export function resolveSenderAddresses(sharedFrom: string, sharedReplyTo: string
   }
   const brand = shared.name
   const displayName = [sender?.name?.trim(), brand].filter(Boolean).join(' – ').replace(/"/g, '')
-  const replyDomain = domainOf(parseAddress(sharedReplyTo).email)
   return {
     from: displayName ? `"${displayName}" <${senderEmail}>` : senderEmail,
-    replyTo: replyDomain ? `${localPartOf(senderEmail)}@${replyDomain}` : senderEmail,
+    replyTo: null as string | null,
   }
 }
 
@@ -101,8 +112,9 @@ export function inboundRecipientAddresses(email: { to?: string[] | null; cc?: st
  * round-robin, Roy 3 Dec): an address that IS a user's login email, or name@<reply domain> →
  * name@<from domain>. The shared From / Reply-To (inquiry@) never matches. Last match wins.
  */
-export function matchRepUserForRecipients<U extends { email: string }>(addresses: string[], users: U[], sharedFrom: string | null, sharedReplyTo: string | null): U | null {
-  const byEmail = new Map(users.map(u => [u.email.toLowerCase(), u]))
+export function matchRepUserForRecipients<U extends { email: string; emailSendAs?: string | null }>(addresses: string[], users: U[], sharedFrom: string | null, sharedReplyTo: string | null): U | null {
+  // A rep's "send as" address (User.emailSendAs, e.g. inda@ for efrinda@) counts as theirs too.
+  const byEmail = new Map(users.flatMap(u => [[u.email.toLowerCase(), u] as const, ...(u.emailSendAs ? [[u.emailSendAs.toLowerCase(), u] as const] : [])]))
   const shared = new Set([parseAddress(sharedFrom).email, parseAddress(sharedReplyTo).email].filter(Boolean).map(a => a!.toLowerCase()))
   const fromDomain = domainOf(parseAddress(sharedFrom).email)
   const replyDomain = domainOf(parseAddress(sharedReplyTo).email)
@@ -140,26 +152,43 @@ export async function sendEmailInboxReply(
     getTenantSecret(tenantId, 'emailInboxFromAddress'),
     getTenantSecret(tenantId, 'emailInboxReplyToAddress'),
   ])
-  if (!apiKey || !sharedFrom) {
+  if (!sharedFrom || (!apiKey && !opts.smtp)) {
     return { ok: false, error: 'Email inbox is not configured for this tenant yet (Resend API Key / From Address)' }
   }
   const { from, replyTo } = resolveSenderAddresses(sharedFrom, sharedReplyTo, opts.sender)
   const sigCtx = { email: parseAddress(from).email ?? '', company: parseAddress(sharedFrom).name }
   const sigHtml = renderEmailSignatureHtml(opts.signature ?? null, sigCtx)
   const sigText = renderEmailSignatureText(opts.signature ?? null, sigCtx)
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${sigHtml}`
+  const text = sigText ? `${body}\n\n${sigText}` : body
+  const attachments = opts.attachmentUrls?.map(path => ({ path, filename: filenameFromUrl(path) }))
+
+  // Zoho only when the rep sends as their own address — a rep off the company domain falls
+  // back to the shared From (inquiry@), which their mailbox isn't allowed to send as.
+  let smtpError: string | undefined
+  if (opts.smtp && from !== sharedFrom) {
+    try {
+      const messageId = await sendViaSmtp(opts.smtp, { from, to, subject, html, text, replyTo, inReplyTo: opts.inReplyTo, attachmentUrls: attachments })
+      return { ok: true, providerMessageId: messageId, signatureHtml: sigHtml || undefined, via: 'smtp' }
+    } catch (e) {
+      smtpError = describeSmtpError(e)
+      console.warn('[email-inbox] Zoho SMTP send failed, falling back to Resend:', smtpError)
+      if (!apiKey) return { ok: false, error: smtpError }
+    }
+  }
 
   try {
-    const resend = new Resend(apiKey)
+    const resend = new Resend(apiKey!)
     const { data, error } = await resend.emails.send({
       from, to, subject,
       ...(replyTo ? { replyTo } : {}),
       ...(opts.inReplyTo ? { headers: { 'In-Reply-To': opts.inReplyTo, References: opts.inReplyTo } } : {}),
-      ...(opts.attachmentUrls?.length ? { attachments: opts.attachmentUrls.map(path => ({ path, filename: filenameFromUrl(path) })) } : {}),
-      html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${sigHtml}`,
-      text: sigText ? `${body}\n\n${sigText}` : body,
+      ...(attachments?.length ? { attachments } : {}),
+      html,
+      text,
     })
-    if (error || !data) return { ok: false, error: error?.message ?? 'Send failed' }
-    return { ok: true, providerMessageId: data.id, signatureHtml: sigHtml || undefined }
+    if (error || !data) return { ok: false, error: [smtpError && `Zoho: ${smtpError}`, `Resend: ${error?.message ?? 'Send failed'}`].filter(Boolean).join(' · ') }
+    return { ok: true, providerMessageId: data.id, signatureHtml: sigHtml || undefined, via: 'resend', smtpError }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Failed to reach Resend' }
   }

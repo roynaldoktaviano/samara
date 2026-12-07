@@ -409,6 +409,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
       if (data?.message) setDetail(prev => prev ? { ...prev, messages: [...prev.messages, data.message] } : prev)
       if (data?.providerError) toast.error(`Failed to send: ${data.providerError}`)
       else setReplyOpen(false)
+      if (data?.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
       await Promise.all([loadConversations(), loadDrafts()])
     } finally { setSending(false) }
   }
@@ -1140,6 +1141,7 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
       onDraftsChanged()
       if (data.providerError) toast.error(`Saved, but email failed to send: ${data.providerError}`)
       else toast.success('Email sent')
+      if (data.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
       onClose()
       onSent(data.conversationId)
     } finally { setSending(false) }

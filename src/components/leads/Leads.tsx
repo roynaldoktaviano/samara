@@ -1721,6 +1721,7 @@ function EmailFollowUpDialog({ lead, onClose, onSent }: { lead: Lead | null; onC
       if (!res.ok) { setError(data?.error ?? 'Failed to send email'); return }
       if (data.providerError) toast.error(`Saved, but email failed to send: ${data.providerError}`)
       else toast.success('Email follow-up sent')
+      if (data.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
       onSent(data.conversationId)
     } finally { setSending(false) }
   }

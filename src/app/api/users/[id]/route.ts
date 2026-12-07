@@ -20,7 +20,7 @@ export async function PUT(
   }
 
   const { id } = await params
-  const { name, email, role, password, employeeId, purchasingDivision, assignedYachtId } = await req.json()
+  const { name, email, emailSendAs, role, password, employeeId, purchasingDivision, assignedYachtId } = await req.json()
 
   if (role !== undefined && !ALLOWED_ROLES.includes(role)) {
     return NextResponse.json({ error: 'Cannot assign SUPER_ADMIN role through this interface' }, { status: 403 })
@@ -35,6 +35,13 @@ export async function PUT(
   const data: Record<string, unknown> = {}
   if (name     !== undefined) data.name     = name || null
   if (email    !== undefined) data.email    = email.toLowerCase().trim()
+  if (emailSendAs !== undefined) {
+    const sendAs = String(emailSendAs ?? '').toLowerCase().trim()
+    if (sendAs && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(sendAs)) {
+      return NextResponse.json({ error: 'Invalid "Send emails as" address' }, { status: 400 })
+    }
+    data.emailSendAs = sendAs || null
+  }
   if (role     !== undefined) data.role     = role
   if (password)               data.password = await bcrypt.hash(password, 12)
   if (purchasingDivision !== undefined) data.purchasingDivision = purchasingDivision || null
@@ -71,7 +78,7 @@ export async function PUT(
       where: { id },
       data,
       select: {
-        id: true, name: true, email: true, role: true, createdAt: true, purchasingDivision: true, assignedYachtId: true,
+        id: true, name: true, email: true, emailSendAs: true, role: true, createdAt: true, purchasingDivision: true, assignedYachtId: true,
         employeeProfile: { select: { id: true, fullName: true, employeeNumber: true } },
       },
     })

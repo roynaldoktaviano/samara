@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { sendEmailInboxReply, emailConversationScope } from '@/lib/email-inbox'
+import { smtpCredentialsForUser } from '@/lib/zoho-smtp'
 import { normalizeEmailSignature } from '@/lib/email-signature'
 import { sanitizeEmailHtml, emailHtmlToText } from '@/lib/email-html'
 import { findOpenLeadIdByEmail, recordLeadOutbound } from '@/lib/lead-stage-auto'
@@ -58,15 +59,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const subject = /^re:/i.test(conversation.subject) ? conversation.subject : `Re: ${conversation.subject}`
 
   const tenantId = (session.user as { tenantId?: string }).tenantId
-  const me = await db.user.findUnique({ where: { id: session.user.id }, select: { emailSignature: true } })
+  const me = await db.user.findUnique({ where: { id: session.user.id }, select: { emailSignature: true, emailSendAs: true, emailSmtpUser: true, emailSmtpPassword: true } })
   const signature = normalizeEmailSignature(me?.emailSignature)
+  const smtp = await smtpCredentialsForUser(tenantId, me)
   const result = tenantId
     ? await sendEmailInboxReply(tenantId, conversation.fromEmail, subject, text ?? '', {
         attachmentUrls: attachments,
         inReplyTo: lastInbound?.internetMessageId,
-        sender: { name: session.user.name, email: session.user.email },
+        sender: { name: session.user.name, email: me?.emailSendAs || session.user.email },
         signature,
         html: bodyHtml,
+        smtp,
       })
     : { ok: false, error: 'No tenant on session' }
 
@@ -81,5 +84,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (pipelineLeadId) await recordLeadOutbound(db, pipelineLeadId, session.user.id).catch(e => console.error('[email-inbox] lead outbound stage failed', e))
   }
 
-  return NextResponse.json({ message: updated, providerError: result.ok ? undefined : result.error })
+  // Delivered, but via Resend because the rep's Zoho mailbox failed — tell them so they fix it.
+  const smtpWarning = result.ok && 'smtpError' in result ? result.smtpError : undefined
+  return NextResponse.json({ message: updated, providerError: result.ok ? undefined : result.error, smtpWarning })
 }

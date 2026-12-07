@@ -7,14 +7,20 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 // a Svix-signed webhook. Configure this URL in the Resend dashboard as
 // `https://<app-domain>/api/webhooks/resend?tenant=<slug>` (defaults to 'samara'
 // when omitted, matching the CF7 webhook convention) and subscribe to at least
-// `email.opened`, `email.clicked` and `email.bounced`.
-const TRACKED_EVENTS = new Set(['email.opened', 'email.clicked', 'email.bounced'])
+// `email.opened`, `email.clicked`, `email.bounced` and `email.complained`.
+//
+// Bounces and spam complaints auto-unsubscribe the address (EmailUnsubscribe, which the
+// campaign/automation audience resolver skips) so we never mail a dead or annoyed inbox
+// again — repeat sends to those are what drag the domain into spam for guest follow-ups.
+// Transient (soft) bounces — mailbox full, greylisting — are only logged, not suppressed.
+const TRACKED_EVENTS = new Set(['email.opened', 'email.clicked', 'email.bounced', 'email.complained'])
 
 type ResendEvent = {
   type?: string
   data?: {
     email_id?: string
-    bounce?: { message?: string }
+    to?: string[] | string
+    bounce?: { message?: string; type?: string; subType?: string }
     click?: { link?: string; ipAddress?: string; userAgent?: string }
     open?: { ipAddress?: string; userAgent?: string }
   }
@@ -49,6 +55,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, ignored: true })
   }
 
+  const isComplaint = event.type === 'email.complained'
+  const isSoftBounce = event.type === 'email.bounced' && /transient/i.test(event.data?.bounce?.type ?? '')
+  const suppress = isComplaint || (event.type === 'email.bounced' && !isSoftBounce)
+  const suppressReason = isComplaint ? 'complained' : 'bounced'
+  const bounceMessage = isComplaint
+    ? 'Marked as spam by recipient'
+    : [event.data?.bounce?.type, event.data?.bounce?.subType, event.data?.bounce?.message].filter(Boolean).join(' · ') || 'Bounced'
+  const toAddresses = (Array.isArray(event.data?.to) ? event.data.to : event.data?.to ? [event.data.to] : [])
+    .map(a => a.match(/<([^>]+)>/)?.[1] ?? a).map(a => a.trim()).filter(Boolean)
+
+  // Upsert keeps the first reason/campaign; the address is stored exactly as it was mailed
+  // because the audience resolver matches on the raw string.
+  const suppressAddresses = async (emails: string[], campaignId?: string) => {
+    for (const email of new Set(emails)) {
+      await db.emailUnsubscribe.upsert({ where: { email }, update: {}, create: { email, campaignId, reason: suppressReason } })
+    }
+  }
+
   const buildUpdate = (prevOpenedAt: Date | null, prevClickedAt: Date | null) => {
     if (event.type === 'email.opened') {
       return { openedAt: prevOpenedAt ?? new Date(), openCount: { increment: 1 } }
@@ -60,7 +84,8 @@ export async function POST(request: NextRequest) {
         lastClickUrl: event.data?.click?.link,
       }
     }
-    return { status: 'BOUNCED' as const, errorMessage: event.data?.bounce?.message ?? 'Bounced' }
+    if (suppress) return { status: 'SKIPPED_UNSUBSCRIBED' as const, unsubscribedAt: new Date(), errorMessage: bounceMessage }
+    return { status: 'BOUNCED' as const, errorMessage: bounceMessage }
   }
 
   const clickedUrl = event.data?.click?.link
@@ -79,14 +104,17 @@ export async function POST(request: NextRequest) {
     if (event.type === 'email.clicked' && clickedUrl) {
       await db.campaignClickEvent.create({ data: { recipientId: campaignRecipient.id, url: clickedUrl, ...clickMeta } })
     }
+    if (suppress) await suppressAddresses([campaignRecipient.email, ...toAddresses], campaignRecipient.campaignId)
     return NextResponse.json({ ok: true })
   }
 
   const newsletterRecipient = await db.newsletterRecipient.findFirst({ where: { resendId: emailId } })
   if (newsletterRecipient) {
+    const update = buildUpdate(newsletterRecipient.openedAt, newsletterRecipient.clickedAt)
     await db.newsletterRecipient.update({
       where: { id: newsletterRecipient.id },
-      data: buildUpdate(newsletterRecipient.openedAt, newsletterRecipient.clickedAt),
+      // Newsletter status is a plain string (PENDING | SENT | FAILED | BOUNCED) — keep it BOUNCED there.
+      data: 'status' in update ? { status: 'BOUNCED', errorMessage: update.errorMessage } : update,
     })
     if (event.type === 'email.opened') {
       await db.newsletterOpenEvent.create({ data: { recipientId: newsletterRecipient.id, ...openMeta } })
@@ -95,6 +123,10 @@ export async function POST(request: NextRequest) {
       await db.newsletterClickEvent.create({ data: { recipientId: newsletterRecipient.id, url: clickedUrl, ...clickMeta } })
     }
   }
+
+  // Any other ERP email (Chat › Email follow-up, task/onboarding mail, receipts): a hard
+  // bounce or spam complaint still takes that address off future marketing sends.
+  if (suppress) await suppressAddresses(newsletterRecipient ? [newsletterRecipient.email, ...toAddresses] : toAddresses)
 
   return NextResponse.json({ ok: true })
 }

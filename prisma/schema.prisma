@@ -146,6 +146,15 @@ model User {
   // Chat › Email signature: only the field values (see src/lib/email-signature.ts) — the
   // layout is a fixed template so every rep's signature looks the same. Null = no signature.
   emailSignature                         Json?
+  // Chat › Email: address this rep sends as (e.g. inda@ while logging in as efrinda@). Null = the
+  // login email. Inbound mail to this address (or <local>@<reply domain>) is routed to them too.
+  emailSendAs                            String?
+  // Chat › Email via the rep's own Zoho mailbox (SMTP) instead of Resend — keeps sales mail on
+  // Zoho's clean sending reputation (see src/lib/zoho-smtp.ts). Password = a Zoho app password,
+  // AES-encrypted with TENANT_SECRETS_KEY. Null = send through Resend as before.
+  emailSmtpUser                          String?
+  emailSmtpPassword                      String?
+  emailSmtpVerifiedAt                    DateTime?
   todoActivities                         TodoActivity[]
   createdAt                              DateTime                          @default(now())
   updatedAt                              DateTime                          @updatedAt

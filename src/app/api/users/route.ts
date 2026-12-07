@@ -23,7 +23,7 @@ export async function GET() {
   const users = await tenantDb.user.findMany({
     where: salesOnly ? { role: 'SALES' } : undefined,
     select: {
-      id: true, name: true, email: true, role: true, createdAt: true, purchasingDivision: true, assignedYachtId: true,
+      id: true, name: true, email: true, emailSendAs: true, role: true, createdAt: true, purchasingDivision: true, assignedYachtId: true,
       employeeProfile: { select: { id: true, fullName: true, employeeNumber: true } },
     },
     orderBy: { createdAt: 'asc' },

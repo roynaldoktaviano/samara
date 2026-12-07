@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { sendEmailInboxReply, emailConversationScope } from '@/lib/email-inbox'
+import { smtpCredentialsForUser } from '@/lib/zoho-smtp'
 import { normalizeEmailSignature } from '@/lib/email-signature'
 import { sanitizeEmailHtml, emailHtmlToText } from '@/lib/email-html'
 import { findOpenLeadIdByEmail, recordLeadOutbound } from '@/lib/lead-stage-auto'
@@ -92,10 +93,11 @@ export async function POST(req: NextRequest) {
   })
 
   const tenantId = (session.user as { tenantId?: string }).tenantId
-  const me = await db.user.findUnique({ where: { id: session.user.id }, select: { emailSignature: true } })
+  const me = await db.user.findUnique({ where: { id: session.user.id }, select: { emailSignature: true, emailSendAs: true, emailSmtpUser: true, emailSmtpPassword: true } })
   const signature = normalizeEmailSignature(me?.emailSignature)
+  const smtp = await smtpCredentialsForUser(tenantId, me)
   const result = tenantId
-    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments })
+    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: me?.emailSendAs || session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments, smtp })
     : { ok: false, error: 'No tenant on session' }
 
   await db.emailInboxMessage.update({
@@ -109,5 +111,7 @@ export async function POST(req: NextRequest) {
     if (pipelineLeadId) await recordLeadOutbound(db, pipelineLeadId, session.user.id).catch(e => console.error('[email-inbox] lead outbound stage failed', e))
   }
 
-  return NextResponse.json({ conversationId: conversation.id, providerError: result.ok ? undefined : result.error })
+  // Delivered, but via Resend because the rep's Zoho mailbox failed — tell them so they fix it.
+  const smtpWarning = result.ok && 'smtpError' in result ? result.smtpError : undefined
+  return NextResponse.json({ conversationId: conversation.id, providerError: result.ok ? undefined : result.error, smtpWarning })
 }

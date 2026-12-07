@@ -15,7 +15,7 @@ export async function GET() {
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const db = await getDb(session)
-  const user = await db.user.findUnique({ where: { id: session.user.id }, select: { name: true, email: true, emailSignature: true } })
+  const user = await db.user.findUnique({ where: { id: session.user.id }, select: { name: true, email: true, emailSendAs: true, emailSignature: true } })
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
   const tenantId = (session.user as { tenantId?: string }).tenantId
@@ -23,7 +23,7 @@ export async function GET() {
 
   return NextResponse.json({
     signature: normalizeEmailSignature(user.emailSignature),
-    defaults: { name: user.name ?? '', email: user.email, company: parseAddress(sharedFrom).name },
+    defaults: { name: user.name ?? '', email: user.emailSendAs || user.email, company: parseAddress(sharedFrom).name },
   })
 }
 

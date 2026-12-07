@@ -22,6 +22,7 @@ interface UserRecord {
   id: string
   name: string | null
   email: string
+  emailSendAs: string | null
   role: Role
   createdAt: string
   purchasingDivision: PurchasingDivision | null
@@ -228,6 +229,7 @@ export default function UsersPage() {
   const [editUser, setEditUser] = useState<UserRecord | null>(null)
   const [formName, setFormName] = useState('')
   const [formEmail, setFormEmail] = useState('')
+  const [formSendAs, setFormSendAs] = useState('')
   const [formPassword, setFormPassword] = useState('')
   const [formRole, setFormRole] = useState<Role>('SALES')
   const [formEmployeeId, setFormEmployeeId] = useState('')
@@ -276,7 +278,7 @@ export default function UsersPage() {
 
   const openEdit = (u: UserRecord) => {
     setEditUser(u)
-    setFormName(u.name ?? ''); setFormEmail(u.email); setFormPassword(''); setFormRole(u.role)
+    setFormName(u.name ?? ''); setFormEmail(u.email); setFormSendAs(u.emailSendAs ?? ''); setFormPassword(''); setFormRole(u.role)
     setFormEmployeeId(u.employeeProfile?.id ?? '')
     setFormPurchasingDivision(u.purchasingDivision ?? '')
     setFormAssignedYachtId(u.assignedYachtId ?? '')
@@ -289,7 +291,7 @@ export default function UsersPage() {
     setSaving(true)
     try {
       if (editUser) {
-        const body: Record<string, string> = { name: formName, email: formEmail, role: formRole, employeeId: formEmployeeId, purchasingDivision: formPurchasingDivision, assignedYachtId: formAssignedYachtId }
+        const body: Record<string, string> = { name: formName, email: formEmail, emailSendAs: formSendAs, role: formRole, employeeId: formEmployeeId, purchasingDivision: formPurchasingDivision, assignedYachtId: formAssignedYachtId }
         if (formPassword) body.password = formPassword
         const res = await fetch(`/api/users/${editUser.id}`, {
           method: 'PUT',
@@ -512,6 +514,20 @@ export default function UsersPage() {
                 />
               </div>
             </div>
+
+            {editUser && (
+              <div className="space-y-1.5">
+                <Label htmlFor="user-send-as">Send emails as</Label>
+                <Input
+                  id="user-send-as"
+                  type="email"
+                  placeholder={formEmail || 'Same as login email'}
+                  value={formSendAs}
+                  onChange={e => setFormSendAs(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">Chat › Email sends from this address instead of the login email. Leave blank to use the login email.</p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="user-password">

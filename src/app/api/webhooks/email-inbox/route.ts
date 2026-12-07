@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
   // round-robin, never lead owner.
   const toAddrs = inboundRecipientAddresses(email as Parameters<typeof inboundRecipientAddresses>[0])
   const candidates = toAddrs.length
-    ? await db.user.findMany({ where: { OR: toAddrs.map(a => ({ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } })) }, select: { id: true, email: true } })
+    ? await db.user.findMany({ where: { OR: toAddrs.flatMap(a => [{ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } }, { emailSendAs: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } }]) }, select: { id: true, email: true, emailSendAs: true } })
     : []
   const rep = matchRepUserForRecipients(toAddrs, candidates, sharedFrom, sharedReplyTo)
   const senderThreads = await db.emailInboxConversation.findMany({ where: { fromEmail }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, assignedToId: true, category: true } })

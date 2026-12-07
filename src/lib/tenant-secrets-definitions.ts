@@ -43,6 +43,7 @@ export type TenantSecretKey =
   | 'emailInboxWebhookSecret'
   | 'emailInboxFromAddress'
   | 'emailInboxReplyToAddress'
+  | 'emailSmtpHost'
   | 'metaLeadsWebhookSecret'
   | 'metaLeadsPageToken'
   | 'metaLeadsAppSecret'
@@ -130,6 +131,7 @@ export interface TenantSecrets {
   emailInboxWebhookSecret?: string
   emailInboxFromAddress?: string
   emailInboxReplyToAddress?: string
+  emailSmtpHost?: string
   metaLeadsWebhookSecret?: string
   metaLeadsPageToken?: string
   metaLeadsAppSecret?: string
@@ -225,6 +227,7 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'emailInboxWebhookSecret', label: 'Email Inbox Webhook Secret', description: 'Signing secret (whsec_…) of the Resend webhook subscribed to email.received — verifies inbound emails', envFallback: 'EMAIL_INBOX_WEBHOOK_SECRET' },
   { key: 'emailInboxFromAddress', label: 'Email Inbox From Address', description: 'Sender address for replies (uses the existing Resend API Key to send)', envFallback: 'EMAIL_INBOX_FROM_ADDRESS' },
   { key: 'emailInboxReplyToAddress', label: 'Email Inbox Reply-To Address', description: 'Address on a Resend receiving domain (e.g. inbox@reply.example.com) — set as Reply-To so guest replies land back in Chat › Email', envFallback: 'EMAIL_INBOX_REPLY_TO_ADDRESS' },
+  { key: 'emailSmtpHost', label: 'Email SMTP Host (sales mailboxes)', description: 'SMTP server for reps who connect their own mailbox in Chat › Email (Zoho Mail organisation accounts: smtppro.zoho.com; EU/IN data centre: smtppro.zoho.eu / smtppro.zoho.in). Empty = smtppro.zoho.com', envFallback: 'EMAIL_SMTP_HOST' },
   { key: 'metaLeadsWebhookSecret', label: 'Meta Lead Ads Webhook Secret', description: 'Verify token for the Meta leadgen webhook subscription, and the header secret for flat payloads (Zapier/Make: X-Webhook-Secret or Authorization: Bearer)', envFallback: 'META_LEADS_WEBHOOK_SECRET' },
   { key: 'metaLeadsPageToken', label: 'Meta Lead Ads Page Access Token', description: 'Page token with leads_retrieval — used to fetch the lead details Meta only references by leadgen_id', envFallback: 'META_LEADS_PAGE_TOKEN' },
   { key: 'metaLeadsAppSecret', label: 'Meta Lead Ads App Secret', description: 'Verifies leadgen webhook signatures (X-Hub-Signature-256) — same as the WhatsApp App Secret if both live in one Meta App', envFallback: 'META_LEADS_APP_SECRET' },
@@ -286,7 +289,7 @@ export const TENANT_SECRET_GROUPS: { id: string; label: string; match: (key: Ten
   { id: 'wa-mischief', label: 'WhatsApp — Mischief', match: k => k.startsWith('whatsappMischief') },
   { id: 'wa-otium', label: 'WhatsApp — Otium', match: k => k.startsWith('whatsappOtium') },
   { id: 'wa-siloina', label: 'WhatsApp — Siloina', match: k => k.startsWith('whatsappSiloina') },
-  { id: 'email', label: 'Email (Resend)', match: k => k.startsWith('resend') || k.startsWith('emailInbox') },
+  { id: 'email', label: 'Email (Resend)', match: k => k.startsWith('resend') || k.startsWith('emailInbox') || k.startsWith('emailSmtp') },
   { id: 'meta-dm', label: 'Facebook & Instagram DM', match: k => k.startsWith('metaDm') },
   { id: 'ig-login', label: 'Instagram Login (DM)', match: k => k.startsWith('igLogin') },
   { id: 'meta-leads', label: 'Meta Lead Ads', match: k => k.startsWith('metaLeads') },

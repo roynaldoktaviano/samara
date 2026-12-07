@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import EmailSignatureDialog from '@/components/profile/EmailSignatureDialog'
+import EmailSendingDialog from '@/components/profile/EmailSendingDialog'
 import Dashboard from '@/components/dashboard/Dashboard'
 import Yachts from '@/components/yachts/Yachts'
 import Destinations from '@/components/destinations/Destinations'
@@ -434,6 +435,7 @@ export default function Home() {
   const [showUserMenu, setShowUserMenu] = useState(false)
   const [profileOpen, setProfileOpen]   = useState(false)
   const [signatureOpen, setSignatureOpen] = useState(false)
+  const [emailSendingOpen, setEmailSendingOpen] = useState(false)
   const [profileName, setProfileName]   = useState('')
   const [profileCurPw, setProfileCurPw] = useState('')
   const [profileNewPw, setProfileNewPw] = useState('')
@@ -1736,6 +1738,13 @@ export default function Home() {
                         <Mail className="h-4 w-4 text-muted-foreground" />
                         Email Signature
                       </button>
+                      <button
+                        onClick={() => { setShowUserMenu(false); setEmailSendingOpen(true) }}
+                        className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-foreground hover:bg-muted transition-colors"
+                      >
+                        <Send className="h-4 w-4 text-muted-foreground" />
+                        Send via Zoho
+                      </button>
                       <div className="border-t mx-2" />
                       {session.user.enteredBySuperAdminId && (
                         <button
@@ -1789,7 +1798,10 @@ export default function Home() {
     </SidebarProvider>
 
     {session?.user?.id && (
-      <EmailSignatureDialog open={signatureOpen} onOpenChange={setSignatureOpen} userId={session.user.id} />
+      <>
+        <EmailSignatureDialog open={signatureOpen} onOpenChange={setSignatureOpen} userId={session.user.id} />
+        <EmailSendingDialog open={emailSendingOpen} onOpenChange={setEmailSendingOpen} />
+      </>
     )}
 
     {/* ── Edit Profile Dialog ── */}
