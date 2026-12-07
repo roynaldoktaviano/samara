@@ -30,6 +30,8 @@ function htmlToText(html: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -42,6 +44,8 @@ function htmlToText(html: string): string {
  */
 function tidyBlankLines(text: string): string {
   return text
+    // Outlook's Windows-1252 text part read as UTF-8: nbsp-only paragraphs / smart quotes → U+FFFD
+    .replace(/^[\s\uFFFD]+$/gm, '').replace(/([A-Za-z])\uFFFD([A-Za-z])/g, "$1'$2").replace(/\uFFFD/g, ' ')
     .replace(/ /g, ' ')
     .split(/\r?\n/)
     .map(l => l.trimEnd())
@@ -116,7 +120,11 @@ export async function POST(request: NextRequest) {
   const fromEmail = sender.email ?? parseAddress(email.from).email
   if (!fromEmail) return NextResponse.json({ error: 'Missing sender' }, { status: 400 })
 
-  const rawText = email.text?.trim() || (email.html ? htmlToText(email.html) : '')
+  // The text/plain part of Outlook mail is often mis-decoded (U+FFFD where nbsp / smart quotes
+  // were) — the HTML part carries those as entities, so it's the better source then.
+  const htmlText = email.html ? htmlToText(email.html) : ''
+  const plain = email.text?.trim() ?? ''
+  const rawText = plain && !(plain.includes('\uFFFD') && htmlText && !htmlText.includes('\uFFFD')) ? plain : htmlText || plain
   const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
   // Owner = the user whose registered email it was forwarded / sent to (see top of file) — never

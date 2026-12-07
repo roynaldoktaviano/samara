@@ -742,7 +742,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                     </button>
                     <ThreadActions c={c} onMove={moveThread} className="h-3.5 w-3.5" buttonClass="shrink-0 text-muted-foreground/60 hover:text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" />
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2 break-words">{c.lastMessagePreview || '—'}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2 break-words">{c.lastMessagePreview ? fixMisdecoded(c.lastMessagePreview) : '—'}</p>
                   {c.attachmentUrls.length > 0 && (
                     <div className="flex items-center gap-1.5 mt-2.5">
                       {c.attachmentUrls.filter(isHttpUrl).slice(0, 2).map((url, i) => <AttachmentChip key={i} url={url} />)}
@@ -990,7 +990,16 @@ function escapeHtml(s: string) {
 /** Plain-text bodies from template mails (Freshsales automations etc.) arrive as runs of blank /
  *  &nbsp;-only lines; collapse them so already-stored messages don't render mostly as gaps. */
 function tidyBlankLines(s: string) {
-  return s.replace(/ /g, ' ').split(/\r?\n/).map(l => l.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return fixMisdecoded(s).replace(/ /g, ' ').split(/\r?\n/).map(l => l.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/**
+ * Outlook sends the text/plain part in Windows-1252 but it was read as UTF-8, so every
+ * non-breaking space (the "empty" paragraphs) and smart quote became U+FFFD (shown as ◆?).
+ * Lines that are only that become blank; a mangled apostrophe between letters becomes '.
+ */
+function fixMisdecoded(s: string) {
+  return s.replace(/^[\s\uFFFD]+$/gm, '').replace(/([A-Za-z])\uFFFD([A-Za-z])/g, "$1'$2").replace(/\uFFFD/g, ' ')
 }
 
 /** One message in the thread — collapsed to a one-line snippet, click to expand. */
@@ -1005,7 +1014,7 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
   const out = m.direction === 'OUT'
   const name = out ? (m.sentByName ?? 'You') : (detail.fromName || detail.fromEmail)
   const avatarKey = out ? `me:${m.sentByName ?? ''}` : detail.fromEmail
-  const snippet = (m.body ?? '').replace(/\s+/g, ' ').trim() || (m.attachmentUrls.length ? `📎 ${m.attachmentUrls.length} attachment${m.attachmentUrls.length > 1 ? 's' : ''}` : '')
+  const snippet = fixMisdecoded(m.body ?? '').replace(/\s+/g, ' ').trim() || (m.attachmentUrls.length ? `📎 ${m.attachmentUrls.length} attachment${m.attachmentUrls.length > 1 ? 's' : ''}` : '')
   const attachments = m.attachmentUrls.filter(isHttpUrl)
 
   if (!expanded) {
