@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
+import { isValidLoanTerm, LOAN_TERM_ERROR } from '@/lib/loan-rules'
 
 const VIEW_ALLOWED = ['OWNER', 'HR', 'FINANCE']
 const HR_ROLES = ['OWNER', 'HR']
@@ -76,10 +77,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const principal = Number(body.amount)
     const term = Number(body.termMonths)
     if (!Number.isFinite(principal) || principal <= 0) return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
-    if (!Number.isInteger(term) || term <= 0) return NextResponse.json({ error: 'Term (months) must be a whole number greater than 0' }, { status: 400 })
+    if (!isValidLoanTerm(term)) return NextResponse.json({ error: LOAN_TERM_ERROR }, { status: 400 })
+    const why = body.reason?.trim() ?? ''
+    if (!why) return NextResponse.json({ error: 'Please give a reason for the loan' }, { status: 400 })
     const updated = await db.loanRequest.update({
       where: { id },
-      data: { amount: principal, termMonths: term, reason: body.reason?.trim() || null },
+      data: { amount: principal, termMonths: term, reason: why },
     })
     return NextResponse.json(updated)
   }
@@ -136,7 +139,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       if (body.approvedTermMonths !== undefined) {
         approvedTermMonths = Number(body.approvedTermMonths)
-        if (!Number.isInteger(approvedTermMonths) || approvedTermMonths <= 0) return NextResponse.json({ error: 'Approved term (months) must be a whole number greater than 0' }, { status: 400 })
+        if (!isValidLoanTerm(approvedTermMonths)) return NextResponse.json({ error: `Approved ${LOAN_TERM_ERROR.charAt(0).toLowerCase()}${LOAN_TERM_ERROR.slice(1)}` }, { status: 400 })
       }
 
       // Whole-Rupiah installments summing exactly to the principal — remainder from the

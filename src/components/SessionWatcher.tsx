@@ -16,6 +16,44 @@ function isProtected(pathname: string) {
   return pathname === '/' || PROTECTED_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'))
 }
 
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+// next-auth v4's client turns ANY failed /api/auth/session fetch (offline for a moment, laptop
+// waking from sleep, server restarting mid-deploy, a 500) into session=null, i.e. status
+// 'unauthenticated' — even though the session cookie is still perfectly valid. Showing the
+// modal on that alone logged people out for nothing (its button calls signOut(), which deletes
+// the good cookie). So ask the server directly, a few times, and only report "signed out" when
+// it actually answers 200 with an empty session.
+//   true  → the server confirms there is no session
+//   false → the server still has a session
+//   null  → couldn't reach the server; don't decide yet
+async function checkSignedOut(): Promise<boolean | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(attempt * 3000)
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) continue
+    try {
+      const res = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'same-origin' })
+      if (!res.ok) continue
+      const data = await res.json().catch(() => undefined)
+      if (data === undefined) continue
+      return !data || Object.keys(data).length === 0
+    } catch { /* network error — retry */ }
+  }
+  return null
+}
+
+// Once next-auth's client holds session=null it skips its own focus/interval refetches
+// (react/index.js: `__NEXTAUTH._session === null` → return), so it would stay stuck at
+// 'unauthenticated' until a full reload. The one path it still honours is the cross-tab
+// "session changed" message it listens for on `storage` events — firing that in this tab makes
+// it re-read /api/auth/session and put the (still valid) session back.
+function resyncClientSession() {
+  window.dispatchEvent(new StorageEvent('storage', {
+    key: 'nextauth.message',
+    newValue: JSON.stringify({ event: 'session', data: { trigger: 'getSession' }, timestamp: Math.floor(Date.now() / 1000) }),
+  }))
+}
+
 export function SessionWatcher() {
   const { status } = useSession()
   const pathname = usePathname()
@@ -26,10 +64,23 @@ export function SessionWatcher() {
     if (!isProtected(pathname)) return
     if (status === 'authenticated') {
       wasAuthenticated.current = true
+      return
     }
-    if (status === 'unauthenticated' && wasAuthenticated.current) {
-      setExpired(true)
-    }
+    if (status !== 'unauthenticated' || !wasAuthenticated.current) return
+
+    // Runs until the server confirms the session is gone (→ modal) or the client is back to
+    // 'authenticated' (status changes → cleanup sets cancelled).
+    let cancelled = false
+    ;(async () => {
+      while (!cancelled) {
+        const signedOut = await checkSignedOut()
+        if (cancelled) return
+        if (signedOut === true) { setExpired(true); return }
+        if (signedOut === false) resyncClientSession()
+        await sleep(signedOut === false ? 5000 : 15000)
+      }
+    })()
+    return () => { cancelled = true }
   }, [status, pathname])
 
   if (!expired) return null

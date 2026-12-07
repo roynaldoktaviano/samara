@@ -90,6 +90,7 @@ import RecruitmentRequestsPage from '@/components/hr/RecruitmentRequestsPage'
 import MyRecruitmentRequestsPage from '@/components/hr/MyRecruitmentRequestsPage'
 import OvertimeRequestsPage from '@/components/hr/OvertimeRequestsPage'
 import MyOvertimePage from '@/components/hr/MyOvertimePage'
+import MyLoansPage from '@/components/hr/MyLoansPage'
 import CandidatesPage from '@/components/hr/CandidatesPage'
 import OnboardingPage from '@/components/hr/OnboardingPage'
 import EntitiesAssignmentsPage from '@/components/hr/EntitiesAssignmentsPage'
@@ -1163,6 +1164,7 @@ export default function Home() {
       case 'my-purchase-requests': return <MyPurchaseRequestsPage />
       case 'my-recruitment': return <MyRecruitmentRequestsPage />
       case 'my-overtime':    return <MyOvertimePage />
+      case 'my-loans':       return <MyLoansPage />
       case 'activity-log':   return <ActivityLog />
       case 'document-version-control': return <DocumentVersionControlProto />
       case 'statistics':     return <Statistics />

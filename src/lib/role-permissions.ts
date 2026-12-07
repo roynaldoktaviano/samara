@@ -26,8 +26,9 @@ const ALWAYS_ON: Partial<Record<Role, string[]>> = {
 // Personal modules every login account gets regardless of role or admin override — e.g.
 // "My Works" is a private to-do list, so there's nothing to restrict. "Recruitment Request"
 // is gated by identity instead (only employees with direct reports see it in the sidebar).
-// "Work Calendar" is company-wide (office working days, holidays, birthdays).
-const ALWAYS_ON_EVERY_ROLE = ['my-works', 'my-recruitment', 'my-purchase-requests', 'work-calendar']
+// "Work Calendar" is company-wide (office working days, holidays, birthdays). "Loan Request"
+// only ever touches the caller's own Employee record.
+const ALWAYS_ON_EVERY_ROLE = ['my-works', 'my-recruitment', 'my-purchase-requests', 'my-loans', 'work-calendar']
 
 /** Modules a role can never have unchecked (used to grey out those checkboxes client-side too). */
 export function getForcedModules(role: Role): string[] {

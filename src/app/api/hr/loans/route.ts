@@ -6,6 +6,7 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { resolveLoanStakeholderUserIds } from '@/lib/loan-notify'
+import { isValidLoanTerm, LOAN_TERM_ERROR } from '@/lib/loan-rules'
 
 const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 
@@ -53,7 +54,9 @@ export async function POST(req: NextRequest) {
   const principal = Number(amount)
   const term = Number(termMonths)
   if (!Number.isFinite(principal) || principal <= 0) return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
-  if (!Number.isInteger(term) || term <= 0) return NextResponse.json({ error: 'Term (months) must be a whole number greater than 0' }, { status: 400 })
+  if (!isValidLoanTerm(term)) return NextResponse.json({ error: LOAN_TERM_ERROR }, { status: 400 })
+  const why = typeof reason === 'string' ? reason.trim() : ''
+  if (!why) return NextResponse.json({ error: 'Please give a reason for the loan' }, { status: 400 })
 
   const employee = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, fullName: true } })
   if (!employee) return NextResponse.json({ error: 'Employee not found' }, { status: 404 })
@@ -66,7 +69,7 @@ export async function POST(req: NextRequest) {
       employeeId,
       amount: principal,
       termMonths: term,
-      reason: reason?.trim() || null,
+      reason: why,
       status: 'PENDING_HR',
       requestedById: session.user.id,
     },

@@ -14,6 +14,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { formatDate, formatMoney } from '@/lib/format'
+import { isValidLoanTerm, LOAN_TERM_ERROR, LOAN_TERM_OPTIONS, MAX_LOAN_TERM_MONTHS } from '@/lib/loan-rules'
 
 interface EmployeeLite { id: string; fullName: string; employeeNumber: string; isActive: boolean }
 type ActorLite = { id: string; name: string | null } | null
@@ -121,7 +122,7 @@ export default function EmployeeLoansPage() {
   const [stageFilter, setStageFilter] = useState<'All' | LoanStatus>('All')
 
   const [modal, setModal] = useState(false)
-  const [form, setForm] = useState({ employeeId: '', amount: '', termMonths: '12', reason: '' })
+  const [form, setForm] = useState({ employeeId: '', amount: '', termMonths: '', reason: '' })
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
 
@@ -165,12 +166,13 @@ export default function EmployeeLoansPage() {
     setDetailLoading(false)
   }
 
-  function openAdd() { setForm({ employeeId: '', amount: '', termMonths: '12', reason: '' }); setFormError(''); setModal(true) }
+  function openAdd() { setForm({ employeeId: '', amount: '', termMonths: '', reason: '' }); setFormError(''); setModal(true) }
 
   async function save() {
     if (!form.employeeId) { setFormError('Please select an employee'); return }
     if (!form.amount || Number(form.amount) <= 0) { setFormError('Amount must be greater than 0'); return }
-    if (!form.termMonths || Number(form.termMonths) <= 0) { setFormError('Term must be greater than 0'); return }
+    if (!isValidLoanTerm(Number(form.termMonths))) { setFormError(LOAN_TERM_ERROR); return }
+    if (!form.reason.trim()) { setFormError('Please give a reason for the loan'); return }
     setSaving(true); setFormError('')
     const res = await fetch('/api/hr/loans', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -186,7 +188,8 @@ export default function EmployeeLoansPage() {
     if (detail?.firstDeductionYear) setDeductionYear(detail.firstDeductionYear)
     if (detail?.firstDeductionMonth) setDeductionMonth(detail.firstDeductionMonth)
     setApprovedAmount(detail ? String(detail.amount) : '')
-    setApprovedTermMonths(detail ? String(detail.termMonths) : '')
+    // Clamped: an older request may predate the 48-month cap, and the dropdown has no option above it.
+    setApprovedTermMonths(detail ? String(Math.min(detail.termMonths, MAX_LOAN_TERM_MONTHS)) : '')
     setDecision({ action, approved })
   }
 
@@ -207,7 +210,7 @@ export default function EmployeeLoansPage() {
 
   function openEdit() {
     if (!detail) return
-    setEditForm({ amount: String(detail.amount), termMonths: String(detail.termMonths), reason: detail.reason ?? '' })
+    setEditForm({ amount: String(detail.amount), termMonths: isValidLoanTerm(detail.termMonths) ? String(detail.termMonths) : '', reason: detail.reason ?? '' })
     setEditError('')
     setEditModal(true)
   }
@@ -215,7 +218,8 @@ export default function EmployeeLoansPage() {
   async function saveEdit() {
     if (!detailId) return
     if (!editForm.amount || Number(editForm.amount) <= 0) { setEditError('Amount must be greater than 0'); return }
-    if (!editForm.termMonths || Number(editForm.termMonths) <= 0) { setEditError('Term must be greater than 0'); return }
+    if (!isValidLoanTerm(Number(editForm.termMonths))) { setEditError(LOAN_TERM_ERROR); return }
+    if (!editForm.reason.trim()) { setEditError('Please give a reason for the loan'); return }
     setEditSaving(true); setEditError('')
     const res = await fetch(`/api/hr/loans/${detailId}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -354,17 +358,20 @@ export default function EmployeeLoansPage() {
             <div className="grid grid-cols-2 gap-3">
               {/* RupiahInput takes no id, so the label wraps the control instead of using htmlFor */}
               <label className="block space-y-1.5">
-                <span className="block text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amount</span>
+                <span className="block text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amount <span className="text-destructive">*</span></span>
                 <RupiahInput value={form.amount} onChange={digits => setForm(f => ({ ...f, amount: digits }))} />
               </label>
               <div className="space-y-1.5">
-                <Label htmlFor="loan-term" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Term (months)</Label>
-                <Input id="loan-term" type="number" min={1} value={form.termMonths} onChange={e => setForm(f => ({ ...f, termMonths: e.target.value }))} />
+                <Label htmlFor="loan-term" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Tenor <span className="text-destructive">*</span></Label>
+                <NativeSelect id="loan-term" required value={form.termMonths} onChange={e => setForm(f => ({ ...f, termMonths: e.target.value }))}>
+                  <option value="" disabled>Select tenor</option>
+                  {LOAN_TERM_OPTIONS.map(m => <option key={m} value={m}>{m} month{m !== 1 ? 's' : ''}</option>)}
+                </NativeSelect>
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="loan-reason" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Reason (optional)</Label>
-              <Textarea id="loan-reason" rows={2} className="resize-none"
+              <Label htmlFor="loan-reason" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Reason <span className="text-destructive">*</span></Label>
+              <Textarea id="loan-reason" required rows={2} className="resize-none"
                 value={form.reason} onChange={e => setForm(f => ({ ...f, reason: e.target.value }))} />
             </div>
           </div>
@@ -514,17 +521,20 @@ export default function EmployeeLoansPage() {
             {editError && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{editError}</p>}
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1.5">
-                <span className="block text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amount</span>
+                <span className="block text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amount <span className="text-destructive">*</span></span>
                 <RupiahInput value={editForm.amount} onChange={digits => setEditForm(f => ({ ...f, amount: digits }))} />
               </label>
               <div className="space-y-1.5">
-                <Label htmlFor="loan-edit-term" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Term (months)</Label>
-                <Input id="loan-edit-term" type="number" min={1} value={editForm.termMonths} onChange={e => setEditForm(f => ({ ...f, termMonths: e.target.value }))} />
+                <Label htmlFor="loan-edit-term" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Tenor <span className="text-destructive">*</span></Label>
+                <NativeSelect id="loan-edit-term" required value={editForm.termMonths} onChange={e => setEditForm(f => ({ ...f, termMonths: e.target.value }))}>
+                  <option value="" disabled>Select tenor</option>
+                  {LOAN_TERM_OPTIONS.map(m => <option key={m} value={m}>{m} month{m !== 1 ? 's' : ''}</option>)}
+                </NativeSelect>
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="loan-edit-reason" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Reason (optional)</Label>
-              <Textarea id="loan-edit-reason" rows={2} className="resize-none"
+              <Label htmlFor="loan-edit-reason" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Reason <span className="text-destructive">*</span></Label>
+              <Textarea id="loan-edit-reason" required rows={2} className="resize-none"
                 value={editForm.reason} onChange={e => setEditForm(f => ({ ...f, reason: e.target.value }))} />
             </div>
           </div>
@@ -552,7 +562,9 @@ export default function EmployeeLoansPage() {
                     </label>
                     <div className="space-y-1">
                       <Label htmlFor="loan-approved-term" className="text-[11px] font-normal text-muted-foreground">Approved Term (months)</Label>
-                      <Input id="loan-approved-term" type="number" min={1} value={approvedTermMonths} onChange={e => setApprovedTermMonths(e.target.value)} />
+                      <NativeSelect id="loan-approved-term" value={approvedTermMonths} onChange={e => setApprovedTermMonths(e.target.value)}>
+                        {LOAN_TERM_OPTIONS.map(m => <option key={m} value={m}>{m} month{m !== 1 ? 's' : ''}</option>)}
+                      </NativeSelect>
                     </div>
                   </div>
                   <p className="text-[11px] text-muted-foreground">Prefilled with what was requested — change either if you&apos;re approving a different amount or tenor.</p>
