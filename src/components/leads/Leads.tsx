@@ -1523,7 +1523,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
             <DialogDescription>First message must be an approved template — replies continue in Chat.</DialogDescription>
           </DialogHeader>
           {waFollowUp && (
-            <NewChatForm key={waFollowUp.id} onSubmit={sendWhatsappFollowUp} initialPhone={waFollowUp.phone ?? ''} initialName={waFollowUp.name} />
+            <NewChatForm key={waFollowUp.id} onSubmit={sendWhatsappFollowUp} initialPhone={waFollowUp.phone ?? ''} initialName={waFollowUp.name} leadId={waFollowUp.id} />
           )}
         </DialogContent>
       </Dialog>

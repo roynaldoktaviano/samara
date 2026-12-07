@@ -471,17 +471,38 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
  */
 export interface NewChatPayload { phone: string; brand: WhatsappBrand; templateName: string; templateLanguage: string; templateParams: string[]; contactName?: string }
 
-export function NewChatForm({ onSubmit, initialPhone = '', initialName = '' }: {
+export function NewChatForm({ onSubmit, initialPhone = '', initialName = '', leadId }: {
   onSubmit: (payload: NewChatPayload) => Promise<{ ok: boolean; error?: string; providerError?: string }>
   // Prefill when started from somewhere that already knows the contact (e.g. Leads' "Follow up by WhatsApp").
   initialPhone?: string
   initialName?: string
+  // Started from a lead → preselect the number of that lead's brand (Mischief lead → Mischief
+  // number). src/lib/lead-follow-up-brand.ts
+  leadId?: string
 }) {
   const [phone, setPhone] = useState(initialPhone)
   const [contactName, setContactName] = useState(initialName)
   const [brand, setBrand] = useState<WhatsappBrand>('SAMARA')
   const brands = useTenantBrands()
   useKeepBrandInTenant(brands, brand, setBrand)
+  // Why the brand was preselected; cleared once sales pick another number by hand.
+  const [brandReason, setBrandReason] = useState<string | null>(null)
+  const [brandLoading, setBrandLoading] = useState(!!leadId)
+  const brandTouched = useRef(false)
+  useEffect(() => {
+    if (!leadId) return
+    let cancelled = false
+    fetch(`/api/leads/${leadId}/follow-up-brand`)
+      .then(r => r.ok ? r.json() : null)
+      .then((d: { brand?: WhatsappBrand; reason?: string | null } | null) => {
+        if (cancelled || brandTouched.current || !d?.brand) return
+        setBrand(d.brand)
+        setBrandReason(d.reason ?? null)
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setBrandLoading(false) })
+    return () => { cancelled = true }
+  }, [leadId])
   const [templateName, setTemplateName] = useState('')
   const [templateParams, setTemplateParams] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -516,12 +537,15 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '' }: {
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${uid}-brand`} className="text-xs font-medium text-muted-foreground">Brand Number</Label>
-        <Select value={brand} onValueChange={v => { setBrand(v as WhatsappBrand); setTemplateName(''); setTemplateParams([]) }}>
+        <Select value={brand} disabled={brandLoading} onValueChange={v => { brandTouched.current = true; setBrandReason(null); setBrand(v as WhatsappBrand); setTemplateName(''); setTemplateParams([]) }}>
           <SelectTrigger id={`${uid}-brand`} className="h-9 w-full"><SelectValue /></SelectTrigger>
           <SelectContent>
             {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</SelectItem>)}
           </SelectContent>
         </Select>
+        {brandLoading
+          ? <p className="text-[11px] text-muted-foreground">Picking this lead&apos;s number…</p>
+          : brandReason && <p className="text-[11px] text-muted-foreground">Auto-selected: {brandReason}</p>}
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${uid}-template`} className="text-xs font-medium text-muted-foreground">Template</Label>
@@ -543,7 +567,7 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '' }: {
         </p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
-      <Button onClick={handleSubmit} loading={submitting} disabled={!phone.trim() || !selectedTemplate || missingTemplateParams(selectedTemplate, templateParams)} className="w-full">
+      <Button onClick={handleSubmit} loading={submitting} disabled={brandLoading || !phone.trim() || !selectedTemplate || missingTemplateParams(selectedTemplate, templateParams)} className="w-full">
         Start Chat
       </Button>
     </div>
