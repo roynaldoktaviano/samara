@@ -48,6 +48,9 @@ export interface SendEmailReplyOptions {
   html?: string | null
   /** The rep's Zoho mailbox login (smtpCredentialsForUser) — null/absent = send via Resend. */
   smtp?: SmtpCredentials | null
+  /** Extra recipients (already validated — see readCcBcc in email-list.ts). */
+  cc?: string[]
+  bcc?: string[]
 }
 
 /** "Samara Yachting <inquiry@samarayachting.com>" → { name: 'Samara Yachting', email: 'inquiry@samarayachting.com' } */
@@ -162,13 +165,15 @@ export async function sendEmailInboxReply(
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${sigHtml}`
   const text = sigText ? `${body}\n\n${sigText}` : body
   const attachments = opts.attachmentUrls?.map(path => ({ path, filename: filenameFromUrl(path) }))
+  const cc = opts.cc?.length ? opts.cc : undefined
+  const bcc = opts.bcc?.length ? opts.bcc : undefined
 
   // Zoho only when the rep sends as their own address — a rep off the company domain falls
   // back to the shared From (inquiry@), which their mailbox isn't allowed to send as.
   let smtpError: string | undefined
   if (opts.smtp && from !== sharedFrom) {
     try {
-      const messageId = await sendViaSmtp(opts.smtp, { from, to, subject, html, text, replyTo, inReplyTo: opts.inReplyTo, attachmentUrls: attachments })
+      const messageId = await sendViaSmtp(opts.smtp, { from, to, cc, bcc, subject, html, text, replyTo, inReplyTo: opts.inReplyTo, attachmentUrls: attachments })
       return { ok: true, providerMessageId: messageId, signatureHtml: sigHtml || undefined, via: 'smtp' }
     } catch (e) {
       smtpError = describeSmtpError(e)
@@ -181,6 +186,8 @@ export async function sendEmailInboxReply(
     const resend = new Resend(apiKey!)
     const { data, error } = await resend.emails.send({
       from, to, subject,
+      ...(cc ? { cc } : {}),
+      ...(bcc ? { bcc } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(opts.inReplyTo ? { headers: { 'In-Reply-To': opts.inReplyTo, References: opts.inReplyTo } } : {}),
       ...(attachments?.length ? { attachments } : {}),

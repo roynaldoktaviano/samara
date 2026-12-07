@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { sendEmailInboxReply, emailConversationScope } from '@/lib/email-inbox'
 import { smtpCredentialsForUser } from '@/lib/zoho-smtp'
+import { readCcBcc } from '@/lib/email-list'
 import { normalizeEmailSignature } from '@/lib/email-signature'
 import { sanitizeEmailHtml, emailHtmlToText } from '@/lib/email-html'
 import { findOpenLeadIdByEmail, recordLeadOutbound } from '@/lib/lead-stage-auto'
@@ -15,7 +16,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
-  const { body: rawText, html: rawHtml, attachmentUrls } = await req.json()
+  const { body: rawText, html: rawHtml, attachmentUrls, cc: rawCc, bcc: rawBcc } = await req.json()
   // Rich-text composer sends `html`; the plain-text body is derived from it
   const html = typeof rawHtml === 'string' ? sanitizeEmailHtml(rawHtml) : ''
   const text: string | undefined = (html ? emailHtmlToText(html) : rawText?.trim()) || undefined
@@ -26,6 +27,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
   const conversation = await db.emailInboxConversation.findFirst({ where: { id, ...emailConversationScope(role, session.user.id) } })
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const extra = readCcBcc(rawCc, rawBcc, conversation.fromEmail)
+  if ('error' in extra) return NextResponse.json({ error: extra.error }, { status: 400 })
 
   // The reply is going out — its saved draft on this thread is done with
   await db.emailDraft.deleteMany({ where: { userId: session.user.id, conversationId: id } }).catch(() => {})
@@ -37,6 +40,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       body: text ?? null,
       bodyHtml,
       attachmentUrls: attachments,
+      cc: extra.cc,
+      bcc: extra.bcc,
       status: 'PENDING',
       sentByUserId: session.user.id,
       sentByName: session.user.name ?? session.user.email ?? 'Admin',
@@ -70,6 +75,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         signature,
         html: bodyHtml,
         smtp,
+        cc: extra.cc,
+        bcc: extra.bcc,
       })
     : { ok: false, error: 'No tenant on session' }
 

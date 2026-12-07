@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { sendEmailInboxReply, emailConversationScope } from '@/lib/email-inbox'
 import { smtpCredentialsForUser } from '@/lib/zoho-smtp'
+import { readCcBcc } from '@/lib/email-list'
 import { normalizeEmailSignature } from '@/lib/email-signature'
 import { sanitizeEmailHtml, emailHtmlToText } from '@/lib/email-html'
 import { findOpenLeadIdByEmail, recordLeadOutbound } from '@/lib/lead-stage-auto'
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
   const role = chatRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { to: rawTo, name, subject: rawSubject, body: rawBody, html: rawHtml, attachmentUrls, draftId } = await req.json()
+  const { to: rawTo, name, subject: rawSubject, body: rawBody, html: rawHtml, attachmentUrls, draftId, cc: rawCc, bcc: rawBcc } = await req.json()
   // Forward re-sends the original's files; only our own uploaded (http) URLs are accepted
   const attachments: string[] = Array.isArray(attachmentUrls) ? attachmentUrls.filter((u: unknown) => typeof u === 'string' && /^https?:\/\//.test(u)).slice(0, 20) : []
   const to = String(rawTo ?? '').trim()
@@ -67,6 +68,8 @@ export async function POST(req: NextRequest) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return NextResponse.json({ error: 'A valid email address is required' }, { status: 400 })
   if (!subject) return NextResponse.json({ error: 'Subject is required' }, { status: 400 })
   if (!text) return NextResponse.json({ error: 'Message is required' }, { status: 400 })
+  const extra = readCcBcc(rawCc, rawBcc, to)
+  if ('error' in extra) return NextResponse.json({ error: extra.error }, { status: 400 })
 
   const db = await getDb(session)
   const existing = await db.emailInboxConversation.findFirst({ where: { fromEmail: to, assignedToId: session.user.id }, select: { id: true } })
@@ -86,6 +89,8 @@ export async function POST(req: NextRequest) {
       body: text,
       bodyHtml,
       attachmentUrls: attachments,
+      cc: extra.cc,
+      bcc: extra.bcc,
       status: 'PENDING',
       sentByUserId: session.user.id,
       sentByName: session.user.name ?? session.user.email ?? 'Admin',
@@ -97,7 +102,7 @@ export async function POST(req: NextRequest) {
   const signature = normalizeEmailSignature(me?.emailSignature)
   const smtp = await smtpCredentialsForUser(tenantId, me)
   const result = tenantId
-    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: me?.emailSendAs || session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments, smtp })
+    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: me?.emailSendAs || session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments, smtp, cc: extra.cc, bcc: extra.bcc })
     : { ok: false, error: 'No tenant on session' }
 
   await db.emailInboxMessage.update({

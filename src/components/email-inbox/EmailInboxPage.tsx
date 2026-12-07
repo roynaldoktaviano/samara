@@ -22,6 +22,7 @@ import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { DraftSaver, draftStatusLabel, type DraftStatus } from './draft-saver'
+import { parseEmailList, MAX_EMAIL_LIST } from '@/lib/email-list'
 import { EMAIL_CATEGORIES, EMAIL_CATEGORY_COLOR, EMAIL_CATEGORY_LABEL, NO_LEAD_EMAIL_CATEGORIES, type EmailCategory } from '@/lib/email-category'
 
 const ACCENT = 'var(--info)'
@@ -54,6 +55,8 @@ interface Message {
   bodyHtml?: string | null
   signatureHtml?: string | null
   attachmentUrls: string[]
+  cc?: string[]
+  bcc?: string[]
   status: 'PENDING' | 'SENT' | 'DELIVERED' | 'FAILED'
   sentByName: string | null
   createdAt: string
@@ -190,6 +193,11 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   const [compose, setCompose] = useState<{ open: boolean; key: number; initial?: ComposeInitial }>({ open: false, key: 0 })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [replyOpen, setReplyOpen] = useState(false)
+  // Reply Cc / Bcc (not kept in drafts) — hidden until "Cc / Bcc" is clicked
+  const [replyCc, setReplyCc] = useState('')
+  const [replyBcc, setReplyBcc] = useState('')
+  const [replyShowCc, setReplyShowCc] = useState(false)
+  const resetReplyCc = () => { setReplyCc(''); setReplyBcc(''); setReplyShowCc(false) }
   // Lead panel on the right, as beside WA/IG chats (same remembered open/closed pref). Below lg it
   // covers the screen (the list + thread leave no room for it), so it starts closed there.
   const isNarrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
@@ -323,7 +331,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     const switching = c.id !== activeId || !replySaver.current
     const prevSaver = replySaver.current
     if (switching) {
-      setExpanded(new Set()); setReplyOpen(false); replyFiles.reset(); setReplyInitialHtml(''); setReplyDraftStatus('idle')
+      setExpanded(new Set()); setReplyOpen(false); replyFiles.reset(); setReplyInitialHtml(''); setReplyDraftStatus('idle'); resetReplyCc()
       replySaver.current = null
     }
     setActiveId(c.id)
@@ -389,6 +397,8 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
 
   async function sendReply() {
     if ((draft.isEmpty && pendingAttachments.length === 0) || !activeId) return
+    const ccCheck = checkCcBcc(replyCc, replyBcc)
+    if (ccCheck.error) { toast.error(ccCheck.error); return }
     setSending(true)
     const { text, html, isEmpty } = draft
     const attachments = pendingAttachments
@@ -396,16 +406,17 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     const saver = replySaver.current
     const pendingSave = saver?.cancel()
     replyBaseline.current = null
-    setReplyInitialHtml(''); setDraftKey(k => k + 1); replyFiles.reset()
+    setReplyInitialHtml(''); setDraftKey(k => k + 1); replyFiles.reset(); resetReplyCc()
     try {
       await pendingSave
       if (saver) saver.id = null
       setReplyDraftStatus('idle')
       const res = await fetch(`/api/email-inbox/conversations/${activeId}/messages`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ body: text, html: isEmpty ? '' : html, attachmentUrls: attachments }),
+        body: JSON.stringify({ body: text, html: isEmpty ? '' : html, attachmentUrls: attachments, cc: ccCheck.cc, bcc: ccCheck.bcc }),
       })
       const data = await res.json().catch(() => ({}))
+      if (!res.ok && data?.error) toast.error(data.error)
       if (data?.message) setDetail(prev => prev ? { ...prev, messages: [...prev.messages, data.message] } : prev)
       if (data?.providerError) toast.error(`Failed to send: ${data.providerError}`)
       else setReplyOpen(false)
@@ -421,6 +432,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     setReplyInitialHtml('')
     setDraftKey(k => k + 1)
     replyFiles.reset()
+    resetReplyCc()
     setReplyOpen(false)
     setReplyDraftStatus('idle')
     if (hadDraft) toast.success('Draft discarded')
@@ -798,7 +810,16 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                         <div className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground border-b bg-muted/50">
                           <Reply className="h-4 w-4 shrink-0" />
                           <span className="truncate">{detail.fromName ? `${detail.fromName} ` : ''}<span className="text-xs">&lt;{detail.fromEmail}&gt;</span></span>
+                          {!replyShowCc && (
+                            <button type="button" onClick={() => setReplyShowCc(true)} className="ml-auto shrink-0 text-xs hover:text-foreground hover:underline">Cc / Bcc</button>
+                          )}
                         </div>
+                        {replyShowCc && (
+                          <>
+                            <CcBccRow id="email-reply-cc" label="Cc" value={replyCc} onChange={setReplyCc} autoFocus />
+                            <CcBccRow id="email-reply-bcc" label="Bcc" value={replyBcc} onChange={setReplyBcc} />
+                          </>
+                        )}
                         <EmailComposer
                           placeholder=""
                           initialHtml={replyInitialHtml}
@@ -988,6 +1009,8 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
             <p className="text-xs text-muted-foreground truncate">
               From: {out ? 'Me' : detail.fromEmail}<span className="mx-1.5">•</span>To: {out ? detail.fromEmail : 'Me'}
             </p>
+            {!!m.cc?.length && <p className="text-xs text-muted-foreground break-all">Cc: {m.cc.join(', ')}</p>}
+            {out && !!m.bcc?.length && <p className="text-xs text-muted-foreground break-all">Bcc: {m.bcc.join(', ')}</p>}
           </div>
           <div className="shrink-0 flex flex-col items-end">
             {/* Phone: short time so the sender's name/email keep the room. */}
@@ -1069,6 +1092,9 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
   const [to, setTo] = useState(initial?.to ?? '')
   const [name, setName] = useState(initial?.name ?? '')
   const [subject, setSubject] = useState(initial?.subject ?? '')
+  const [cc, setCc] = useState('')
+  const [bcc, setBcc] = useState('')
+  const [showCc, setShowCc] = useState(false)
   const files = useAttachmentUploads('email-inbox/compose', initial?.attachmentUrls ?? [])
   const attachments = files.urls
   const drop = useFileDrop(files.upload)
@@ -1122,13 +1148,15 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
 
   async function send() {
     if (!canSend) return
+    const ccCheck = checkCcBcc(cc, bcc)
+    if (ccCheck.error) { toast.error(ccCheck.error); return }
     setSending(true)
     finished.current = true
     try {
       await saver.cancel() // no auto-save may land after the send
       const res = await fetch('/api/email-inbox/conversations', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: to.trim(), name: name.trim(), subject: subject.trim(), body: body.text, html: body.html, attachmentUrls: attachments, draftId: saver.id }),
+        body: JSON.stringify({ to: to.trim(), name: name.trim(), subject: subject.trim(), body: body.text, html: body.html, attachmentUrls: attachments, draftId: saver.id, cc: ccCheck.cc, bcc: ccCheck.bcc }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -1159,7 +1187,15 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
         </DialogHeader>
         <div {...drop.dropProps} className="relative overflow-y-auto">
           {drop.isDragging && <DropOverlay />}
-          <div className={row}><Label htmlFor="email-compose-to" className={label}>To</Label><Input id="email-compose-to" type="email" className={input} value={to} onChange={e => setTo(e.target.value)} placeholder="guest@example.com" autoFocus /></div>
+          <div className={row}><Label htmlFor="email-compose-to" className={label}>To</Label><Input id="email-compose-to" type="email" className={input} value={to} onChange={e => setTo(e.target.value)} placeholder="guest@example.com" autoFocus />
+            {!showCc && <button type="button" onClick={() => setShowCc(true)} className="shrink-0 text-xs text-muted-foreground hover:text-foreground hover:underline">Cc / Bcc</button>}
+          </div>
+          {showCc && (
+            <>
+              <CcBccRow id="email-compose-cc" label="Cc" value={cc} onChange={setCc} autoFocus />
+              <CcBccRow id="email-compose-bcc" label="Bcc" value={bcc} onChange={setBcc} />
+            </>
+          )}
           <div className={row}><Label htmlFor="email-compose-name" className={label}>Name</Label><Input id="email-compose-name" className={input} value={name} onChange={e => setName(e.target.value)} placeholder="Recipient name (optional)" /></div>
           <div className={row}><Input aria-label="Subject" className={input} value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" /></div>
           <EmailComposer placeholder="Write your message…" initialHtml={initial?.html ?? ''} onChange={onBodyChange} onSubmit={() => sendRef.current()} minHeight={260} maxHeight="50vh" />
@@ -1187,5 +1223,28 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
           </Button>
         </div>
     </>
+  )
+}
+
+/** Client-side Cc/Bcc check before sending (the server re-validates with readCcBcc). */
+function checkCcBcc(rawCc: string, rawBcc: string): { error?: string; cc: string[]; bcc: string[] } {
+  const cc = parseEmailList(rawCc)
+  const bcc = parseEmailList(rawBcc)
+  const invalid = [...cc.invalid, ...bcc.invalid]
+  if (invalid.length) return { error: `Invalid Cc/Bcc address: ${invalid.join(', ')}`, cc: [], bcc: [] }
+  if (cc.emails.length + bcc.emails.length > MAX_EMAIL_LIST) return { error: `Too many Cc/Bcc recipients (max ${MAX_EMAIL_LIST})`, cc: [], bcc: [] }
+  return { cc: cc.emails, bcc: bcc.emails }
+}
+
+/** One Cc or Bcc line — several addresses separated by commas. */
+function CcBccRow({ id, label, value, onChange, autoFocus }: { id: string; label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const invalid = parseEmailList(value).invalid.length > 0
+  return (
+    <div className="flex items-center gap-2 px-4 border-b">
+      <Label htmlFor={id} className="w-14 shrink-0 font-normal text-muted-foreground">{label}</Label>
+      <Input id={id} value={value} onChange={e => onChange(e.target.value)} autoFocus={autoFocus}
+        placeholder="name@example.com, another@example.com" aria-invalid={invalid || undefined}
+        className={`flex-1 h-10 px-0 rounded-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 ${invalid ? 'text-destructive' : ''}`} />
+    </div>
   )
 }

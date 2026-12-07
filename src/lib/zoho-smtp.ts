@@ -74,6 +74,8 @@ export async function verifySmtpCredentials(creds: SmtpCredentials): Promise<voi
 export interface SmtpMessage {
   from: string
   to: string
+  cc?: string[]
+  bcc?: string[]
   subject: string
   html: string
   text: string
@@ -89,6 +91,8 @@ export async function sendViaSmtp(creds: SmtpCredentials, msg: SmtpMessage): Pro
     const info = await transport.sendMail({
       from: msg.from,
       to: msg.to,
+      ...(msg.cc?.length ? { cc: msg.cc } : {}),
+      ...(msg.bcc?.length ? { bcc: msg.bcc } : {}),
       subject: msg.subject,
       html: msg.html,
       text: msg.text,

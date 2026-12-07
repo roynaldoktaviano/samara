@@ -5507,6 +5507,9 @@ model EmailInboxMessage {
   // Signature exactly as it was appended when this OUT message was sent (later edits don't rewrite history)
   signatureHtml     String?
   attachmentUrls    String[]                @default([])
+  // Cc / Bcc of an OUT message as sent from Chat › Email (Bcc only ever shown to the team)
+  cc                String[]                @default([])
+  bcc               String[]                @default([])
   status            EmailInboxMessageStatus @default(SENT)
   providerMessageId String?                 @unique
   // RFC 5322 Message-ID of an inbound email — replies set In-Reply-To/References to it so they thread
