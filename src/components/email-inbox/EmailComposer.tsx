@@ -15,7 +15,7 @@ import {
   Bold, Italic, Underline, Strikethrough, List, ListOrdered, Quote, Link2, Link2Off,
   RemoveFormatting, Undo2, Redo2, PenLine, Paintbrush, IndentDecrease, IndentIncrease, Minus,
   Grid3x3, CodeXml, Baseline, Image as ImageIcon, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Pilcrow, ChevronDown, Loader2, Upload,
+  Pilcrow, ChevronDown, Loader2, Upload, ExternalLink, Pencil,
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
@@ -191,6 +191,15 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { onSubmit?.(); return true }
         return false
       },
+      // Plain click keeps placing the cursor (so link text stays editable); Cmd/Ctrl+click opens it
+      handleClick: (_view, _pos, event) => {
+        if (!(event.metaKey || event.ctrlKey)) return false
+        const a = (event.target as HTMLElement | null)?.closest('a')
+        const href = a?.getAttribute('href')
+        if (!href) return false
+        window.open(href, '_blank', 'noopener,noreferrer')
+        return true
+      },
     },
     // Report pre-filled content (e.g. Forward) right away, not only after the first keystroke
     onCreate: ({ editor }) => onChange(editorToValue(editor)),
@@ -205,6 +214,8 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
   }, [resetKey, editor])
 
   useEffect(() => { editor?.setEditable(!disabled) }, [editor, disabled])
+
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   function toggleSource() {
     if (!editor) return
@@ -230,10 +241,65 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
           className="w-full resize-y bg-muted/20 px-4 py-3 font-mono text-xs leading-relaxed focus:outline-none"
         />
       ) : (
-        <div style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined} className="[&_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.is-editor-empty:first-child::before]:text-muted-foreground [&_.is-editor-empty:first-child::before]:float-left [&_.is-editor-empty:first-child::before]:h-0 [&_.is-editor-empty:first-child::before]:pointer-events-none">
+        <div ref={scrollRef} style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined} className="relative [&_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.is-editor-empty:first-child::before]:text-muted-foreground [&_.is-editor-empty:first-child::before]:float-left [&_.is-editor-empty:first-child::before]:h-0 [&_.is-editor-empty:first-child::before]:pointer-events-none">
           <EditorContent editor={editor} />
+          {editor && <LinkBubble editor={editor} containerRef={scrollRef} />}
         </div>
       )}
+    </div>
+  )
+}
+
+// ── Link bubble ───────────────────────────────────────────────────────────────
+
+/** Shown under a link while the cursor is in it: the URL (opens in a new tab) + Edit / Remove. */
+function LinkBubble({ editor, containerRef }: { editor: Editor; containerRef: React.RefObject<HTMLDivElement | null> }) {
+  const link = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      if (!e.isEditable || !e.isActive('link')) return null
+      return { href: (e.getAttributes('link').href as string | undefined) ?? '', pos: e.state.selection.from }
+    },
+    equalityFn: (a, b) => a?.href === b?.href && a?.pos === b?.pos,
+  })
+  const prompt = usePrompt()
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null)
+
+  useEffect(() => {
+    const box = containerRef.current
+    if (!link || !box) { setCoords(null); return }
+    try {
+      const c = editor.view.coordsAtPos(link.pos)
+      const r = box.getBoundingClientRect()
+      const left = Math.max(4, Math.min(c.left - r.left + box.scrollLeft, box.clientWidth - 300))
+      setCoords({ top: c.bottom - r.top + box.scrollTop + 4, left })
+    } catch { setCoords(null) }
+  }, [link, editor, containerRef])
+
+  if (!link || !coords) return null
+
+  async function edit() {
+    const url = await prompt({ title: 'Edit link', label: 'Link URL', defaultValue: link!.href || 'https://' })
+    if (!url || url === 'https://') return
+    editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run()
+  }
+
+  return (
+    <div
+      contentEditable={false}
+      onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
+      style={{ top: coords.top, left: coords.left }}
+      className="absolute z-20 flex max-w-[296px] items-center gap-1 rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+    >
+      <a href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}
+        className="flex min-w-0 items-center gap-1 truncate text-info hover:underline">
+        <ExternalLink className="h-3 w-3 shrink-0" />
+        <span className="truncate">{link.href || '(empty link)'}</span>
+      </a>
+      <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+      <button type="button" title="Edit link" onClick={edit} className="shrink-0 rounded p-1 hover:bg-muted"><Pencil className="h-3 w-3" /></button>
+      <button type="button" title="Remove link" onClick={() => editor.chain().focus().extendMarkRange('link').unsetLink().run()}
+        className="shrink-0 rounded p-1 hover:bg-muted"><Link2Off className="h-3 w-3" /></button>
     </div>
   )
 }

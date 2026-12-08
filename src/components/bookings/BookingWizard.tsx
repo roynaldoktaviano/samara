@@ -204,6 +204,10 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
   /* exchange rate (manual, non-USD only) */
   const [manualRate,   setManualRate]   = useState<number>(1)
   const [baseFocused,  setBaseFocused]  = useState(false)
+  // Private Charter only: per-booking $/night override ('' = use the yacht's rate).
+  // Never written back to the yacht — it only feeds this booking's Base Price.
+  const [nightRateOverride, setNightRateOverride] = useState('')
+  const [nightRateFocused,  setNightRateFocused]  = useState(false)
   const [svcFocused,   setSvcFocused]   = useState<string | null>(null)
 
   /* voucher */
@@ -625,7 +629,8 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
           (new Date(endDate).getTime() - new Date(startDate).getTime()) / 86400000
         ))
         const destPrice = y.destinationPrices?.find(p => p.destinationId === destinationId)
-        usdPrice = (destPrice?.price ?? y.dailyRate) * days
+        const override = parseFloat(nightRateOverride)
+        usdPrice = (override > 0 ? override : (destPrice?.price ?? y.dailyRate)) * days
         if (destPrice?.relocationFee) usdPrice += destPrice.relocationFee
         // add extra bed cost for private charter
         const nights = Math.max(1, days - 1)
@@ -642,7 +647,7 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
     if (usdPrice > 0) {
       setBase(usdPrice.toFixed(2))
     }
-  }, [tripType, openTripId, yachtId, startDate, endDate, guests, cabins, yachts, openTrips, cabinExtraBeds, destinationId])
+  }, [tripType, openTripId, yachtId, startDate, endDate, guests, cabins, yachts, openTrips, cabinExtraBeds, destinationId, nightRateOverride])
 
   /* sync start date whenever wizard opens */
   useEffect(() => {
@@ -661,7 +666,7 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
     setCurrency('USD'); setBase(''); setDisc('0'); setDiscMode('percent'); setDiscFixed('')
     setVatMode('percent'); setVatPct('0'); setVatFixed('')
     setSvc([]); setDeposit(''); setDepDue(''); setFinalDue('')
-    setManualRate(1); setBaseFocused(false); setSvcFocused(null)
+    setManualRate(1); setBaseFocused(false); setSvcFocused(null); setNightRateOverride('')
     setVoucherApplied(null); setVoucherError('')
     setCompReason(''); setPicId('')
     setBudgetCurrency('IDR'); setBudgetRows([newBudgetRow()]); setContractFiles([]); setContractUploading(false)
@@ -2989,13 +2994,49 @@ notes:         resolvedNotes,
                 />
               </div>
               {localHint(b)}
-              {(tripType === 'OPEN_TRIP' || selectedYacht) && (
+              {tripType === 'OPEN_TRIP' ? (
                 <p className="text-xs text-muted-foreground">
-                  {tripType === 'OPEN_TRIP'
-                    ? `Cabin price × ${tripNights + 1} day${tripNights + 1 !== 1 ? 's' : ''} per assigned cabin`
-                    : `${formatMoney(selectedYacht!.dailyRate, { currency: 'USD', decimals: 0 })}/night × trip duration`}
+                  {`Cabin price × ${tripNights + 1} day${tripNights + 1 !== 1 ? 's' : ''} per assigned cabin`}
                 </p>
-              )}
+              ) : selectedYacht ? (() => {
+                const defaultRate = selectedYacht.destinationPrices?.find(p => p.destinationId === destinationId)?.price ?? selectedYacht.dailyRate
+                const overridden  = parseFloat(nightRateOverride) > 0
+                const pcNights    = startDate && endDate
+                  ? Math.max(1, Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / 86400000))
+                  : 0
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <div className="relative">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 select-none">$</span>
+                      <Input
+                        aria-label="Price per night (this booking only)"
+                        type="text"
+                        inputMode="decimal"
+                        className="h-7 w-28 pl-5 pr-2 py-0.5 text-xs md:text-xs font-mono"
+                        placeholder={defaultRate.toLocaleString('en-US')}
+                        value={nightRateFocused || !nightRateOverride
+                          ? nightRateOverride
+                          : (parseFloat(nightRateOverride) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                        onFocus={() => setNightRateFocused(true)}
+                        onBlur={() => setNightRateFocused(false)}
+                        onChange={e => setNightRateOverride(e.target.value.replace(/,/g, '').replace(/[^0-9.]/g, ''))}
+                      />
+                    </div>
+                    <span>/night × {pcNights > 0 ? `${pcNights} night${pcNights !== 1 ? 's' : ''}` : 'trip duration'}</span>
+                    {overridden ? (
+                      <button
+                        type="button"
+                        className="underline underline-offset-2 hover:text-foreground"
+                        onClick={() => setNightRateOverride('')}
+                      >
+                        Reset to {formatMoney(defaultRate, { currency: 'USD', decimals: 0 })}
+                      </button>
+                    ) : (
+                      <span className="italic">(edit for this booking only)</span>
+                    )}
+                  </div>
+                )
+              })() : null}
             </div>
 
             {/* Voucher */}

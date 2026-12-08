@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { uploadToR2 } from '@/lib/r2-client'
-import { Send, Loader2, Check, CheckCheck, AlertCircle, Paperclip, Reply, X, Image as ImageIcon, FileText, UserPlus, RotateCcw, Clock, Upload, PanelRight, ArrowLeft } from 'lucide-react'
+import { Send, Loader2, Check, CheckCheck, AlertCircle, Paperclip, Reply, X, Image as ImageIcon, FileText, UserPlus, RotateCcw, Clock, Upload, PanelRight, ArrowLeft, Plus, Music, Mail } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { useFileDrop } from '@/hooks/useFileDrop'
+import EmailFollowUpDialog, { type EmailRecipient } from '@/components/email-inbox/EmailFollowUpDialog'
 import { formatDate } from '@/lib/format'
 import WhatsappContactPanel from '@/components/whatsapp/WhatsappContactPanel'
 import { useConfirm } from '@/components/ui/confirm-dialog'
@@ -53,7 +54,7 @@ interface ConversationDetail {
   assignedTo: { id: string; name: string | null; email: string } | null
   category: WhatsappChatCategory
   leadId: string | null
-  lead: { id: string; name: string; stage: LeadStage } | null
+  lead: { id: string; name: string; stage: LeadStage; firstName?: string | null; email?: string | null } | null
 }
 export interface SalesUserOption { id: string; name: string | null; email: string }
 
@@ -73,6 +74,23 @@ interface PendingMessage extends Message {
 const UNASSIGNED = '__unassigned__'
 // Meta's Cloud API caps per media type (https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media).
 const MEDIA_LIMIT_MB: Record<string, number> = { image: 5, video: 16, audio: 16, application: 100 }
+const MAX_STAGED_FILES = 10
+
+/** A file picked/dropped/pasted, waiting in the preview screen until the rep presses Send. */
+interface StagedFile { id: string; file: File; url: string; caption: string }
+
+/** null when WhatsApp accepts the file, else the reason it can't be sent. */
+function mediaProblem(file: File): string | null {
+  const kind = file.type.split('/')[0]
+  const limitMb = MEDIA_LIMIT_MB[kind]
+  if (!limitMb || (kind === 'application' && file.type !== 'application/pdf')) return `${file.name}: only images, videos, audio and PDF can be sent`
+  if (file.size > limitMb * 1024 * 1024) return `${file.name}: WhatsApp only accepts ${kind === 'application' ? 'documents' : `${kind}s`} up to ${limitMb}MB`
+  return null
+}
+
+function formatBytes(n: number) {
+  return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
+}
 
 // Unsent drafts survive switching to another chat and back (module-level, per tab).
 const drafts = new Map<string, string>()
@@ -152,8 +170,10 @@ function windowLabel(expiresAt: string, now: number) {
  */
 const PANEL_PREF_KEY = CHAT_LEAD_PANEL_KEY
 
-export default function WhatsAppThread({ conversationId, onConversationUpdate, salesUsers = [], onOpenBooking, onOpenChat, onBack }: {
+export default function WhatsAppThread({ conversationId, onConversationUpdate, salesUsers = [], onOpenBooking, onOpenChat, onOpenEmail, onBack }: {
   conversationId: string
+  // After "Send email" from this chat — opens the new email thread in Chat › Email.
+  onOpenEmail?: (emailConversationId: string) => void
   // Mobile only — the inbox shows list and thread as separate screens; this returns to the list.
   onBack?: () => void
   onConversationUpdate: () => void
@@ -182,6 +202,8 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
   const [templateParams, setTemplateParams] = useState<string[]>([])
   const [sendingTemplate, setSendingTemplate] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  // "Send email" — e.g. the guest asks on WhatsApp for the invoice by email. Works even after the 24h window closed.
+  const [emailTo, setEmailTo] = useState<EmailRecipient | null>(null)
   // Remembered per browser — reps on a small laptop screen may prefer the thread wider.
   // On a phone the panel is a full-screen overlay, so it always starts closed there.
   const isPhone = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
@@ -458,21 +480,67 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     }
   }
 
-  async function handleFilePicked(file: File) {
+  // Picked / dropped / pasted files go to a preview screen first (caption per file, add more,
+  // remove) — nothing is uploaded until the rep presses Send there.
+  const [staged, setStaged] = useState<StagedFile[]>([])
+  const [stagedActive, setStagedActive] = useState(0)
+  const stagedRef = useRef<StagedFile[]>([])
+  stagedRef.current = staged
+  useEffect(() => () => { stagedRef.current.forEach(f => URL.revokeObjectURL(f.url)) }, [])
+  useEffect(() => { clearStaged() }, [conversationId])
+
+  function stageFiles(files: File[]) {
+    if (!files.length) return
     if (!canFreeText) { toast.error('The 24h window is closed — send a Message Template first'); return }
-    const kind = file.type.split('/')[0]
-    const limitMb = MEDIA_LIMIT_MB[kind]
-    if (!limitMb || (kind === 'application' && file.type !== 'application/pdf')) {
-      toast.error('Only images, videos, audio and PDF can be sent'); return
+    const ok: StagedFile[] = []
+    for (const file of files) {
+      const problem = mediaProblem(file)
+      if (problem) { toast.error(problem); continue }
+      ok.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, url: URL.createObjectURL(file), caption: '' })
     }
-    if (file.size > limitMb * 1024 * 1024) {
-      toast.error(`WhatsApp only accepts ${kind === 'application' ? 'documents' : `${kind}s`} up to ${limitMb}MB`); return
+    if (!ok.length) return
+    const room = MAX_STAGED_FILES - stagedRef.current.length
+    if (ok.length > room) {
+      toast.error(`Up to ${MAX_STAGED_FILES} files at a time`)
+      ok.splice(room).forEach(f => URL.revokeObjectURL(f.url))
+      if (!ok.length) return
     }
-    const caption = draft.trim() || undefined
+    // The text already typed in the composer becomes the first file's caption, like before
+    if (stagedRef.current.length === 0 && draft.trim()) { ok[0].caption = draft.trim(); setDraft('') }
+    setStagedActive(stagedRef.current.length)
+    setStaged(prev => [...prev, ...ok])
+  }
+
+  function removeStaged(id: string) {
+    const idx = staged.findIndex(f => f.id === id)
+    if (idx < 0) return
+    URL.revokeObjectURL(staged[idx].url)
+    const next = staged.filter(f => f.id !== id)
+    setStaged(next)
+    setStagedActive(a => Math.max(0, Math.min(a > idx ? a - 1 : a, next.length - 1)))
+  }
+
+  function clearStaged() {
+    stagedRef.current.forEach(f => URL.revokeObjectURL(f.url))
+    setStaged([])
+    setStagedActive(0)
+  }
+
+  function sendStaged() {
+    if (!staged.length || !canFreeText) return
+    const items = staged
     const replyToId = replyTo?.id
-    setDraft('')
+    setStaged([])        // object URLs are kept: the pending bubbles show them until uploaded
+    setStagedActive(0)
     setReplyTo(null)
-    const previewUrl = URL.createObjectURL(file)
+    textareaRef.current?.focus()
+    // One after another so they arrive in the order shown; the reply quote goes on the first only
+    ;(async () => {
+      for (const [i, f] of items.entries()) await sendFile(f.file, f.url, f.caption.trim() || undefined, i === 0 ? replyToId : undefined)
+    })()
+  }
+
+  async function sendFile(file: File, previewUrl: string, caption: string | undefined, replyToId: string | undefined) {
     const tempId = addPending({ body: caption, mediaType: file.type, replyToId }, { mediaUrl: previewUrl, match: null, uploading: true })
     const safeName = file.name.replace(/[^\w.\-]+/g, '_')
     let url: string
@@ -480,9 +548,8 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
       url = (await uploadToR2('/api/whatsapp/upload', `whatsapp/${conversationId}/${Date.now()}-${safeName}`, file)).url
     } catch (e) {
       const error = e instanceof Error ? e.message : 'Upload failed'
-      toast.error(error)
+      toast.error(`${file.name}: ${error}`)
       setPending(p => p.filter(m => m.id !== tempId))
-      setDraft(caption ?? '')
       URL.revokeObjectURL(previewUrl)
       return
     }
@@ -491,7 +558,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     await postMessage(payload, tempId)
   }
 
-  const { isDragging, dropProps } = useFileDrop(files => { if (files[0]) handleFilePicked(files[0]) })
+  const { isDragging, dropProps } = useFileDrop(files => stageFiles(files))
 
 
   return (
@@ -499,8 +566,23 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
     <div className="flex-1 flex flex-col min-w-0 relative bg-[#efeae2] dark:bg-[#0b141a]" {...dropProps}>
       {isDragging && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-card/80 border-2 border-dashed border-success pointer-events-none">
-          <p className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--success)' }}><Upload className="h-4 w-4" /> Drop to send</p>
+          <p className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--success)' }}><Upload className="h-4 w-4" /> {staged.length ? 'Drop to add' : 'Drop to preview'}</p>
         </div>
+      )}
+      {staged.length > 0 && (
+        <StagedMediaPreview
+          files={staged}
+          active={Math.min(stagedActive, staged.length - 1)}
+          onSelect={setStagedActive}
+          onCaption={(id, caption) => setStaged(prev => prev.map(f => f.id === id ? { ...f, caption } : f))}
+          onRemove={removeStaged}
+          onAdd={() => fileInputRef.current?.click()}
+          onPasteFiles={stageFiles}
+          onCancel={clearStaged}
+          onSend={sendStaged}
+          canAdd={staged.length < MAX_STAGED_FILES}
+          replyingTo={replyTo ? `Replying to ${replyTo.direction === 'OUT' ? 'yourself' : contactLabel}: ${quoteSnippet(replyTo)}` : null}
+        />
       )}
       <div className="px-3 md:px-5 py-2 md:py-3 border-b bg-card flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 shrink-0">
         {onBack && (
@@ -555,6 +637,18 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
             </Select>
           )}
         </div>
+        {detail && (
+          <Button type="button" variant="ghost" size="icon" title="Send email to this guest" aria-label="Send email to this guest"
+            className="size-8 shrink-0 text-muted-foreground"
+            onClick={() => setEmailTo({
+              key: conversationId,
+              name: detail.lead?.name || detail.contactName || `+${detail.phone}`,
+              firstName: detail.lead?.firstName ?? null,
+              email: detail.lead?.email ?? null,
+            })}>
+            <Mail className="h-4 w-4" />
+          </Button>
+        )}
         {!panelOpen && (
           <Button type="button" variant="ghost" size="icon" onClick={() => togglePanel(true)} title="Show lead & contact" aria-label="Show lead & contact"
             className="size-8 shrink-0 text-muted-foreground">
@@ -707,8 +801,8 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
           </div>
         )}
         <div className="p-3 flex items-end gap-2">
-          <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*,application/pdf" className="hidden"
-            onChange={e => { const f = e.target.files?.[0]; if (f) handleFilePicked(f); e.target.value = '' }} />
+          <input ref={fileInputRef} type="file" multiple accept="image/*,video/*,audio/*,application/pdf" className="hidden"
+            onChange={e => { stageFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
           <Button type="button" variant="ghost" size="icon" onClick={() => fileInputRef.current?.click()} disabled={!canFreeText}
             title="Attach photo, video, audio or PDF (or drag & drop / paste)" aria-label="Attach photo, video, audio or PDF"
             className="shrink-0 rounded-full text-muted-foreground">
@@ -763,8 +857,8 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
             // Enter = new line; Ctrl/Cmd+Enter sends (or the Send button).
             onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage() } }}
             onPaste={e => {
-              const file = Array.from(e.clipboardData.files)[0]
-              if (file) { e.preventDefault(); handleFilePicked(file) }
+              const files = Array.from(e.clipboardData.files)
+              if (files.length) { e.preventDefault(); stageFiles(files) }
             }}
           />
           <Button type="button" size="icon" onClick={sendMessage} disabled={!draft.trim() || !canFreeText} aria-label="Send message"
@@ -775,12 +869,120 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
         </div>
       </div>
     </div>
+    <EmailFollowUpDialog
+      recipient={emailTo}
+      title="Send email"
+      defaultSubject="Following up on our WhatsApp chat"
+      onClose={() => setEmailTo(null)}
+      onSent={id => { setEmailTo(null); onOpenEmail?.(id) }}
+    />
     {panelOpen && (
       <WhatsappContactPanel conversationId={conversationId} leadId={detail?.leadId ?? null} assignedToId={detail?.assignedToId} noLeadCategory={detail && isNoLeadChatCategory(detail.category) ? detail.category : null}
         category={detail?.category ?? null} categorizing={categorizing} onSetCategory={c => setCategory(c)}
         onLeadChanged={() => { loadDetail(); onConversationUpdate() }}
         onClose={() => togglePanel(false)} onOpenBooking={onOpenBooking} onOpenChat={onOpenChat} />
     )}
+    </div>
+  )
+}
+
+// ── Media preview before sending (WhatsApp-style) ─────────────────────────────
+
+function StagedMediaPreview({ files, active, onSelect, onCaption, onRemove, onAdd, onPasteFiles, onCancel, onSend, canAdd, replyingTo }: {
+  files: StagedFile[]; active: number
+  onSelect: (i: number) => void
+  onCaption: (id: string, caption: string) => void
+  onRemove: (id: string) => void
+  onAdd: () => void
+  onPasteFiles: (files: File[]) => void
+  onCancel: () => void
+  onSend: () => void
+  canAdd: boolean
+  replyingTo: string | null
+}) {
+  const current = files[active]
+  const captionRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { captionRef.current?.focus() }, [current?.id])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onCancel])
+  if (!current) return null
+  const type = current.file.type
+
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col bg-[#e9edef] dark:bg-[#0b141a]" role="dialog" aria-label="Preview before sending">
+      <div className="flex items-center gap-2 px-3 py-2 shrink-0">
+        <Button type="button" variant="ghost" size="icon" onClick={onCancel} title="Cancel (Esc)" aria-label="Cancel" className="rounded-full">
+          <X className="h-5 w-5" />
+        </Button>
+        <p className="min-w-0 flex-1 truncate text-sm font-medium">{current.file.name}</p>
+        <span className="shrink-0 text-xs text-muted-foreground">{formatBytes(current.file.size)}</span>
+      </div>
+
+      <div className="flex-1 min-h-0 flex items-center justify-center px-4 md:px-10 py-2">
+        {type.startsWith('image/') ? (
+          <img key={current.id} src={current.url} alt={current.file.name} className="max-h-full max-w-full object-contain rounded-md shadow-sm" />
+        ) : type.startsWith('video/') ? (
+          <video key={current.id} src={current.url} controls className="max-h-full max-w-full rounded-md" />
+        ) : type === 'application/pdf' ? (
+          <iframe key={current.id} src={current.url} title={current.file.name} className="h-full w-full max-w-3xl rounded-md border bg-white" />
+        ) : (
+          <div className="flex flex-col items-center gap-3 rounded-xl border bg-card px-10 py-8 text-center">
+            <Music className="h-10 w-10 text-muted-foreground" />
+            <p className="max-w-xs truncate text-sm font-medium">{current.file.name}</p>
+            <audio key={current.id} src={current.url} controls className="max-w-full" />
+          </div>
+        )}
+      </div>
+
+      <div className="shrink-0 space-y-3 px-4 md:px-10 pb-3 pt-2">
+        {replyingTo && <p className="mx-auto max-w-2xl truncate text-xs text-muted-foreground border-l-2 border-success pl-2">{replyingTo}</p>}
+        <Input
+          ref={captionRef}
+          value={current.caption}
+          onChange={e => onCaption(current.id, e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); onSend() } }}
+          onPaste={e => { const f = Array.from(e.clipboardData.files); if (f.length) { e.preventDefault(); onPasteFiles(f) } }}
+          placeholder="Add a caption…"
+          aria-label="Caption"
+          className="mx-auto h-10 max-w-2xl bg-card"
+        />
+        <div className="flex items-center gap-3">
+          <div className="flex-1 min-w-0 flex items-center justify-center gap-2 overflow-x-auto py-1">
+            {files.map((f, i) => (
+              <div key={f.id} className="group relative shrink-0">
+                <button type="button" onClick={() => onSelect(i)} title={f.file.name}
+                  className={`h-14 w-14 overflow-hidden rounded-md border-2 bg-card flex items-center justify-center ${i === active ? 'border-success' : 'border-transparent opacity-80 hover:opacity-100'}`}>
+                  {f.file.type.startsWith('image/') ? <img src={f.url} alt="" className="h-full w-full object-cover" />
+                    : f.file.type.startsWith('video/') ? <video src={f.url} muted preload="metadata" className="h-full w-full object-cover" />
+                    : f.file.type.startsWith('audio/') ? <Music className="h-5 w-5 text-muted-foreground" />
+                    : <span className="flex flex-col items-center text-[9px] font-semibold text-destructive"><FileText className="h-5 w-5" />PDF</span>}
+                </button>
+                <button type="button" onClick={() => onRemove(f.id)} title="Remove" aria-label={`Remove ${f.file.name}`}
+                  className="absolute -right-1.5 -top-1.5 flex md:hidden md:group-hover:flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background">
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+            {canAdd && (
+              <button type="button" onClick={onAdd} title="Add file" aria-label="Add file"
+                className="h-14 w-14 shrink-0 rounded-md border border-dashed border-muted-foreground/50 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-foreground">
+                <Plus className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+          <Button type="button" size="icon" onClick={onSend} aria-label={`Send ${files.length} file${files.length > 1 ? 's' : ''}`}
+            title={`Send ${files.length} file${files.length > 1 ? 's' : ''} (Enter)`}
+            className="relative size-12 shrink-0 rounded-full text-white" style={{ backgroundColor: ACCENT }}>
+            <Send className="h-5 w-5" />
+            {files.length > 1 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-semibold text-background">{files.length}</span>
+            )}
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

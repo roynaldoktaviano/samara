@@ -146,7 +146,7 @@ function NationalitySelect({ id, value, onChange }: { id?: string; value: string
 
 interface IdNameOption { id: string; name: string }
 
-function DestinationSelect({ id, value, onChange }: { id?: string; value: string; onChange: (id: string) => void }) {
+export function DestinationSelect({ id, value, onChange }: { id?: string; value: string; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [options, setOptions] = useState<IdNameOption[]>([])
@@ -364,10 +364,19 @@ export function QualificationFields({ form, setForm, narrow, stage }: { form: Le
           <DestinationSelect id="lead-destination" value={form.destinationId} onChange={v => setForm({ ...form, destinationId: v })} />
         </Field>
         <Field label="Travel Start Date" htmlFor="lead-travel-start">
-          <Input id="lead-travel-start" type="date" value={form.travelStartDate} onChange={set('travelStartDate')} />
+          <Input id="lead-travel-start" type="date" value={form.travelStartDate} onChange={e => {
+            const start = e.target.value
+            // An end date before the new start no longer makes sense — clear it so it gets re-picked
+            setForm({ ...form, travelStartDate: start, travelEndDate: start && form.travelEndDate && form.travelEndDate < start ? '' : form.travelEndDate })
+          }} />
         </Field>
         <Field label="Travel End Date" htmlFor="lead-travel-end">
-          <Input id="lead-travel-end" type="date" value={form.travelEndDate} onChange={set('travelEndDate')} />
+          {/* min greys out every day before the start date in the picker (and opens it on the start month) */}
+          <Input id="lead-travel-end" type="date" min={form.travelStartDate || undefined} value={form.travelEndDate} onChange={e => {
+            const end = e.target.value
+            if (end && form.travelStartDate && end < form.travelStartDate) { toast.error('Travel end date cannot be before the start date'); return }
+            setForm({ ...form, travelEndDate: end })
+          }} />
         </Field>
         <Field label="Number of Guests" htmlFor="lead-guest-count">
           <Input id="lead-guest-count" type="number" min={1} value={form.guestCount} onChange={set('guestCount')} placeholder="e.g. 6" />

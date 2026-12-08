@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     where: { id },
     include: {
       assignedTo: { select: { id: true, name: true, email: true } },
-      lead: { select: { id: true, name: true, stage: true } },
+      lead: { select: { id: true, name: true, stage: true, firstName: true, email: true } },
     },
   })
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })

@@ -126,6 +126,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const name = [firstName, lastName].filter(Boolean).join(' ') || body.name
     if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 })
+    if (travelStartDate && travelEndDate && new Date(travelEndDate) < new Date(travelStartDate)) {
+      return NextResponse.json({ error: 'Travel end date cannot be before the start date' }, { status: 400 })
+    }
 
     // Trip type / amount / dates / pax belong to the deal (the board card's `dealId`, else the lead's
     // primary deal). A Won / Lost deal is read-only unless ADMIN — refused before anything is saved.
