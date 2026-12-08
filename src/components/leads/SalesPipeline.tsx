@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2 } from 'lucide-react'
+import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2, Plus, History } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +25,7 @@ import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
 import LinkBookingDialog from '@/components/leads/LinkBookingDialog'
+import NewDealDialog from '@/components/leads/NewDealDialog'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
 
@@ -82,6 +83,8 @@ interface PipelineLead {
   whatsappConversations: PipelineChat[]
 }
 interface Column { stage: LeadStage; items: PipelineLead[]; total: number }
+/** The person's other deals (GET /api/leads/[id] `deals`) — shown in the deal panel. */
+interface PersonDeal { id: string; name: string; brand: WhatsappBrand; stage: LeadStage; stageUpdatedAt: string | null; createdAt: string }
 interface UnsortedChat {
   id: string; phone: string; contactName: string | null; brand: WhatsappBrand; lastMessageAt: string
   lastMessagePreview: string | null; unreadCount: number
@@ -277,20 +280,29 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const allLeads = useMemo(() => columns.flatMap(c => c.items), [columns])
   const selected = selectedId ? allLeads.find(l => l.id === selectedId) ?? null : null
 
-  // The Guest this lead became (via its booking, else same email) — feeds the booking history.
+  // The Guest this lead became (via its booking, else same email) — feeds the booking history —
+  // and the person's other deals (a closed deal points to the open one / "New deal").
   const [detailGuestId, setDetailGuestId] = useState<string | null>(null)
+  const [personDeals, setPersonDeals] = useState<PersonDeal[] | null>(null)
+  const [newDealFor, setNewDealFor] = useState<PipelineLead | null>(null)
+  const [personDealsTick, setPersonDealsTick] = useState(0)
   const selectedBookingGuest = selected?.booking?.customer.id ?? selected?.customerId ?? null
   const selectedLeadId = selected?.leadId ?? null
   useEffect(() => {
     setDetailGuestId(selectedBookingGuest)
-    if (!selectedLeadId || selectedBookingGuest) return
+    setPersonDeals(null)
+    if (!selectedLeadId) return
     let alive = true
     fetch(`/api/leads/${selectedLeadId}`)
       .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive) setDetailGuestId(d?.guestId ?? null) })
+      .then(d => {
+        if (!alive) return
+        if (!selectedBookingGuest) setDetailGuestId(d?.guestId ?? null)
+        setPersonDeals(Array.isArray(d?.deals) ? d.deals : [])
+      })
       .catch(() => {})
     return () => { alive = false }
-  }, [selectedLeadId, selectedBookingGuest])
+  }, [selectedLeadId, selectedBookingGuest, personDealsTick])
 
   async function changeStage(lead: PipelineLead, stage: LeadStage, extra?: { lostReason: string; lostNote: string } | DealRequirementValues) {
     if (stage === lead.stage) return
@@ -704,6 +716,38 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                   </div>
                 </div>
 
+                {/* Closed deal = history: say so up top and point to the guest's live deal, or start a new one */}
+                {isClosed(selected.stage) && (() => {
+                  const openOther = personDeals?.find(d => d.id !== selected.id && !isClosed(d.stage)) ?? null
+                  const onBoard = openOther && allLeads.some(l => l.id === openOther.id)
+                  return (
+                    <section className={cn('px-5 py-3.5 space-y-2', selected.stage === 'CLOSED_WON' ? 'bg-success/5' : 'bg-muted/50')}>
+                      <p className="text-xs flex items-start gap-1.5">
+                        <Lock className="h-3.5 w-3.5 mt-px shrink-0 text-muted-foreground" />
+                        <span>
+                          <span className="font-medium">{selected.stage === 'CLOSED_WON' ? 'Won' : 'Lost'}{selected.stageUpdatedAt ? ` on ${formatDate(selected.stageUpdatedAt)}` : ''}</span>
+                          {' '}— this deal is closed and kept as history{isAdmin ? ' (as admin you can still reopen it below)' : ''}.
+                        </span>
+                      </p>
+                      {openOther ? (
+                        <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={!onBoard}
+                          title={onBoard ? undefined : 'Not on the board with the current filters'}
+                          onClick={() => setSelectedId(openOther.id)}>
+                          <ChevronRight className="h-3.5 w-3.5" /> Open deal: <span className="truncate">{openOther.name}</span>
+                        </Button>
+                      ) : selected.leadId ? (
+                        <Button size="sm" variant="brand" className="h-8 w-full text-xs" disabled={personDeals === null} onClick={() => setNewDealFor(selected)}>
+                          <Plus className="h-3.5 w-3.5" /> New deal for {selected.name}
+                        </Button>
+                      ) : selected.customerId && onOpenGuest ? (
+                        <Button size="sm" variant="outline" className="h-8 w-full text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
+                          Open guest
+                        </Button>
+                      ) : null}
+                    </section>
+                  )
+                })()}
+
                 {/* Stage */}
                 <section className="px-5 py-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -716,18 +760,13 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                       {LEAD_STAGES.map(s => <SelectItem key={s} value={s}>{LEAD_STAGE_LABEL[s]}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {isClosed(selected.stage) && (
-                    <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                      <Lock className="h-3 w-3" /> {LEAD_STAGE_LABEL[selected.stage]} deals are read-only{isAdmin ? ' — as admin you can still reopen it.' : '. Ask an admin to reopen it.'}
-                    </p>
-                  )}
                   {isFollowUpDue(selected) && (
                     <p className="text-[11px] text-destructive flex items-center gap-1"><BellRing className="h-3 w-3" /> No reply for {FOLLOW_UP_DUE_DAYS}+ days since your last message — time to follow up.</p>
                   )}
-                  <details className="text-[11px] text-muted-foreground">
+                  {!isClosed(selected.stage) && <details className="text-[11px] text-muted-foreground">
                     <summary className="cursor-pointer select-none flex items-center gap-1 w-fit"><Zap className="h-3 w-3" /> How stages move on their own</summary>
                     <p className="mt-1.5 pl-4">First reply from the ERP → Initial Message Sent; customer answers → In Active Communication (once the trip type is set); you write again {'≥'}24h later with no answer → 1st / 2nd Follow-Up; booking created → Booking Confirmation; invoice generated → Invoice; deposit (DP) confirmed → Won. Moving by hand into In Active Communication or later needs the trip type, and Won needs the payment status.</p>
-                  </details>
+                  </details>}
                 </section>
 
                 {/* Owner */}
@@ -790,8 +829,13 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                   </div>
                   <div className="space-y-1">
                     <p className="text-[11px] text-muted-foreground">Trip type</p>
+                    {isClosed(selected.stage) && !isAdmin ? (
+                      <p className={cn('text-sm font-medium', !selected.tripType && 'text-muted-foreground font-normal')}>
+                        {selected.tripType === 'PRIVATE_CHARTER' ? 'Private Charter' : selected.tripType === 'OPEN_TRIP' ? 'Open Trip' : '—'}
+                      </p>
+                    ) : (
                     <Select value={selected.tripType ?? undefined} onValueChange={v => setTripTypeOf(selected, v as DealTripType)}
-                      disabled={busy || (isClosed(selected.stage) && !isAdmin)}>
+                      disabled={busy}>
                       <SelectTrigger aria-label="Trip type"
                         className={cn('w-full', !selected.tripType && 'border-warning text-warning')}>
                         <SelectValue placeholder="Set trip type — Private Charter / Open Trip" />
@@ -801,6 +845,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                         <SelectItem value="OPEN_TRIP">Open Trip</SelectItem>
                       </SelectContent>
                     </Select>
+                    )}
                     {!selected.tripType && !isClosed(selected.stage) && (
                       <p className="text-[11px] text-muted-foreground">Needed before In Active Communication.</p>
                     )}
@@ -875,6 +920,33 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                   </section>
                 )}
 
+                {/* The same person's other deals — jump between the live one and the closed history */}
+                {personDeals && personDeals.some(d => d.id !== selected.id) && (
+                  <section className="px-5 py-4 space-y-2">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5"><History className="h-3 w-3" /> Other deals of this guest</p>
+                    <ul className="space-y-1">
+                      {personDeals.filter(d => d.id !== selected.id).map(d => {
+                        const onBoard = allLeads.some(l => l.id === d.id)
+                        return (
+                          <li key={d.id}>
+                            <button type="button" disabled={!onBoard} onClick={() => setSelectedId(d.id)}
+                              title={onBoard ? 'Open this deal' : 'Not on the board with the current filters / period'}
+                              className="w-full text-left rounded-md border px-2.5 py-2 text-xs flex items-start gap-2 enabled:hover:bg-muted/40 disabled:opacity-70 transition-colors">
+                              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium', LEAD_STAGE_COLOR[d.stage])}>{LEAD_STAGE_LABEL[d.stage]}</span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium break-words leading-snug">{d.name}</span>
+                                <span className="block text-[11px] text-muted-foreground">
+                                  {WHATSAPP_BRAND_LABELS[d.brand]} · {isClosed(d.stage) && d.stageUpdatedAt ? `closed ${formatDate(d.stageUpdatedAt)}` : `opened ${formatDate(d.createdAt)}`}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </section>
+                )}
+
                 {/* Booking history (from the guest this lead became) */}
                 <section className="px-5 py-4">
                   <DealBookingHistory guestId={detailGuestId} currentBookingId={selected.booking?.id} onOpenBooking={onOpenBooking} onOpenGuest={onOpenGuest} />
@@ -937,6 +1009,11 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
           else if (t.type === 'meta') onOpenMetaChat?.(t.id)
           else onOpenEmail?.(t.id)
         }} />
+      {newDealFor?.leadId && (
+        <NewDealDialog open leadId={newDealFor.leadId} guestName={newDealFor.name} defaultBrand={newDealFor.brand}
+          onClose={() => setNewDealFor(null)}
+          onCreated={async dealId => { setNewDealFor(null); await load(); setPersonDealsTick(t => t + 1); setSelectedId(dealId) }} />
+      )}
       <LeadEditSheet open={!!editLeadId} leadId={editLeadId} dealId={editDealId} onClose={() => { setEditLeadId(null); setEditDealId(null) }} onSaved={() => { setEditLeadId(null); setEditDealId(null); load() }} />
       <LinkBookingDialog
         open={!!linkDeal}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { BriefcaseBusiness, Loader2, UserPlus, UserRound } from 'lucide-react'
+import { BriefcaseBusiness, ChevronRight, History, Loader2, Lock, Plus, UserPlus, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -20,6 +20,16 @@ import {
   type DealPaymentStatus, type LeadLostReason, type LeadStage,
 } from '@/lib/lead-pipeline'
 import { chatRole, roleMatches } from '@/lib/role-utils'
+import NewDealDialog from '@/components/leads/NewDealDialog'
+import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+
+/** One of the lead's deals as GET /api/leads/[id] lists them (`deals`). */
+interface LeadDeal {
+  id: string; name: string; brand: WhatsappBrand; stage: LeadStage; stageUpdatedAt: string | null; createdAt: string
+  amount: number | null; currency: string | null; lostReason: LeadLostReason | null; qualifiedLeadAt: string | null
+  owner: { id: string; name: string | null } | null; booking: { id: string; bookingCode: string } | null
+}
+const isClosedStage = (s: LeadStage | null | undefined) => s === 'CLOSED_WON' || s === 'CLOSED_LOST'
 
 // Lead panel open/closed beside a chat thread — remembered per browser, shared by the
 // WhatsApp and Instagram/Messenger threads (new key so it starts open for everyone).
@@ -58,6 +68,10 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   const [dealName, setDealName] = useState<string | null>(null)
   const [hasDeals, setHasDeals] = useState(false)
   const [hasOpenDeal, setHasOpenDeal] = useState(true)
+  // All of this person's deals — the Won / Lost ones are shown as history, never as the live deal.
+  const [deals, setDeals] = useState<LeadDeal[]>([])
+  const [leadName, setLeadName] = useState('')
+  const [newDealOpen, setNewDealOpen] = useState(false)
   const [creatingDeal, setCreatingDeal] = useState(false)
   // The deal shown (open, else newest — may be Won / Lost) and its "Qualified lead" tick (Deal.qualifiedLeadAt)
   const [dealId, setDealId] = useState<string | null>(null)
@@ -100,6 +114,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       setStage(data.stage ?? null)
       setDealName(data.dealName ?? null)
       setHasDeals(Array.isArray(data.deals) && data.deals.length > 0)
+      setDeals(Array.isArray(data.deals) ? data.deals : [])
+      setLeadName(data.name ?? '')
       setHasOpenDeal(!!data.hasOpenDeal)
       setDealId(data.dealId ?? null)
       setQualifiedAt(data.dealQualifiedAt ?? null)
@@ -268,6 +284,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       setWonPending(false)
       toast.success(`Moved to ${LEAD_STAGE_LABEL[target]}`)
       onChanged()
+      // A deal just Won / Lost leaves the live slot for the history list
+      if (isClosedStage(target)) void load(false)
       return true
     } finally {
       setStageBusy(false)
@@ -294,6 +312,9 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     setWonPending(false)
     moveStage(target)
   }
+
+  const closedDeals = deals.filter(d => isClosedStage(d.stage))
+  const historyOnly = hasDeals && !hasOpenDeal
 
   if (!leadId) {
     return (
@@ -324,7 +345,20 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
           <BriefcaseBusiness className="mt-0.5 h-3.5 w-3.5 shrink-0" />{dealName}
         </p>
       )}
-      {!hasOpenDeal && (
+      {historyOnly && (
+        <div className="rounded-md border border-dashed p-2.5 space-y-2">
+          <p className="text-xs font-medium">No open deal{leadName ? ` for ${leadName}` : ''}</p>
+          <p className="text-[11px] text-muted-foreground">
+            The earlier deal is closed and kept below as history. A new trip for this guest? Start a new deal.
+          </p>
+          {canEdit && (
+            <Button size="sm" variant="brand" className="h-8 w-full text-xs" onClick={() => setNewDealOpen(true)} disabled={saving}>
+              <Plus className="h-3.5 w-3.5" /> New deal
+            </Button>
+          )}
+        </div>
+      )}
+      {!hasOpenDeal && !hasDeals && (
         <div className="rounded-md border border-dashed p-2.5 space-y-2">
           <p className="text-[11px] text-muted-foreground">
             {hasDeals ? 'No open deal — the earlier one is closed.' : channel === 'whatsapp' ? 'No deal yet.' : `No deal yet — ${channel === 'email' ? 'an email' : 'this chat'} doesn\u2019t open one by itself.`}{' '}
@@ -337,7 +371,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
           )}
         </div>
       )}
-      {hasDeals && (
+      {hasOpenDeal && hasDeals && (
       <div className="space-y-1.5">
         <Label htmlFor={`stage-${conversationId}`} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Pipeline Stage</Label>
         <Select value={lostPending ? 'CLOSED_LOST' : wonPending ? 'CLOSED_WON' : stage ?? undefined} onValueChange={onPickStage} disabled={!canEdit || stageBusy || (closedStage && !isAdmin)}>
@@ -431,10 +465,18 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       </div>
       )}
 
+      {closedDeals.length > 0 && (
+        <DealHistory deals={closedDeals} canEdit={canEdit} isAdmin={isAdmin} defaultOpen={historyOnly}
+          onChanged={() => { void load(false); onChanged() }} leadId={leadId} />
+      )}
+
       {/* fieldset: a SALES rep looking at someone else's chat sees the lead read-only. */}
       <fieldset disabled={!canEdit} className="space-y-5 min-w-0">
         <ProfileFields form={form} setForm={setForm} narrow />
-        <QualificationFields form={form} setForm={setForm} narrow stage={lostPending ? 'CLOSED_LOST' : stage} />
+        {/* With only closed deals, the trip fields would still show the closed trip — a new trip goes through "New deal". */}
+        {historyOnly
+          ? <p className="text-[11px] text-muted-foreground border-t pt-3">Trip details belong to a deal — use <b>New deal</b> above for this guest&apos;s next trip.</p>
+          : <QualificationFields form={form} setForm={setForm} narrow stage={lostPending ? 'CLOSED_LOST' : stage} />}
       </fieldset>
 
       {canEdit && dirty && (
@@ -442,6 +484,13 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
           <Button size="sm" variant="outline" className="h-8 flex-1 text-xs" onClick={() => setForm(saved)} disabled={saving}>Discard</Button>
           <Button size="sm" variant="brand" className="h-8 flex-1 text-xs" onClick={() => save()} loading={saving} disabled={!form.firstName.trim()}>Save lead</Button>
         </div>
+      )}
+
+      {leadId && newDealOpen && (
+        <NewDealDialog open leadId={leadId} guestName={leadName || form.firstName}
+          chat={{ channel, conversationId }}
+          onClose={() => setNewDealOpen(false)}
+          onCreated={() => { setNewDealOpen(false); void load(false, true); onChanged() }} />
       )}
 
       <DealRequirementsDialog
@@ -456,6 +505,108 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
         onConfirm={v => { if (req) void moveStage(req.stage, { ...req.given, ...v }) }}
       />
     </section>
+  )
+}
+
+// ── Deal history ──────────────────────────────────────────────────────────────
+
+const OPEN_STAGE_LIST = LEAD_STAGES.filter(s => !isClosedStage(s))
+const fmtDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+
+/** The person's Won / Lost deals — read-only history; each opens to its Qualified lead tick and (admin) Reopen. */
+function DealHistory({ deals, leadId, canEdit, isAdmin, defaultOpen, onChanged }: {
+  deals: LeadDeal[]; leadId: string; canEdit: boolean; isAdmin: boolean; defaultOpen: boolean; onChanged: () => void
+}) {
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const confirm = useConfirm()
+
+  async function setQualified(d: LeadDeal, qualified: boolean) {
+    setBusy(d.id)
+    try {
+      const res = await fetch(`/api/leads/${leadId}/qualified`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId: d.id, qualified }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(body?.error ?? 'Failed to update qualified lead'); return }
+      toast.success(qualified ? 'Marked as qualified lead' : 'Marked as not qualified')
+      onChanged()
+    } finally { setBusy(null) }
+  }
+
+  async function reopen(d: LeadDeal, stage: LeadStage) {
+    const ok = await confirm({
+      title: 'Reopen this deal?',
+      description: `${d.name} moves from ${LEAD_STAGE_LABEL[d.stage]} back to ${LEAD_STAGE_LABEL[stage]} and becomes the live deal again.`,
+      confirmLabel: 'Reopen',
+    })
+    if (!ok) return
+    setBusy(d.id)
+    try {
+      const res = await fetch(`/api/deals/${d.id}/stage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage }) })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(body?.error ?? 'Failed to reopen the deal'); return }
+      toast.success(`Reopened — ${LEAD_STAGE_LABEL[stage]}`)
+      onChanged()
+    } finally { setBusy(null) }
+  }
+
+  return (
+    <details open={defaultOpen} className="group/hist rounded-md border">
+      <summary className="flex cursor-pointer select-none items-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <History className="h-3 w-3" /> Deal history ({deals.length})
+        <ChevronRight className="ml-auto h-3.5 w-3.5 transition-transform group-open/hist:rotate-90" />
+      </summary>
+      <ul className="divide-y border-t">
+        {deals.map(d => {
+          const expanded = openId === d.id
+          return (
+            <li key={d.id} className="text-xs">
+              <button type="button" onClick={() => setOpenId(expanded ? null : d.id)} aria-expanded={expanded}
+                className="flex w-full items-start gap-2 px-2.5 py-2 text-left hover:bg-muted/40">
+                <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${LEAD_STAGE_COLOR[d.stage]}`}>{d.stage === 'CLOSED_WON' ? 'Won' : 'Lost'}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words font-medium leading-snug">{d.name}</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {d.stage === 'CLOSED_WON' ? 'Won' : 'Lost'} {fmtDay(d.stageUpdatedAt)}{d.amount ? ` · ${d.currency ?? 'USD'} ${d.amount.toLocaleString()}` : ''}
+                  </span>
+                </span>
+                <ChevronRight className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`} />
+              </button>
+              {expanded && (
+                <div className="space-y-2 px-2.5 pb-2.5">
+                  <dl className="grid grid-cols-[6.5rem_1fr] gap-x-2 gap-y-0.5 text-[11px]">
+                    <dt className="text-muted-foreground">Brand</dt><dd>{WHATSAPP_BRAND_LABELS[d.brand] ?? d.brand}</dd>
+                    <dt className="text-muted-foreground">Opened</dt><dd>{fmtDay(d.createdAt)}</dd>
+                    {d.owner?.name && <><dt className="text-muted-foreground">Owner</dt><dd>{d.owner.name}</dd></>}
+                    {d.booking && <><dt className="text-muted-foreground">Booking</dt><dd className="font-mono">{d.booking.bookingCode}</dd></>}
+                    {d.lostReason && <><dt className="text-muted-foreground">Lost reason</dt><dd>{LEAD_LOST_REASON_LABEL[d.lostReason]}</dd></>}
+                  </dl>
+                  <div className="space-y-1">
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium">
+                      Qualified lead {busy === d.id && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+                    </p>
+                    <QualifiedRadio id={`hist-ql-${d.id}`} disabled={!canEdit || busy === d.id}
+                      value={d.qualifiedLeadAt ? 'yes' : d.stage === 'CLOSED_LOST' ? 'no' : ''}
+                      onChange={v => setQualified(d, v === 'yes')} />
+                  </div>
+                  {isAdmin ? (
+                    <Select value="" onValueChange={v => reopen(d, v as LeadStage)} disabled={busy === d.id}>
+                      <SelectTrigger aria-label="Reopen deal" className="h-8 w-full text-xs"><SelectValue placeholder="Reopen to stage… (admin)" /></SelectTrigger>
+                      <SelectContent>
+                        {OPEN_STAGE_LIST.map(s => <SelectItem key={s} value={s} className="text-xs">{LEAD_STAGE_LABEL[s]}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><Lock className="h-3 w-3" /> Closed — read-only.</p>
+                  )}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </details>
   )
 }
 

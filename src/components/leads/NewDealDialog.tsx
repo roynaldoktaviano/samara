@@ -18,7 +18,7 @@ const EMPTY = { tripType: '', productInterest: '', destinationId: '', travelStar
 /**
  * "New deal" for a guest whose earlier deal is closed (Won / Lost) — from the chat lead panel and
  * the Sales Pipeline deal panel. The trip is typed fresh (never the closed deal's details), sent to
- * POST /api/leads/[id]/deal as `trip`; the deal name is made from it.
+ * POST /api/leads/[id]/deal as `trip`; the deal name is made from it. Render it only while open.
  *  - from a chat: `chat` gives the channel + conversation, which decide the brand;
  *  - from the pipeline: the rep picks the brand (defaults to the closed deal's).
  */
@@ -33,18 +33,15 @@ export default function NewDealDialog({ open, leadId, guestName, chat, defaultBr
   onCreated: (dealId: string, created: boolean) => void
 }) {
   const brands = useTenantBrands()
+  // Mounted fresh for each use (callers render it only while open), so the form always starts empty.
   const [form, setForm] = useState(EMPTY)
-  const [brand, setBrand] = useState<WhatsappBrand>(defaultBrand ?? brands[0] ?? 'SAMARA')
+  const [brand, setBrand] = useState<WhatsappBrand>(() => (defaultBrand && brands.includes(defaultBrand) ? defaultBrand : brands[0] ?? 'SAMARA'))
   const [yachtNames, setYachtNames] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!open) return
-    setForm(EMPTY)
-    setBrand(defaultBrand && brands.includes(defaultBrand) ? defaultBrand : brands[0] ?? 'SAMARA')
-    if (yachtNames.length) return
     fetch('/api/yachts').then(r => (r.ok ? r.json() : [])).then((y: { name: string }[]) => setYachtNames(y.map(x => x.name))).catch(() => {})
-  }, [open])
+  }, [])
 
   const datesBad = !!form.travelStartDate && !!form.travelEndDate && form.travelEndDate < form.travelStartDate
 
