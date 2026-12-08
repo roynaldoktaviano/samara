@@ -19,6 +19,7 @@ import ChatLeadSection, { CHAT_LEAD_PANEL_KEY as PANEL_PREF_KEY } from '@/compon
 import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { useChatPresence } from '@/lib/use-chat-presence'
+import { useMessageJump, flashRowClass } from '@/components/chat/useMessageJump'
 
 const IG_BLUE = '#3897F0'
 const MESSENGER_BLUE = '#0866FF'
@@ -120,6 +121,8 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
   const stickToBottom = useRef(true)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  // Click a quoted reply → scroll to + flash the original (the whole DM thread is loaded at once).
+  const { highlightId, jump } = useMessageJump(scrollRef)
   const isMessenger = detail?.platform === 'MESSENGER'
   const accent = isMessenger ? MESSENGER_BLUE : IG_BLUE
   const contactName = chatDisplayName(detail?.lead?.name, detail?.displayName || (detail?.igUsername ? `@${detail.igUsername}` : isMessenger ? 'Facebook user' : 'Instagram user'))
@@ -401,7 +404,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
           )
           const reactions = [m.reactionIn, m.reactionOut].filter(Boolean) as string[]
           return (
-          <div key={m.id} className={`group flex items-center gap-1.5 ${m.direction === 'OUT' ? 'justify-end' : 'justify-start'}`}>
+          <div key={m.id} data-msg-id={m.id} className={`group flex items-center gap-1.5 ${m.direction === 'OUT' ? 'justify-end' : 'justify-start'} ${flashRowClass(highlightId === m.id)}`}>
             {m.direction === 'OUT' && !isPending && (
               <button onClick={() => setReplyTo(m)} title="Reply"
                 className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-opacity shrink-0">
@@ -412,10 +415,12 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
             <div className={`rounded-3xl px-4 py-2 text-sm ${m.direction === 'OUT' ? 'text-white' : 'bg-muted text-foreground'} ${failed ? 'opacity-60' : m.status === 'PENDING' ? 'opacity-75' : ''}`}
               style={m.direction === 'OUT' ? { backgroundColor: accent } : undefined}>
               {m.replyTo && (
-                <div className={`rounded-2xl px-3 py-1.5 mb-1.5 border-l-2 text-xs ${m.direction === 'OUT' ? 'bg-black/15 border-white/50 text-white/80' : 'bg-foreground/5 border-[#3897F0] text-muted-foreground'}`}>
+                <button type="button" title="Go to the original message"
+                  onClick={() => { if (!jump(m.replyTo!.id)) toast.info('The original message is not in this chat') }}
+                  className={`block w-full text-left rounded-2xl px-3 py-1.5 mb-1.5 border-l-2 text-xs cursor-pointer ${m.direction === 'OUT' ? 'bg-black/15 hover:bg-black/25 border-white/50 text-white/80' : 'bg-foreground/5 hover:bg-foreground/10 border-[#3897F0] text-muted-foreground'}`}>
                   <p className="font-medium">{m.replyTo.direction === 'OUT' ? 'You' : contactName}</p>
                   <p className="truncate">{quoteSnippet(m.replyTo)}</p>
-                </div>
+                </button>
               )}
               {storyReply && (
                 <p className="flex items-center gap-1 text-xs text-muted-foreground mb-1 pl-2 border-l-2 border-[#3897F0]">Replied to your story</p>

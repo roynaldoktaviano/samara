@@ -26,6 +26,7 @@ import { useWhatsappTemplates, templateKey } from '@/components/whatsapp/useWhat
 import { WHATSAPP_CHAT_CATEGORIES, WHATSAPP_CHAT_CATEGORY_LABEL, isNoLeadChatCategory, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { chatOnScreen, useChatPresence } from '@/lib/use-chat-presence'
+import { useMessageJump, flashRowClass } from '@/components/chat/useMessageJump'
 
 const ACCENT = '#25D366' // WhatsApp green — this module only
 
@@ -225,6 +226,11 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
   // rep was already at the bottom) — never yank them down while reading history.
   const stickToBottom = useRef(true)
   const prependAnchor = useRef<number | null>(null)
+  // Click a quoted reply → scroll to + flash the original. If it's older than what's loaded,
+  // page back until it's in, then jump once that render lands.
+  const { highlightId, jump } = useMessageJump(scrollRef)
+  const pendingJump = useRef<string | null>(null)
+  const [jumping, setJumping] = useState(false)
 
   const windowOpen = detail?.windowExpiresAt ? new Date(detail.windowExpiresAt).getTime() > now : false
   // Free text / media only go through inside Meta's 24h customer-service window.
@@ -324,6 +330,43 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
       stickToBottom.current = false
     }
   }, [lastId, thread.length, detailLoading])
+
+  useEffect(() => {
+    if (pendingJump.current && jump(pendingJump.current)) pendingJump.current = null
+  }, [messages, jump])
+
+  async function jumpToQuoted(id: string) {
+    if (jump(id) || jumping) return
+    if (!hasMore || !messages[0]) { toast.info('The original message is not in this chat'); return }
+    setJumping(true)
+    try {
+      let older: Message[] = []
+      let oldest: string | undefined = messages[0].id
+      let more: boolean = hasMore
+      let found = false
+      // Bounded so a missing original can't page through a huge chat forever (20 × 60 messages).
+      for (let i = 0; i < 20 && more && oldest && !found; i++) {
+        const res = await fetch(`/api/whatsapp/conversations/${conversationId}?before=${oldest}`)
+        if (!res.ok) break
+        const data: { messages: Message[]; hasMore: boolean } = await res.json()
+        older = [...data.messages, ...older]
+        more = data.hasMore
+        oldest = data.messages[0]?.id
+        found = data.messages.some(m => m.id === id)
+      }
+      if (older.length) {
+        olderLoaded.current = true
+        if (found) pendingJump.current = id
+        setMessages(prev => [...older.filter(m => !prev.some(p => p.id === m.id)), ...prev])
+        setHasMore(more)
+      }
+      if (!found) toast.info('The original message is not in this chat')
+    } catch {
+      toast.error('Could not load the original message')
+    } finally {
+      setJumping(false)
+    }
+  }
 
   // Grow the composer with its content (up to max-h), like WhatsApp does.
   useLayoutEffect(() => {
@@ -695,7 +738,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                       {contactLabel} reacted {legacyReaction} to a message · <span className="tabular-nums">{formatDate(m.createdAt, 'datetime')}</span>
                     </p>
                   ) : (
-                  <div className={`group flex items-center gap-1.5 ${m.direction === 'OUT' ? 'justify-end' : 'justify-start'}`}>
+                  <div data-msg-id={m.id} className={`group flex items-center gap-1.5 ${m.direction === 'OUT' ? 'justify-end' : 'justify-start'} ${flashRowClass(highlightId === m.id)}`}>
                     {m.direction === 'OUT' && !isPending && (
                       <button type="button" onClick={() => { setReplyTo(m); textareaRef.current?.focus() }} title="Reply" aria-label="Reply to message"
                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground transition-opacity shrink-0">
@@ -712,10 +755,11 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                         </span>
                       )}
                       {m.replyTo && (
-                        <div className={`rounded px-2 py-1 mb-1.5 border-l-2 text-xs ${m.direction === 'OUT' ? 'bg-black/15 border-white/50 text-white/80' : 'bg-foreground/5 border-success text-muted-foreground'}`}>
+                        <button type="button" onClick={() => jumpToQuoted(m.replyTo!.id)} disabled={jumping} title="Go to the original message"
+                          className={`block w-full text-left rounded px-2 py-1 mb-1.5 border-l-2 text-xs cursor-pointer disabled:cursor-wait ${m.direction === 'OUT' ? 'bg-black/15 hover:bg-black/25 border-white/50 text-white/80' : 'bg-foreground/5 hover:bg-foreground/10 border-success text-muted-foreground'}`}>
                           <p className="font-medium">{m.replyTo.direction === 'OUT' ? 'You' : contactLabel}</p>
                           <p className="truncate">{quoteSnippet(m.replyTo)}</p>
-                        </div>
+                        </button>
                       )}
                       {m.mediaUrl && <MediaBlock url={m.mediaUrl} type={m.mediaType} out={m.direction === 'OUT'} />}
                       {/* Inbound media is re-hosted in the background by the webhook — placeholder until it lands. */}

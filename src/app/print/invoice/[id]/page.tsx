@@ -302,6 +302,14 @@ export default function InvoicePage() {
   // guest list) stays untouched. Remove after this invoice is issued.
   const customerBillToNameOverride = b.bookingCode === 'SL1-ST-0148' ? 'PT. Behong Bali Invest' : null
 
+  // Bookings listed here use the "Otium Yacht Private Charter Rates & T&C 2027" PDF instead of the
+  // standard T&C pages — pre-rendered to page images in public/tnc/otium-pc-2027/. Opt-in per
+  // booking on purpose: older Otium 2027 bookings were sold under the previous T&C.
+  const OTIUM_PC_2027_TNC_BOOKINGS = ['OT-PC-0031', 'OT-PC-0032']
+  const tncImagesOverride = OTIUM_PC_2027_TNC_BOOKINGS.includes(b.bookingCode)
+    ? Array.from({ length: 10 }, (_, i) => `/tnc/otium-pc-2027/page-${i + 1}.jpg`)
+    : null
+
   return (
     <>
       <style>{`
@@ -720,8 +728,20 @@ export default function InvoicePage() {
 
       </table>
 
+      {/* ══ T&C PAGES (one-off PDF override) ══ */}
+      {co.showTnc && tncImagesOverride && (
+        <div className="tnc-wrap">
+          {tncImagesOverride.map(src => (
+            <div key={src} className="tnc-pg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt="Terms & Conditions" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ══ T&C PAGES ══ */}
-      {co.showTnc && (() => {
+      {co.showTnc && !tncImagesOverride && (() => {
         const TncHdr = () => (
           <div className="pg-header">
             {/* eslint-disable-next-line @next/next/no-img-element */}
