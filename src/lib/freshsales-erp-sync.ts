@@ -51,6 +51,7 @@ import { guestFromFreshsalesName } from './deal-guest-name'
 import { sendPushToUser } from './push'
 import { leadLink, leadPushUrl } from './chat-link'
 import { notifyNewLead } from './lead-notify'
+import { pickNextSalesUserId } from './whatsapp-distribution'
 
 type Json = Record<string, any>
 type Log = (m: string) => void
@@ -794,7 +795,27 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
       return !!c?.fsCreatedAt && +c.fsCreatedAt >= dayAgo && !!(cf.cf_trip_type || cf.cf_referer_field)
     })
     if (recovered.length) {
-      const fresh = await retryDb(db, () => db.lead.findMany({ where: { freshsalesContactId: { in: recovered }, deletedAt: null }, select: { id: true, freshsalesContactId: true } }))
+      const fresh = await retryDb(db, () => db.lead.findMany({ where: { freshsalesContactId: { in: recovered }, deletedAt: null }, select: { id: true, freshsalesContactId: true, ownerId: true } }))
+      // Freshsales owner assignment is switched off (Roy, 8 Dec 2026: "matikan salesowner di
+      // Freshsales") — a form lead that arrives with no owner is shared out by the ERP's own
+      // Leads Distribution (WEBSITE pool of the deal's brand, else Samara's), like the deal maker
+      // does for forms reaching the ERP directly. A Freshsales owner, when there is one, still wins.
+      const rrDealIds = new Set(made.map(d => d.id))
+      for (const l of fresh) {
+        if (l.ownerId) continue
+        const deals = await retryDb(db, () => db.deal.findMany({ where: { leadId: l.id, id: { in: [...rrDealIds] } }, select: { id: true, brand: true, ownerId: true } }))
+        const brand: WhatsappBrand = deals.find(d => d.brand)?.brand ?? 'SAMARA'
+        const pick = await pickNextSalesUserId(db, brand, 'WEBSITE')
+          ?? (brand !== 'SAMARA' ? await pickNextSalesUserId(db, 'SAMARA', 'WEBSITE') : null)
+        if (!pick) { log(`  ${l.id}: no owner in Freshsales and the ${brand} WEBSITE pool is empty — left unassigned (admins told)`); continue }
+        const at = new Date()
+        const { count } = await retryDb(db, () => db.lead.updateMany({ where: { id: l.id, ownerId: null }, data: { ownerId: pick, ownerAssignedAt: at } }))
+        if (!count) continue
+        await retryDb(db, () => db.leadAssignmentLog.create({ data: { leadId: l.id, fromUserId: null, toUserId: pick, reason: 'AUTO_DISTRIBUTION' } }))
+        const ownerless = deals.filter(d => !d.ownerId).map(d => d.id)
+        if (ownerless.length) await retryDb(db, () => db.deal.updateMany({ where: { id: { in: ownerless }, ownerId: null }, data: { ownerId: pick, ownerAssignedAt: at } }))
+        inc('createOnly: no Freshsales owner — ERP round-robin assigned')
+      }
       // Meta Lead Ads (Instagram / Facebook instant forms) reach the ERP ONLY this way: Meta posts
       // them to Freshsales, the ERP's own leadgen webhook gets none (30-day check, 6 Dec 2026: all 39
       // instant-form leads were Freshsales-made). Freshsales tags them cf_form_source = ig / fb.

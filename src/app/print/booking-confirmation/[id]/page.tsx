@@ -46,8 +46,7 @@ const ACCENT = '#bdac7e'
 const NAVY = '#1a3050'
 const CURRENCY_SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', IDR: 'Rp', SGD: 'S$', AUD: 'A$', GBP: '£' }
 
-// A bordered, dark-headed box of label/value rows — used for the Charter Price and Payment
-// Summary sections. `total`, when given, renders as a highlighted closing row.
+// A bordered, dark-headed box of label/value rows — used for the Payment Summary section. `total`, when given, renders as a highlighted closing row.
 function PriceBox({ title, rows, total }: { title: string; rows: [string, string][]; total?: [string, string] }) {
   return (
     <div className="nb" style={{ flex: 1, borderRadius: 6, overflow: 'hidden', border: `1px solid ${NAVY}` }}>
@@ -141,7 +140,7 @@ export default function BookingConfirmationLetterPage() {
   const vatType           = booking.vatType === 'PERCENT' ? 'PERCENT' : 'FIXED'
   const vatValue           = booking.vatValue ?? 0
   // VAT is charged on the base (after discount) only, never on services — src/lib/booking-vat.ts.
-  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(booking.totalPrice, servicesTotal, vatType, vatValue)
+  const { subtotalBeforeVat } = splitBookingTotal(booking.totalPrice, servicesTotal, vatType, vatValue)
   const discountAmt        = booking.discount || 0
   const baseAfterDisc      = subtotalBeforeVat - servicesTotal
   const baseRaw            = baseAfterDisc + discountAmt
@@ -149,14 +148,6 @@ export default function BookingConfirmationLetterPage() {
   const outstandingBalance = Math.max(0, booking.totalPrice - booking.depositPaid)
   // Payment/cancellation terms tier is set by the per-night rate (see the invoice T&C).
   const isHighTier         = perNightRate >= 5000
-
-  const priceRows: [string, string][] = [
-    [`${nights} ${nights === 1 ? 'Night' : 'Nights'} × ${fmtAmt(perNightRate)}`, fmtAmt(baseRaw)],
-    ...(discountAmt > 0 ? [['Discount', `−${fmtAmt(discountAmt)}`] as [string, string]] : []),
-    ...booking.services.map(s => [`${s.name}${(s.quantity ?? 1) > 1 ? ` ×${s.quantity}` : ''}`, fmtAmt(s.price * (s.quantity ?? 1))] as [string, string]),
-    ['Subtotal', fmtAmt(subtotalBeforeVat)],
-    ...(vatAmt > 0 ? [[vatType === 'PERCENT' ? `Indonesian Tax (${vatValue}%)` : 'Taxes & Fees', fmtAmt(vatAmt)] as [string, string]] : []),
-  ]
 
   const paymentRows: [string, string][] = [
     ['Outstanding Balance', fmtAmt(outstandingBalance)],
@@ -243,8 +234,7 @@ export default function BookingConfirmationLetterPage() {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', marginBottom: 14 }}>
-          <PriceBox title="Charter Price" rows={priceRows} total={['Total Charter Price', fmtAmt(booking.totalPrice)]} />
+        <div style={{ display: 'flex', marginBottom: 14 }}>
           <PriceBox title="Payment Summary" rows={paymentRows} />
         </div>
 
