@@ -75,9 +75,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
 
   if (!found) return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   const { record: booking } = found
-  if (booking.masterFormExpiresAt && new Date(booking.masterFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
 
   const isOpenTrip = booking.tripType === 'OPEN_TRIP'
   // Open Trip: diving is offered whenever the vessel supports it — the booking's own hasDiving
@@ -159,9 +156,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ toke
 
   if (!found) return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   const { db, record: booking } = found
-  if (booking.masterFormExpiresAt && new Date(booking.masterFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
 
   const body = await req.json()
   const { customerId, section, data } = body as { customerId: string; section: Section; data: Record<string, unknown> }
@@ -275,9 +269,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
 
   if (!found) return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   const { db, record: booking } = found
-  if (booking.masterFormExpiresAt && new Date(booking.masterFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
   if (booking.tripType !== 'PRIVATE_CHARTER' && booking.tripType !== 'OPEN_TRIP') {
     return NextResponse.json({ error: 'Adding guests is not available for this booking' }, { status: 400 })
   }
@@ -342,9 +333,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ t
   }))
   if (!found) return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   const { db, record: booking } = found
-  if (booking.masterFormExpiresAt && new Date(booking.masterFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
 
   const body = await req.json()
   const bookingGuestId = body?.bookingGuestId as string | undefined

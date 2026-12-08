@@ -35,7 +35,6 @@ async function currentTokenForBookingGuest(bgId: string): Promise<string | null>
   )
   const c = found?.record?.customer
   if (!c?.guestFormToken) return null
-  if (c.guestFormExpiresAt && c.guestFormExpiresAt < new Date()) return null
   return c.guestFormToken
 }
 
@@ -53,9 +52,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   }
   const { db, record: customer } = found
-  if (customer.guestFormExpiresAt && new Date(customer.guestFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
 
   const bgId = req.nextUrl.searchParams.get('bg')
   let hasDiving = false
@@ -104,9 +100,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ toke
   const found = await resolveTenantByLookup(client => getGuest(client, token))
   if (!found) return NextResponse.json({ error: 'Invalid link' }, { status: 404 })
   const { db, record: customer } = found
-  if (customer.guestFormExpiresAt && new Date(customer.guestFormExpiresAt) < new Date()) {
-    return NextResponse.json({ error: 'This link has expired' }, { status: 410 })
-  }
 
   const body = await req.json()
   const { section, data } = body as { section: Section; data: Record<string, unknown> }

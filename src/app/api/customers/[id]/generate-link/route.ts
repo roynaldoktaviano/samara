@@ -18,17 +18,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const customer = await db.customer.findUnique({ where: { id } })
   if (!customer) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  // Reuse the existing token while it's still valid — regenerating used to
-  // mint a fresh token every click, silently killing links already sent to
-  // guests ("Link Not Valid"). Re-generating now just extends the expiry.
-  const stillValid = customer.guestFormToken
-    && (!customer.guestFormExpiresAt || customer.guestFormExpiresAt > new Date())
-  const token = stillValid ? customer.guestFormToken! : crypto.randomBytes(32).toString('hex')
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) // 30 days
+  // Guest form links never expire: reuse the existing token so links already
+  // sent to guests keep working, and clear any legacy expiry date.
+  const token = customer.guestFormToken ?? crypto.randomBytes(32).toString('hex')
 
   await db.customer.update({
     where: { id },
-    data: { guestFormToken: token, guestFormExpiresAt: expiresAt },
+    data: { guestFormToken: token, guestFormExpiresAt: null },
   })
 
   const fwdProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
@@ -38,5 +34,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     : (process.env.NEXTAUTH_URL ?? `${req.nextUrl.protocol}//${req.nextUrl.host}`)
   const link = `${baseUrl}/guest-form/${token}`
 
-  return NextResponse.json({ link, expiresAt })
+  return NextResponse.json({ link })
 }
