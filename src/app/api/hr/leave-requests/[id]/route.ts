@@ -7,7 +7,7 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { emitTenantEvent } from '@/lib/realtime-bus'
-import { LEAVE_TYPE_LABEL, leaveKind, parseLeaveType, usesLeaveBalance, approveLeaveRequest, type LeaveType, countLeaveDays, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, sanitizeFreelanceRecommendations, sanitizeLeaveAttachments } from '@/lib/leave-request'
+import { LEAVE_TYPE_LABEL, leaveKind, parseLeaveType, usesLeaveBalance, approveLeaveRequest, type LeaveType, countLeaveDays, loadLeaveHolidayDates, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, sanitizeFreelanceRecommendations, sanitizeLeaveAttachments } from '@/lib/leave-request'
 
 const ALLOWED = ['OWNER', 'HR']
 
@@ -28,7 +28,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     where: { id },
     select: {
       status: true, type: true, attachments: true,
-      employee: { select: { id: true, fullName: true, leaveBalance: true, userId: true, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } } } },
+      employee: { select: { id: true, fullName: true, leaveBalance: true, userId: true, locationId: true, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } } } },
     },
   })
   if (!current) return NextResponse.json({ error: 'Not found' }, { status: 404 })
@@ -48,7 +48,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const employee = current.employee
   const yachts = await db.yacht.findMany({ select: { id: true, name: true } })
   const routing = await resolveLeaveRouting(db, employee, yachts)
-  const days = countLeaveDays(start, end, !!routing.yachtId)
+  const holidayDates = await loadLeaveHolidayDates(db, start, end, employee.locationId, !!routing.yachtId)
+  const days = countLeaveDays(start, end, !!routing.yachtId, holidayDates)
   if (usesLeaveBalance(type) && employee.leaveBalance != null && days > employee.leaveBalance) {
     const who = isOwner ? 'You only have' : `${employee.fullName} only has`
     return NextResponse.json({ error: `${who} ${employee.leaveBalance} day${employee.leaveBalance !== 1 ? 's' : ''} of leave remaining` }, { status: 400 })

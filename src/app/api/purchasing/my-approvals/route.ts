@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { matchEmployeesToYachts } from '@/lib/payroll'
 import { resolveYachtCrewApprovers, resolveCrewLeaveApprover, supervisorStageFor } from '@/lib/leave-request'
 import { RECRUITMENT_REQUEST_INCLUDE } from '@/lib/hr/recruitment'
+import { REPLY_SELECT } from '@/lib/purchasing/prReplies'
 
 // Three independent things a logged-in user might be waiting to act on — despite the
 // purchasing/ path (this page/endpoint predates HR's crew-approval addition and is the
@@ -109,7 +110,36 @@ export async function GET() {
     include: RECRUITMENT_REQUEST_INCLUDE,
   })
 
+  // PRs this user rejected that the requester answered ([id]/replies) — the manager can reply
+  // back or approve after all. Still-rejected ones only (approving moves them on).
+  const rejectedWithReplies = employee
+    ? await db.purchaseRequest.findMany({
+        where: { approverEmployeeId: employee.id, status: 'REJECTED', approvedAt: null, replies: { some: { authorRole: 'REQUESTER' } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 50,
+        include: {
+          items: { select: { id: true, quantity: true, estimatedCost: true } },
+          deliveryLocation: { select: { id: true, name: true } },
+          requestedByEmployee: { select: { id: true, fullName: true, employeeNumber: true, department: true } },
+          requestedBy: { select: { id: true, name: true } },
+          replies: { orderBy: { createdAt: 'asc' }, select: REPLY_SELECT },
+        },
+      })
+    : []
+
   return NextResponse.json({
+    prRejectedReplies: rejectedWithReplies
+      .map(r => ({
+        ...r,
+        itemCount: r.items.length,
+        totalBudget: r.items.reduce((s, i) => s + i.quantity * i.estimatedCost, 0),
+        requestedByEmployee: r.requestedByEmployee ?? (r.requestedBy ? { id: r.requestedBy.id, fullName: r.requestedBy.name ?? 'Unknown', employeeNumber: '', department: null } : null),
+        // The requester spoke last → it's the manager's turn.
+        awaitingYou: r.replies[r.replies.length - 1]?.authorRole === 'REQUESTER',
+        requestedBy: undefined,
+        items: undefined,
+      }))
+      .sort((a, b) => Number(b.awaitingYou) - Number(a.awaitingYou)),
     prApprovals: prRequests.map(r => ({
       ...r,
       itemCount: r.items.length,

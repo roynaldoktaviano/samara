@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { createPurchaseRequest } from '@/lib/purchasing/createRequest'
+import { REPLY_SELECT } from '@/lib/purchasing/prReplies'
 
 // Self-service "Purchase Request" menu — every employee can ask Purchasing to buy something
 // for their own work. The request goes to their manager first (Employee.managerId, approved
@@ -37,6 +38,8 @@ export async function GET() {
       select: {
         id: true, prNumber: true, status: true, notes: true, createdAt: true, neededByDate: true,
         isUrgent: true, urgentReason: true, approvedAt: true, rejectedAt: true, cancelledAt: true,
+        approverEmployeeId: true, rejectionReason: true,
+        replies: { orderBy: { createdAt: 'asc' }, select: REPLY_SELECT },
         deliveryLocation: { select: { name: true } },
         approverEmployee: { select: { fullName: true } },
         approvedBy: { select: { name: true } },

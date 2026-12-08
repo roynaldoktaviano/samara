@@ -650,7 +650,9 @@ export default function Home() {
         const crewLeaveCount = Array.isArray(data?.crewLeaveApprovals) ? data.crewLeaveApprovals.length : 0
         const businessTripCount = Array.isArray(data?.businessTripApprovals) ? data.businessTripApprovals.length : 0
         const recruitmentCount = Array.isArray(data?.recruitmentApprovals) ? data.recruitmentApprovals.length : 0
-        setPendingMyApprovals(prCount + quotationCount + crewLeaveCount + businessTripCount + recruitmentCount)
+        // Rejected PRs whose requester replied last — the manager's turn to answer.
+        const replyCount = Array.isArray(data?.prRejectedReplies) ? data.prRejectedReplies.filter((r: { awaitingYou?: boolean }) => r.awaitingYou).length : 0
+        setPendingMyApprovals(prCount + quotationCount + crewLeaveCount + businessTripCount + recruitmentCount + replyCount)
       }
     } catch { /* silent */ }
   }, [])
@@ -1117,7 +1119,7 @@ export default function Home() {
       case 'calendar':     return <CalendarView />
       case 'work-calendar': return <WorkCalendar />
       case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
-      case 'sales-pipeline': return <SalesPipeline onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
+      case 'sales-pipeline': return <SalesPipeline deepLinkId={deepLink?.view === 'sales-pipeline' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'chat-email':   return <EmailInboxPage key={chatNavKey} initialConversationId={emailDeepLinkId ?? undefined} />
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
@@ -1159,7 +1161,7 @@ export default function Home() {
       case 'marketing-sheet-sync-log': return <SheetSyncLog />
       case 'marketing-meta-capi-log': return <MetaCapiLog />
       case 'marketing-settings': return <MarketingBrands />
-      case 'my-works':       return <MyWorksPage />
+      case 'my-works':       return <MyWorksPage onOpenDeal={id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') }} />
       case 'my-approvals':   return <MyApprovalsPage />
       case 'my-leave-requests': return <MyLeaveRequestsPage />
       case 'my-business-trips': return <MyBusinessTripsPage />

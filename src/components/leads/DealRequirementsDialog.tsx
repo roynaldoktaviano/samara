@@ -20,6 +20,7 @@ export interface DealRequirementValues {
   tripType?: string
   enquiryChannel?: string
   bookingType?: string
+  guestName?: string
   paymentStatus?: DealPaymentStatus
   amount?: number
   currency?: string
@@ -56,21 +57,25 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
   const [tripType, setTripType] = useState('')
   const [channel, setChannel] = useState('')
   const [bookingType, setBookingType] = useState('')
+  const [guestName, setGuestName] = useState('')
   const [payment, setPayment] = useState<DealPaymentStatus | ''>('')
   const [amt, setAmt] = useState('')
   const [cur, setCur] = useState('USD')
 
   useEffect(() => {
     if (!open) return
-    setTripType(''); setChannel(''); setBookingType(''); setPayment('')
+    setTripType(''); setChannel(''); setBookingType(''); setGuestName(''); setPayment('')
     setAmt(amount && amount > 0 ? String(amount) : '')
     setCur(currency && (WON_CURRENCY_OPTIONS as readonly string[]).includes(currency) ? currency : 'USD')
   }, [open, amount, currency])
 
   const need = (k: DealRequirement) => missing.includes(k)
+  // An agent deal is named after the guest: asked when the server says so, or when Agent is picked here
+  const askGuest = need('guestName') || (need('bookingType') && bookingType === 'AGENT')
   const n = Number(amt)
   const amountOk = amt.trim() !== '' && Number.isFinite(n) && n > 0
   const ready = (!need('tripType') || !!tripType) && (!need('enquiryChannel') || !!channel) && (!need('bookingType') || !!bookingType)
+    && (!askGuest || !!guestName.trim())
     && (!need('paymentStatus') || !!payment) && (!need('amount') || amountOk)
   const won = stage === 'CLOSED_WON'
 
@@ -80,6 +85,7 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
       ...(need('tripType') && { tripType }),
       ...(need('enquiryChannel') && { enquiryChannel: channel }),
       ...(need('bookingType') && { bookingType }),
+      ...(askGuest && { guestName: guestName.trim() }),
       ...(need('paymentStatus') && payment && { paymentStatus: payment }),
       ...(need('amount') && { amount: n, currency: cur }),
     })
@@ -121,6 +127,13 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
                 <SelectTrigger id="req-booking-type" className="w-full"><SelectValue placeholder="Direct / Agent / Repeat guest" /></SelectTrigger>
                 <SelectContent>{DEAL_BOOKING_TYPES.map(t => <SelectItem key={t} value={t}>{DEAL_BOOKING_TYPE_LABEL[t]}</SelectItem>)}</SelectContent>
               </Select>
+            </div>
+          )}
+          {askGuest && (
+            <div className="space-y-1.5">
+              <Label htmlFor="req-guest-name">Guest name *</Label>
+              <Input id="req-guest-name" value={guestName} maxLength={200} onChange={e => setGuestName(e.target.value)} placeholder="Who is this trip for?" />
+              <p className="text-xs text-muted-foreground">An agent deal is named after the guest, not the agent.</p>
             </div>
           )}
           {need('paymentStatus') && (

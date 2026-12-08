@@ -201,6 +201,7 @@ model User {
   purchaseRequestsVerified               PurchaseRequest[]                 @relation("PRVerifiedBy")
   purchaseRequestsConverted              PurchaseRequest[]                 @relation("PRConvertedBy")
   purchaseRequestsRejected               PurchaseRequest[]                 @relation("PRRejectedBy")
+  purchaseRequestReplies                 PurchaseRequestReply[]            @relation("PRReplyAuthor")
   purchaseRequestsCancelled              PurchaseRequest[]                 @relation("PRCancelledBy")
   purchaseRequestItemQuotationsSubmitted PurchaseRequestItem[]             @relation("PRItemQuotationSubmittedBy")
   purchaseRequestItemQuotationsToApprove PurchaseRequestItem[]             @relation("PRItemQuotationApprover")
@@ -317,8 +318,21 @@ model Todo {
   recurrenceIndex  Int            @default(0)
   recurrenceNextAt DateTime?
   // Set on the "follow up within 4h" task the deal maker gives a deal's owner (src/lib/deal-maker.ts).
+  // Also set on tasks added from a Sales Pipeline deal ("Add task", src/components/leads/DealTasks.tsx).
   dealId           String?
   deal             Deal?          @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  // Exact due moment (date + time) — the reminder fires then (src/lib/task-reminder.ts). dueDate
+  // stays the plain day the board views use; moving dueDate keeps dueAt's time of day.
+  dueAt            DateTime?
+  // When the due reminder went out (bell + push); cleared whenever dueAt moves.
+  reminderSentAt   DateTime?
+  // Sales task fields, like Freshsales: Call / WhatsApp / Email / Meeting / Follow up, and how it went.
+  taskType         String?
+  outcome          String?
+  // Imported from Freshsales (src/lib/freshsales-tasks.ts) — the Freshsales task id; null = made in the ERP.
+  freshsalesTaskId String?        @unique
+  // Freshsales updated_at at the last import — a later import only overwrites when it moved.
+  freshsalesUpdatedAt DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
   activities       TodoActivity[]
@@ -326,6 +340,7 @@ model Todo {
   @@index([userId, status])
   @@index([dealId])
   @@index([recurrenceNextAt])
+  @@index([dueAt])
 }
 
 // Activity section of a My Works task: free comments by the owner/assignees, plus an automatic
@@ -617,6 +632,16 @@ model Deal {
   travelStartDate   DateTime?
   travelEndDate     DateTime?
   guestCount        Int?
+  // The guest this deal is for, when it isn't the person who enquired (an agent chatting for their
+  // client): the deal name uses it instead of the lead's name (src/lib/deal-name.ts). One agent lead
+  // can carry several open deals, one per guest. Required on an AGENT deal (src/lib/deal-stage.ts).
+  guestName         String?
+  // Name sales typed over the automatic one (src/lib/deal-name.ts); null = automatic. Every deal
+  // screen shows it instead of the generated "PC/Yacht/Trip/Guest" label.
+  customName        String?
+  // Agent behind this deal (from the booking, else the chat) — shown as "via <agent>" on the board.
+  agentId           String?
+  agent             Agent?              @relation("DealAgent", fields: [agentId], references: [id], onDelete: SetNull)
   // How it came in: WEBSITE_FORM, META_FORM, WHATSAPP, INSTAGRAM, MESSENGER, MANUAL, BOOKING,
   // FRESHSALES (made by the Freshsales sync) or MIGRATED (from the pre-Deal lead card).
   channel           String?
@@ -636,6 +661,7 @@ model Deal {
   @@index([stage])
   @@index([brand, stage])
   @@index([bookingId])
+  @@index([agentId])
   @@index([createdAt])
   @@index([deletedAt])
 }
@@ -943,6 +969,7 @@ model Agent {
   calendarAccessLogs       CalendarAccessLog[]
   portalAccessLogs         PortalAccessLog[]
   leadsPromoted            AgentLead[]
+  deals                    Deal[]                   @relation("DealAgent")
   visibleCategories        AgentVisibleCategory[]
   // Clawback (hutang) — a running debt this agent owes back to us, e.g. from a prior
   // over-payment. Set/managed by Finance (or Admin) only — see AgentClawbackEntry, whose
@@ -3017,6 +3044,9 @@ model PurchaseRequest {
   convertedAt           DateTime?
   rejectedById          String?
   rejectedAt            DateTime?
+  // The manager's reason when rejecting at approval (also sent in the notification). The
+  // requester can answer it in PurchaseRequestReply; the manager can then approve after all.
+  rejectionReason       String?
   cancelledById         String?
   cancelledAt           DateTime?
   createdAt             DateTime                 @default(now())
@@ -3038,6 +3068,7 @@ model PurchaseRequest {
   transfers           StockTransfer[]
   notifications       Notification[]
   followUps           PurchaseRequestFollowUp[]
+  replies             PurchaseRequestReply[]
   restockFor          PurchaseRequest?          @relation("PRRestock", fields: [restockForRequestId], references: [id], onDelete: SetNull)
   restockRequests     PurchaseRequest[]         @relation("PRRestock")
 
@@ -3056,6 +3087,25 @@ model PurchaseRequest {
   @@index([tripBookingId])
   @@index([openTripId])
   @@index([division])
+}
+
+// Conversation on a manager-rejected PR: the requester answers the rejection (text and/or
+// photos), the manager replies back or approves after all (REJECTED → approve flow).
+model PurchaseRequestReply {
+  id         String   @id @default(cuid())
+  requestId  String
+  authorId   String
+  // 'REQUESTER' | 'APPROVER' — which side wrote it (fixed at write time).
+  authorRole String
+  message    String?
+  // R2 URLs (or data URLs when R2 isn't configured) of attached photos.
+  imageKeys  String[] @default([])
+  createdAt  DateTime @default(now())
+
+  request PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  author  User            @relation("PRReplyAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
 }
 
 model Supplier {

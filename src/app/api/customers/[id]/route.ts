@@ -152,7 +152,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       orderBy: { createdAt: 'desc' },
       take: 30,
       select: {
-        id: true, leadId: true, stage: true, createdAt: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true,
+        id: true, leadId: true, stage: true, createdAt: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true, guestName: true, customName: true,
         owner: { select: { name: true } },
         booking: { select: { tripType: true, startDate: true, endDate: true, destination: true, yacht: { select: { name: true } }, destinationRef: { select: { name: true } }, openTrip: { select: { destination: true } }, customer: { select: { name: true } } } },
       },
@@ -164,7 +164,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         return {
           id: d.id,
           dealName: leadDealName({
-            name: l?.name ?? customer.name, tripType: d.tripType, productInterest: d.productInterest ?? l?.productInterest,
+            name: l?.name ?? customer.name, customName: d.customName, guestName: d.guestName, tripType: d.tripType, productInterest: d.productInterest ?? l?.productInterest,
             travelStartDate: d.travelStartDate ?? l?.travelStartDate, travelEndDate: d.travelEndDate ?? l?.travelEndDate,
             destination: l?.destination ?? null, booking: d.booking,
           }),

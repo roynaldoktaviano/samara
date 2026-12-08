@@ -147,6 +147,9 @@ export async function createDealFromLead(db: PrismaClient, p: {
   whatsappConversationId?: string | null
   /** Who pressed "Create deal" — null from a backfill script (the deal owner is then notified). */
   actingUserId: string | null
+  /** An agent's client: a deal of its own for this guest, next to the agent's other guests' deals. */
+  guestName?: string | null
+  agentBooking?: boolean
 }): Promise<CreateDealResult> {
   const lead = await db.lead.findUnique({
     where: { id: p.leadId },
@@ -156,7 +159,9 @@ export async function createDealFromLead(db: PrismaClient, p: {
     },
   })
   if (!lead || lead.deletedAt) return { ok: false, status: 404, error: 'Lead not found' }
-  const open = await db.deal.findFirst({ where: { leadId: p.leadId, brand: p.brand, deletedAt: null, stage: { in: OPEN_STAGES } }, select: { id: true } })
+  const guestName = p.guestName?.replace(/\s+/g, ' ').trim() || null
+  // Without a guest: one open deal per brand. With one, the deal maker finds that guest's deal or makes it.
+  const open = guestName ? null : await db.deal.findFirst({ where: { leadId: p.leadId, brand: p.brand, deletedAt: null, stage: { in: OPEN_STAGES } }, select: { id: true } })
   if (open) return { ok: true, dealId: open.id, created: false }
 
   // Where the conversation already is: we wrote → Initial Message Sent; they answered us → In Active
@@ -180,9 +185,11 @@ export async function createDealFromLead(db: PrismaClient, p: {
     channel: p.channel,
     enquiry: false,
     inquiryId: origin?.inquiryId ?? null,
-    summary: 'Deal created from the chat',
+    summary: guestName ? `Deal created for guest ${guestName}` : 'Deal created from the chat',
     initialStage,
     actingUserId: p.actingUserId,
+    guestName,
+    agentBooking: !!guestName && !!p.agentBooking,
   })
   if (lead.tripAmount != null) {
     await db.deal.updateMany({ where: { id: made.dealId, amount: null }, data: { amount: lead.tripAmount, currency: lead.tripAmountCurrency || 'USD' } })

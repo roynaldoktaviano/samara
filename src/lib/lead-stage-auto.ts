@@ -17,10 +17,16 @@ async function moveDealStage(db: PrismaClient, dealId: string, from: LeadStage, 
   await db.deal.updateMany({ where: { id: dealId, stage: from }, data: { stage: to, stageUpdatedAt: new Date(), stageUpdatedById: userId } })
 }
 
-const conversationDeals = (db: PrismaClient, leadId: string) => db.deal.findMany({
-  where: { leadId, deletedAt: null, stage: { in: [...CONVERSATION_STAGES] } },
-  select: { id: true, stage: true, tripType: true },
-})
+// An agent chatting about several guests (one open deal per guest, Deal.guestName): a message can't
+// tell which guest it is about, so none of them moves by itself — sales move them by hand.
+const conversationDeals = async (db: PrismaClient, leadId: string) => {
+  const open = await db.deal.findMany({
+    where: { leadId, deletedAt: null, stage: { notIn: ['CLOSED_WON', 'CLOSED_LOST'] } },
+    select: { id: true, stage: true, tripType: true, guestName: true },
+  })
+  if (open.length > 1 && open.some(d => d.guestName)) return []
+  return open.filter(d => (CONVERSATION_STAGES as readonly LeadStage[]).includes(d.stage))
+}
 
 /**
  * Customer wrote to us (WA / IG / Messenger / email). An answer to our message puts the deal

@@ -14,6 +14,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import { formatDate, formatMoney } from '@/lib/format'
 import { useHidePrices } from '@/hooks/useHidePrices'
+import { PrRejectionThread, type PrReply } from '@/components/purchasing/PrRejectionThread'
 
 interface PrItem { id: string; itemName: string; quantity: number; unit: string; estimatedCost: number; notes: string | null }
 interface MyPr {
@@ -28,6 +29,9 @@ interface MyPr {
   approvedAt: string | null
   rejectedAt: string | null
   cancelledAt: string | null
+  approverEmployeeId: string | null
+  rejectionReason: string | null
+  replies: PrReply[]
   deliveryLocation: { name: string } | null
   approverEmployee: { fullName: string } | null
   approvedBy: { name: string | null } | null
@@ -240,14 +244,42 @@ export default function MyPurchaseRequestsPage() {
               <p className="text-muted-foreground uppercase tracking-wide font-semibold">Manager Approval</p>
               {selected.status === 'PENDING_APPROVAL' ? (
                 <p className="text-warning">Waiting for {selected.approverEmployee?.fullName ?? 'your manager'} to approve.</p>
-              ) : selected.status === 'REJECTED' ? (
-                <p className="text-destructive">Rejected{selected.rejectedAt && ` ${formatDate(selected.rejectedAt)}`}{selected.rejectedBy?.name && ` by ${selected.rejectedBy.name}`} — check your notifications for the reason.</p>
+              ) : selected.status === 'REJECTED' && selected.approverEmployeeId && !selected.approvedAt ? (
+                <div className="pt-1">
+                  <PrRejectionThread
+                    requestId={selected.id}
+                    rejectionReason={selected.rejectionReason}
+                    rejectedAt={selected.rejectedAt}
+                    rejectedByName={selected.rejectedBy?.name ?? null}
+                    replies={selected.replies}
+                    viewer="REQUESTER"
+                    canReply
+                    composerHint="Still need it? Explain or add photos — your manager can reply or approve it after all."
+                    onPosted={reply => {
+                      const patch = (r: MyPr) => r.id === selected.id ? { ...r, replies: [...r.replies, reply] } : r
+                      setSelected(s => s && patch(s))
+                      setRequests(rs => rs.map(patch))
+                    }}
+                  />
+                </div>
               ) : selected.approvedAt ? (
                 <p className="text-muted-foreground">Approved {formatDate(selected.approvedAt)}{selected.approvedBy?.name && ` by ${selected.approvedBy.name}`}</p>
               ) : (
                 <p className="text-muted-foreground">Not needed — no manager on file, sent straight to Purchasing.</p>
               )}
             </div>
+
+            {selected.status === 'REJECTED' && (!selected.approverEmployeeId || selected.approvedAt) && (
+              <p className="text-xs text-destructive">Rejected by Purchasing{selected.rejectedAt && ` ${formatDate(selected.rejectedAt)}`}{selected.rejectedBy?.name && ` (${selected.rejectedBy.name})`}.</p>
+            )}
+
+            {selected.replies.length > 0 && selected.status !== 'REJECTED' && (
+              <div className="text-xs border-t pt-3 space-y-2">
+                <p className="text-muted-foreground uppercase tracking-wide font-semibold">Rejection Conversation</p>
+                <PrRejectionThread requestId={selected.id} rejectionReason={selected.rejectionReason} rejectedAt={null} rejectedByName={null}
+                  replies={selected.replies} viewer="REQUESTER" canReply={false} onPosted={() => {}} />
+              </div>
+            )}
 
             {selected.orders.length > 0 && (
               <div className="text-xs space-y-1">
@@ -312,7 +344,10 @@ export default function MyPurchaseRequestsPage() {
                     {r.items.map(i => i.itemName).join(', ')}
                   </td>
                   {!hidePrices && <td className="px-4 py-3 text-right text-xs tabular-nums whitespace-nowrap">{total(r) > 0 ? formatMoney(total(r)) : '—'}</td>}
-                  <td className="px-4 py-3 text-center"><StatusBadge tone={st.tone}>{st.label}</StatusBadge></td>
+                  <td className="px-4 py-3 text-center">
+                    <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                    {r.status === 'REJECTED' && r.replies.at(-1)?.authorRole === 'APPROVER' && <p className="text-[10px] text-primary-strong mt-0.5">Manager replied</p>}
+                  </td>
                 </tr>
               )
             })}

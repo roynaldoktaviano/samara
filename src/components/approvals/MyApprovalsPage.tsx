@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { type RecruitmentRequestBase, PriorityBadge, RecruitmentRequestDetails } from '@/components/hr/recruitment-shared'
 import { LeaveTypeBadge, SickLetterButton, type LeaveType } from '@/components/hr/leave-shared'
+import { PrRejectionThread, type PrReply } from '@/components/purchasing/PrRejectionThread'
 
 interface ApprovalRequest {
   id: string
@@ -27,6 +28,14 @@ interface ApprovalRequest {
   urgentReason: string | null
   deliveryLocation: { id: string; name: string } | null
   requestedByEmployee: { id: string; fullName: string; employeeNumber: string; department: string | null } | null
+}
+
+// A PR this manager rejected that the requester answered — reply back or approve after all.
+interface RejectedReplyRequest extends ApprovalRequest {
+  rejectedAt: string | null
+  rejectionReason: string | null
+  replies: PrReply[]
+  awaitingYou: boolean
 }
 
 interface RequestDetailItem {
@@ -139,6 +148,10 @@ function RequesterLine({ employee, sub }: { employee: ApprovalRequest['requested
 
 export default function MyApprovalsPage() {
   const [requests, setRequests] = useState<ApprovalRequest[]>([])
+  const [rejectedReplies, setRejectedReplies] = useState<RejectedReplyRequest[]>([])
+  const [replyModal, setReplyModal] = useState<RejectedReplyRequest | null>(null)
+  const [replyDetail, setReplyDetail] = useState<RequestDetail | null>(null)
+  const [reapproveNote, setReapproveNote] = useState('')
   const [quotationItems, setQuotationItems] = useState<QuotationApprovalItem[]>([])
   const [loading, setLoading] = useState(true)
   const [actingId, setActingId] = useState<string | null>(null)
@@ -187,6 +200,7 @@ export default function MyApprovalsPage() {
     if (res.ok) {
       const data = await res.json()
       setRequests(data.prApprovals ?? [])
+      setRejectedReplies(data.prRejectedReplies ?? [])
       setQuotationItems(data.quotationApprovals ?? [])
       const crewLeave: CrewLeaveApproval[] = [
         ...(data.crewLeaveApprovals ?? []).map((r: Omit<CrewLeaveApproval, 'stage'>) => ({ ...r, stage: 'crew' as const })),
@@ -230,6 +244,27 @@ export default function MyApprovalsPage() {
     setRejectReason('')
     if (detailModal?.id === id) { setDetailModal(null); setDetail(null) }
     setRequests(prev => prev.filter(r => r.id !== id))
+  }
+
+  async function openReplyThread(r: RejectedReplyRequest) {
+    setReplyModal(r); setReplyDetail(null); setReapproveNote('')
+    const res = await fetch(`/api/purchasing/requests/${r.id}`)
+    if (res.ok) setReplyDetail(await res.json())
+  }
+
+  // Change the decision on a PR this manager rejected — same approve flow as a pending one.
+  async function approveRejected(r: RejectedReplyRequest) {
+    setActingId(r.id)
+    const res = await fetch(`/api/purchasing/requests/${r.id}/approval`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve', reason: reapproveNote }),
+    })
+    const data = await res.json().catch(() => ({}))
+    setActingId(null)
+    if (!res.ok) { toast.error(data.error ?? 'Failed to approve'); return }
+    toast.success(`${r.prNumber} approved`)
+    setReplyModal(null)
+    setRejectedReplies(prev => prev.filter(x => x.id !== r.id))
   }
 
   async function actOnQuotation(item: QuotationApprovalItem, action: 'approve' | 'reject', reason?: string) {
@@ -436,6 +471,35 @@ export default function MyApprovalsPage() {
       )}
 
       <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide pt-2">Purchase Requests</h3>
+      {rejectedReplies.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-muted-foreground">Rejected — requester replied</p>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {rejectedReplies.map(r => {
+              const last = r.replies[r.replies.length - 1]
+              return (
+                <button key={r.id} onClick={() => openReplyThread(r)}
+                  className={`text-left rounded-xl border bg-card p-4 space-y-2.5 transition-shadow hover:shadow-md ${r.awaitingYou ? 'border-warning/40' : ''}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-muted-foreground">{r.prNumber}</span>
+                    {r.awaitingYou
+                      ? <span className="rounded-full bg-warning/15 text-warning px-2 py-0.5 text-[10px] font-semibold">Needs your reply</span>
+                      : <span className="rounded-full bg-muted text-muted-foreground px-2 py-0.5 text-[10px] font-semibold">You replied</span>}
+                  </div>
+                  <RequesterLine employee={r.requestedByEmployee} />
+                  {last && (
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      <span className="font-medium text-foreground">{last.author.name ?? 'Requester'}:</span>{' '}
+                      {last.message || `${last.imageKeys.length} photo${last.imageKeys.length !== 1 ? 's' : ''}`}
+                    </p>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {[...Array(3)].map((_, i) => (
@@ -821,6 +885,55 @@ export default function MyApprovalsPage() {
         )}
       </Dialog>
 
+      <Dialog open={!!replyModal} onOpenChange={o => { if (!o) setReplyModal(null) }}>
+        {replyModal && (
+          <DialogContent className="sm:max-w-lg max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden" aria-describedby={undefined} onInteractOutside={e => e.preventDefault()}>
+            <div className="px-6 pt-5 pb-4 pr-12 shrink-0 space-y-2 border-b">
+              <DialogTitle className="font-mono text-xs font-semibold leading-normal text-muted-foreground">{replyModal.prNumber} · Rejected</DialogTitle>
+              <RequesterLine employee={replyModal.requestedByEmployee} sub={`Submitted ${formatDate(replyModal.createdAt)}`} />
+            </div>
+            <div className="px-6 py-5 space-y-4 overflow-y-auto">
+              {replyModal.notes && <InfoField label="What it's for"><span className="whitespace-pre-wrap text-sm">{replyModal.notes}</span></InfoField>}
+              {!replyDetail ? (
+                <div className="h-16 w-full rounded-lg bg-muted animate-pulse" />
+              ) : (
+                <ul className="rounded-xl border divide-y">
+                  {replyDetail.items.map((item, i) => (
+                    <li key={item.id} className="flex items-center gap-3 px-4 py-2">
+                      <span className="w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+                      <p className="flex-1 min-w-0 text-sm">{item.itemName}</p>
+                      <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold tabular-nums">{item.quantity} {item.unit}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <PrRejectionThread
+                requestId={replyModal.id}
+                rejectionReason={replyModal.rejectionReason}
+                rejectedAt={replyModal.rejectedAt}
+                rejectedByName="you"
+                replies={replyModal.replies}
+                viewer="APPROVER"
+                canReply
+                onPosted={reply => {
+                  const patch = (r: RejectedReplyRequest) => r.id === replyModal.id ? { ...r, replies: [...r.replies, reply], awaitingYou: false } : r
+                  setReplyModal(m => m && patch(m))
+                  setRejectedReplies(prev => prev.map(patch))
+                }}
+              />
+              <div className="rounded-lg border border-success/30 bg-success/5 p-3 space-y-2">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Change decision</p>
+                <Textarea rows={2} className="resize-none" aria-label="Approval note" placeholder="Note for the requester (optional)"
+                  value={reapproveNote} onChange={e => setReapproveNote(e.target.value)} />
+                <Button variant="success" className="w-full" loading={actingId === replyModal.id} onClick={() => approveRejected(replyModal)}>
+                  {actingId !== replyModal.id && <CheckCircle2 />} Approve Request
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
       <Dialog open={!!rejectModal} onOpenChange={o => { if (!o) { setRejectModal(null); setRejectReason('') } }}>
         {rejectModal && (
           <DialogContent className="sm:max-w-sm p-0 gap-0 overflow-hidden" showCloseButton={false} onInteractOutside={e => e.preventDefault()}>
@@ -829,7 +942,7 @@ export default function MyApprovalsPage() {
             </DialogHeader>
             <div className="px-6 py-5 space-y-3">
               <DialogDescription className="text-sm text-muted-foreground">
-                The requester will be notified that this request was rejected. If it's still needed, they'll need to submit a new PR.
+                The requester will be notified with your reason and can reply (with photos). You can still approve it later from here.
               </DialogDescription>
               <div className="space-y-2">
                 <Label htmlFor="approval-pr-reject-reason" className="text-xs font-medium text-muted-foreground">Reason (optional, sent to the requester)</Label>

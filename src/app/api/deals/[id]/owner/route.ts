@@ -23,12 +23,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const { ownerId } = await req.json() as { ownerId?: string | null }
   const db = await getDb(session)
-  const deal = await db.deal.findUnique({ where: { id }, select: { id: true, stage: true, ownerId: true, leadId: true, orderId: true, lead: { select: { name: true, ownerId: true } }, customer: { select: { name: true } } } })
+  const deal = await db.deal.findUnique({ where: { id }, select: { id: true, stage: true, ownerId: true, leadId: true, orderId: true, guestName: true, lead: { select: { name: true, ownerId: true } }, customer: { select: { name: true } } } })
   if (!deal) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const isAdmin = roleMatches(role, ['ADMIN'])
   const closed = isClosedDealStage(deal.stage)
   if (closed && !isAdmin) return NextResponse.json({ error: CLOSED_READ_ONLY_MSG }, { status: 409 })
-  const name = deal.lead?.name ?? deal.customer?.name ?? deal.orderId ?? id
+  const contact = deal.lead?.name ?? deal.customer?.name ?? null
+  const name = deal.guestName ? `${deal.guestName}${contact ? ` (via ${contact})` : ''}` : contact ?? deal.orderId ?? id
 
   if (!isAdmin) {
     if (ownerId !== session.user.id) return NextResponse.json({ error: 'Sales can only claim a deal for themselves' }, { status: 403 })

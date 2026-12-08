@@ -5,6 +5,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { sendPushToUsers } from '@/lib/push'
 import { matchEmployeesToYachts } from '@/lib/payroll'
+import { holidaySetFor, isLeaveWorkingDay } from '@/lib/hr/leave-days'
 
 export type LeaveType = 'LEAVE' | 'WFH' | 'SICK'
 
@@ -54,18 +55,16 @@ export function sanitizeFreelanceRecommendations(input: unknown): FreelanceRecom
 // role-based Sales skip, which existed only because the Sales team reports to Marc.
 export const LEAVE_NOTIFY_ONLY_MANAGER_EMAILS = ['marc@samarayachting.com']
 
-// Inclusive calendar-day count between two dates. Crew (Work Location matches a Yacht
-// name — see matchEmployeesToYachts) work every day including weekends, so every day of
-// their leave counts; everyone else skips Sat/Sun since those were never working days to
-// begin with (mirrors the Attendance Recap weekend rule).
-export function countLeaveDays(start: Date, end: Date, isCrew: boolean): number {
-  if (isCrew) return Math.round((end.getTime() - start.getTime()) / 86400000) + 1
-  let count = 0
-  for (const d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-    const dow = d.getUTCDay()
-    if (dow !== 0 && dow !== 6) count++
-  }
-  return count
+// Day counting lives in lib/hr/leave-days.ts (pure, shared with the forms' live preview).
+// Office staff skip Sat/Sun AND National Holidays that apply to their work location; crew
+// count every calendar day.
+export { countLeaveDays } from '@/lib/hr/leave-days'
+
+/** NationalHoliday dates (YYYY-MM-DD) in [start, end] that are a day off for this employee. Crew → empty. */
+export async function loadLeaveHolidayDates(db: PrismaClient, start: Date, end: Date, locationId: string | null | undefined, isCrew: boolean): Promise<Set<string>> {
+  if (isCrew) return new Set()
+  const rows = await db.nationalHoliday.findMany({ where: { date: { gte: start, lte: end } }, select: { date: true, excludedLocationIds: true } })
+  return holidaySetFor(rows.map(h => ({ date: h.date.toISOString().slice(0, 10), excludedLocationIds: h.excludedLocationIds })), locationId)
 }
 
 // Resolves the single crew-leave approver for a yacht: prefers the CRUISE_DIRECTOR user
@@ -299,7 +298,7 @@ export async function approveLeaveRequest(
   const existing = await db.leaveRequest.findUnique({
     where: { id: opts.id },
     omit: { attachments: true },
-    include: { employee: { select: { id: true, fullName: true, leaveBalance: true, userId: true, location: { select: { name: true } } } } },
+    include: { employee: { select: { id: true, fullName: true, leaveBalance: true, userId: true, locationId: true, location: { select: { name: true } } } } },
   })
   if (!existing) return false
   const now = new Date()
@@ -316,13 +315,14 @@ export async function approveLeaveRequest(
   }
 
   // Auto-reflect the approved request in Attendance Recap — one row per day in range.
-  // Office staff skip weekend dates (never working days, see countLeaveDays); crew get
-  // every day since they always work.
+  // Office staff skip weekends and their National Holidays (never working days — those
+  // stay LIBUR, see countLeaveDays); crew get every day since they always work.
   const yachts = await db.yacht.findMany({ select: { id: true, name: true } })
   const isCrew = matchEmployeesToYachts([{ id: existing.employee.id, locationName: existing.employee.location?.name ?? null }], yachts).has(existing.employee.id)
+  const holidayDates = await loadLeaveHolidayDates(db, existing.startDate, existing.endDate, existing.employee.locationId, isCrew)
   const dates: Date[] = []
   for (const d = new Date(existing.startDate); d <= existing.endDate; d.setUTCDate(d.getUTCDate() + 1)) {
-    if (isCrew || (d.getUTCDay() !== 0 && d.getUTCDay() !== 6)) dates.push(new Date(d))
+    if (isLeaveWorkingDay(d, isCrew, holidayDates)) dates.push(new Date(d))
   }
   const attendanceStatus = existing.type === 'WFH' ? 'WFH' : existing.type === 'SICK' ? 'SAKIT' : 'CUTI'
   await Promise.all(dates.map(date => db.attendanceRecord.upsert({

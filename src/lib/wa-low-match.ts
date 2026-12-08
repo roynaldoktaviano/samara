@@ -53,7 +53,7 @@ export async function ensureLowMatchTask(db: PrismaClient, inquiryId: string | n
     inq.url ? `Tap page: ${inq.url}` : null,
   ].filter(Boolean).join('\n\n')
   await db.todo.create({
-    data: { userId: deal.ownerId, title, notes, type: 'Sales Pipeline', priority: 'MEDIUM', dueDate: new Date(Date.now() + TASK_MS), dealId },
+    data: { userId: deal.ownerId, title, notes, type: 'Sales Pipeline', priority: 'MEDIUM', dueDate: new Date(Date.now() + TASK_MS), dueAt: new Date(Date.now() + TASK_MS), dealId },
   })
   const body = 'Matched by timing only (2+ website taps fit). Check it before it can be uploaded to Google / Meta.'
   // Bell row + task only, no phone buzz: an attribution check (4h), not an enquiry — the rep was

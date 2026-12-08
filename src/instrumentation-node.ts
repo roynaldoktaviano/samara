@@ -133,6 +133,31 @@ export async function startNodeInstrumentation() {
     setInterval(followUpTick, 60 * 60 * 1000)
   }
 
+  // Task due reminder (src/lib/task-reminder.ts) — bell + push to a task's owner and collaborators
+  // at its due time (Sales Pipeline "Add task", My Works tasks with a time). Every minute, every
+  // tenant. Production only so a local `next dev` on the same DB doesn't also send;
+  // TASK_DUE_REMINDER=off disables it. reminderSentAt makes overlapping runs harmless.
+  if (process.env.NODE_ENV === 'production' && process.env.TASK_DUE_REMINDER !== 'off') {
+    let reminding = false
+    const taskDueTick = async () => {
+      if (reminding) return
+      reminding = true
+      try {
+        const { runTaskDueReminders } = await import('@/lib/task-reminder')
+        const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { id: true, slug: true, databaseUrl: true } })
+        for (const t of tenants) {
+          const client = t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl)
+          await runTaskDueReminders(client, t.id).catch(err => console.error(`[scheduler] task due reminder "${t.slug}" failed:`, err))
+        }
+      } catch (err) {
+        console.error('[scheduler] task due reminder tick failed:', err)
+      } finally {
+        reminding = false
+      }
+    }
+    setInterval(taskDueTick, 60_000)
+  }
+
   // Freshsales archive crawl (src/lib/freshsales-archive.ts) — pulls emails / deal details /
   // timelines into the Freshsales* tables until done. Production only (a local `next dev` on
   // the same DB must not crawl); FRESHSALES_ARCHIVE_SYNC=off disables it. runArchiveCrawl's
@@ -187,6 +212,9 @@ export async function startNodeInstrumentation() {
   if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off' && process.env.FRESHSALES_DISCONNECTED !== '1') {
     const createOnly = process.env.FRESHSALES_ERP_SYNC === 'create-only'
     let syncing = false
+    // Freshsales deal tasks → ERP (src/lib/freshsales-tasks.ts): hourly, on the open deals (about
+    // one request per deal). FRESHSALES_TASK_IMPORT=off skips it.
+    let lastTaskImport = 0
     const syncTick = async () => {
       if (syncing) return
       syncing = true
@@ -199,7 +227,8 @@ export async function startNodeInstrumentation() {
         const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
         if (!apiKey || !domain) return
         const log = (m: string) => console.log(`[freshsales-erp-sync] ${m.trim()}`)
-        await runFreshsalesErpSync(db, new FreshsalesClient(domain, apiKey, log), `server-${process.pid}`, log, { createOnly, tenantId: tenant?.id ?? null })
+        const fsClient = new FreshsalesClient(domain, apiKey, log)
+        await runFreshsalesErpSync(db, fsClient, `server-${process.pid}`, log, { createOnly, tenantId: tenant?.id ?? null })
         // Read-only Freshchat chat history (WhatsApp / IG / Messenger / web) — new + recently active
         // conversations; needs FRESHCHAT_API_TOKEN + FRESHCHAT_API_URL in the server env.
         if (process.env.FRESHCHAT_MIRROR !== 'off') {
@@ -222,6 +251,20 @@ export async function startNodeInstrumentation() {
         const { refreshLeadEntrySources } = await import('@/lib/lead-entry-source')
         const changed = await refreshLeadEntrySources(db)
         if (changed) log(`lead entry source: ${changed} updated`)
+        if (process.env.FRESHSALES_TASK_IMPORT !== 'off' && Date.now() - lastTaskImport >= 60 * 60_000) {
+          lastTaskImport = Date.now()
+          try {
+            const { importFreshsalesTasks } = await import('@/lib/freshsales-tasks')
+            const t = await importFreshsalesTasks(db, fsClient, { apply: true, scope: 'open', log })
+            if (t.created || t.updated || t.deleted) {
+              log(`tasks: +${t.created} new, ${t.updated} updated, ${t.deleted} removed (${t.deals} deals, ${t.requests} req)`)
+              const { emitTenantEvent } = await import('@/lib/realtime-bus')
+              emitTenantEvent(tenant?.id, 'my-works')
+            }
+          } catch (err) {
+            console.error('[freshsales-erp-sync] task import failed:', err)
+          }
+        }
       } catch (err) {
         console.error('[freshsales-erp-sync] tick failed:', err)
       } finally {

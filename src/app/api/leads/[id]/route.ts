@@ -48,8 +48,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       select: {
         id: true, orderId: true, brand: true, tripType: true, productInterest: true, stage: true, stageUpdatedAt: true, amount: true, currency: true,
         travelStartDate: true, travelEndDate: true, guestCount: true, channel: true, createdAt: true, lostReason: true, isTest: true, bookingType: true, enquiryChannel: true, enquiryTripType: true,
-        qualifiedLeadAt: true,
-        owner: { select: { id: true, name: true } }, booking: { select: { id: true, bookingCode: true } },
+        qualifiedLeadAt: true, guestName: true, customName: true, agent: { select: { id: true, name: true } },
+        owner: { select: { id: true, name: true } },
+        booking: {
+          select: {
+            id: true, bookingCode: true, tripType: true, startDate: true, endDate: true, destination: true,
+            yacht: { select: { name: true } }, destinationRef: { select: { name: true } },
+            openTrip: { select: { destination: true } }, customer: { select: { id: true, name: true } },
+          },
+        },
       },
     })
     const wanted = req.nextUrl.searchParams.get('deal')
@@ -65,13 +72,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       productInterest: focus.productInterest ?? lead.productInterest,
       // Marketing classification of that deal (src/lib/deal-classify.ts) — edited in the form's Deal box
       dealBookingType: focus.bookingType, dealEnquiryChannel: focus.enquiryChannel, dealEnquiryTripType: focus.enquiryTripType,
+      // Whose trip it is when an agent enquired for a client (src/lib/deal-name.ts)
+      dealGuestName: focus.guestName ?? '',
     } : {}
-    const named = deals.map(d => ({ ...d, name: leadDealName({
-      name: lead.name, tripType: d.tripType, productInterest: d.productInterest ?? lead.productInterest,
+    // Each deal by its own booking / guest — an agent's lead holds several guests' deals.
+    const named = deals.map(({ booking, ...d }) => ({ ...d, booking: booking ? { id: booking.id, bookingCode: booking.bookingCode } : null, name: leadDealName({
+      name: lead.name, customName: d.customName, guestName: d.guestName, tripType: d.tripType, productInterest: d.productInterest ?? lead.productInterest,
       travelStartDate: d.travelStartDate ?? lead.travelStartDate, travelEndDate: d.travelEndDate ?? lead.travelEndDate,
-      destination: lead.destination, booking: d.booking?.id && lead.booking?.id === d.booking.id ? lead.booking : null,
+      destination: lead.destination, booking,
     }) }))
-    return NextResponse.json({ ...lead, ...overlay, dealName: leadDealName({ ...lead, ...overlay }), guestId, deals: named, dealId: focus?.id ?? null, dealQualifiedAt: focus?.qualifiedLeadAt ?? null, hasOpenDeal: !!openDeal, dealIsTest: explicit ? explicit.isTest : null })
+    const focusName = focus && (explicit || openDeal) ? named.find(d => d.id === focus.id)?.name ?? null : null
+    return NextResponse.json({ ...lead, ...overlay, dealName: focusName ?? leadDealName({ ...lead, ...overlay }), guestId, deals: named, dealId: focus?.id ?? null, dealQualifiedAt: focus?.qualifiedLeadAt ?? null, hasOpenDeal: !!openDeal, dealIsTest: explicit ? explicit.isTest : null })
   } catch (error) {
     console.error('Error fetching lead:', error)
     return NextResponse.json({ error: 'Failed to fetch lead' }, { status: 500 })
@@ -121,7 +132,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       productInterest, destinationId, travelStartDate, travelEndDate, travelSeason,
       guestCount, leadQuality, budgetMin, budgetMax, budgetCurrency,
       tripType, tripAmount, tripAmountCurrency, entrySourceManual, dealId, adConsent, dealIsTest,
-      dealBookingType, dealEnquiryChannel,
+      dealBookingType, dealEnquiryChannel, dealGuestName,
     } = body
 
     const name = [firstName, lastName].filter(Boolean).join(' ') || body.name
@@ -159,6 +170,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           ...(typeof dealIsTest === 'boolean' && { isTest: dealIsTest }),
           ...(dealBookingType !== undefined && { bookingType: isDealBookingType(dealBookingType) ? dealBookingType : null }),
           ...(dealEnquiryChannel !== undefined && { enquiryChannel: isDealEnquiryChannel(dealEnquiryChannel) ? dealEnquiryChannel : null }),
+          ...(typeof dealGuestName === 'string' && { guestName: dealGuestName }),
         },
       })
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })

@@ -34,6 +34,8 @@ export interface LeadFormState {
   hasDeal: boolean
   dealBookingType: string; dealEnquiryChannel: string
   dealEnquiryTripType: string // read-only — what the enquiry asked for
+  // Whose trip the deal is when the contact (an agent) enquires for a client — names the deal
+  dealGuestName: string
 }
 
 export const LEAD_FORM_EMPTY: LeadFormState = {
@@ -45,7 +47,7 @@ export const LEAD_FORM_EMPTY: LeadFormState = {
   tripType: '', tripAmount: '', tripAmountCurrency: 'USD',
   entrySourceManual: '',
   adConsent: '',
-  hasDeal: false, dealBookingType: '', dealEnquiryChannel: '', dealEnquiryTripType: '',
+  hasDeal: false, dealBookingType: '', dealEnquiryChannel: '', dealEnquiryTripType: '', dealGuestName: '',
 }
 
 export function toLeadFormState(data: any): LeadFormState {
@@ -77,6 +79,7 @@ export function toLeadFormState(data: any): LeadFormState {
     dealBookingType: data.dealBookingType ?? '',
     dealEnquiryChannel: data.dealEnquiryChannel ?? '',
     dealEnquiryTripType: data.dealEnquiryTripType ?? '',
+    dealGuestName: data.dealGuestName ?? '',
   }
 }
 
@@ -425,6 +428,11 @@ export function QualificationFields({ form, setForm, narrow, stage }: { form: Le
                   {DEAL_BOOKING_TYPES.map(t => <SelectItem key={t} value={t}>{DEAL_BOOKING_TYPE_LABEL[t]}</SelectItem>)}
                 </SelectContent>
               </Select>
+            </Field>
+            <Field label={form.dealBookingType === 'AGENT' ? 'Guest Name *' : 'Guest Name'} htmlFor="deal-guest-name"
+              hint={form.dealBookingType === 'AGENT' ? "Required on an agent deal — the deal is named after the guest, not the agent." : 'Only when this trip is for someone other than the contact (e.g. an agent\u2019s client).'}>
+              <Input id="deal-guest-name" value={form.dealGuestName} maxLength={200} onChange={set('dealGuestName')}
+                placeholder="Who is this trip for?" aria-invalid={form.dealBookingType === 'AGENT' && !form.dealGuestName.trim()} />
             </Field>
           </>
         )}

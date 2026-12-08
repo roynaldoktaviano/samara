@@ -12,6 +12,7 @@ import { formatDateRange } from '@/lib/format'
 import { FreelanceRecommendationsField, type FreelanceRecommendation } from './FreelanceRecommendationsField'
 import { MultiFilePicker } from '@/components/ui/file-preview'
 import { toast } from 'sonner'
+import { countLeaveDays, holidaySetFor, type LeaveHolidayLite } from '@/lib/hr/leave-days'
 import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
 
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
@@ -71,6 +72,8 @@ export default function MyLeaveRequestsPage() {
   const [linked, setLinked] = useState(true)
   const [isFreelance, setIsFreelance] = useState(false)
   const [isCrew, setIsCrew] = useState(false)
+  const [locationId, setLocationId] = useState<string | null>(null)
+  const [holidays, setHolidays] = useState<LeaveHolidayLite[]>([])
   const [leaveBalance, setLeaveBalance] = useState<number | null>(null)
   const [requests, setRequests] = useState<LeaveRequest[]>([])
 
@@ -85,9 +88,11 @@ export default function MyLeaveRequestsPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const res = await fetch('/api/hr/leave-requests/mine')
+    const [res, hRes] = await Promise.all([fetch('/api/hr/leave-requests/mine'), fetch('/api/hr/leave-requests/holidays')])
+    if (hRes.ok) setHolidays(await hRes.json())
     if (res.ok) {
       const data = await res.json()
+      setLocationId(data.employee?.locationId ?? null)
       setLinked(data.linked)
       setIsFreelance(data.employee?.employmentStatus === 'Freelance')
       setIsCrew(!!data.employee?.isCrew)
@@ -99,19 +104,14 @@ export default function MyLeaveRequestsPage() {
 
   useEffect(() => { load() }, [load])
 
-  // Mirrors countLeaveDays on the server: crew count every calendar day (they work
-  // weekends too), everyone else skips Sat/Sun since those were never working days.
+  // Same countLeaveDays the server uses: crew count every calendar day (they work
+  // weekends too), everyone else skips Sat/Sun and National Holidays (set by HR) for
+  // their work location, since those were never working days.
   const days = form.startDate && form.endDate ? (() => {
     const start = new Date(form.startDate)
     const end = new Date(form.endDate)
     if (end < start) return 0
-    if (isCrew) return Math.round((end.getTime() - start.getTime()) / 86400000) + 1
-    let count = 0
-    for (const d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-      const dow = d.getUTCDay()
-      if (dow !== 0 && dow !== 6) count++
-    }
-    return count
+    return countLeaveDays(start, end, isCrew, holidaySetFor(holidays, locationId))
   })() : 0
   const overBalance = form.type === 'LEAVE' && leaveBalance != null && days > leaveBalance
 

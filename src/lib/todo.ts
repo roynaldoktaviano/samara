@@ -131,6 +131,8 @@ export function parseTodoInput(body: Record<string, unknown>, userId: string, ex
   }
   if ('notes' in body) data.notes = str(body.notes)
   if ('type' in body) data.type = str(body.type)
+  if ('taskType' in body) data.taskType = str(body.taskType)?.slice(0, 100) ?? null
+  if ('outcome' in body) data.outcome = str(body.outcome)?.slice(0, 100) ?? null
   for (const key of ['startDate', 'dueDate'] as const) {
     if (!(key in body)) continue
     const d = parseDate(body[key])
@@ -139,6 +141,14 @@ export function parseTodoInput(body: Record<string, unknown>, userId: string, ex
   }
   if (data.startDate instanceof Date && data.dueDate instanceof Date && data.dueDate < data.startDate) {
     return { error: 'End date must be on or after the start date' }
+  }
+  // Due time: the exact moment (the client sends its local date + time as an ISO instant, with
+  // the plain day in dueDate). A new time re-arms the reminder — see task-reminder.ts.
+  if ('dueAt' in body) {
+    const d = parseDate(body.dueAt)
+    if (d === 'invalid') return { error: 'Invalid due time' }
+    data.dueAt = d
+    data.reminderSentAt = d && d.getTime() <= Date.now() ? new Date() : null
   }
   if ('priority' in body && TODO_PRIORITIES.includes(body.priority as never)) data.priority = body.priority as never
   if ('status' in body && TODO_STATUSES.includes(body.status as never)) {
@@ -169,6 +179,26 @@ export function parseTodoInput(body: Record<string, unknown>, userId: string, ex
   }
   if ('sortOrder' in body && Number.isInteger(body.sortOrder)) data.sortOrder = body.sortOrder as number
   return { data }
+}
+
+/**
+ * Keeps the due time when only the due DAY changes (board drag, inline date cell, an assignee's
+ * estimation edit): dueAt moves by the same number of days; clearing the day clears the time.
+ * Call after parseTodoInput on a PATCH.
+ */
+export function followDueDay(
+  data: Prisma.TodoUncheckedUpdateInput,
+  existing: { dueDate: Date | null; dueAt: Date | null },
+) {
+  if (!('dueDate' in data) || 'dueAt' in data || !existing.dueAt) return
+  const day = data.dueDate as Date | null
+  if (!day) { data.dueAt = null; data.reminderSentAt = null; return }
+  if (!existing.dueDate) return
+  const days = Math.round((day.getTime() - existing.dueDate.getTime()) / DAY_MS)
+  if (!days) return
+  const at = new Date(existing.dueAt.getTime() + days * DAY_MS)
+  data.dueAt = at
+  data.reminderSentAt = at.getTime() <= Date.now() ? new Date() : null
 }
 
 // ── Recurring tasks ──────────────────────────────────────────────────────────
@@ -250,7 +280,8 @@ export async function spawnRecurringTodos(db: PrismaClient, tenantId: string | u
       return tx.todo.create({
         data: {
           userId: t.userId, title: t.title, notes: t.notes, type: t.type, priority: t.priority,
-          startDate: shift(t.startDate), dueDate: shift(t.dueDate),
+          startDate: shift(t.startDate), dueDate: shift(t.dueDate), dueAt: shift(t.dueAt),
+          taskType: t.taskType, dealId: t.dealId,
           subtasks: freshSubtasks(subtasksOf(t.subtasks), days) as unknown as Prisma.InputJsonValue,
           assigneeIds: t.assigneeIds, subAssigneeIds: t.subAssigneeIds,
           sortOrder: (first?.sortOrder ?? 1) - 1,
@@ -302,6 +333,8 @@ export function restrictToProgress(
   if (onTask && 'status' in body) out.status = body.status
   if (onTask && 'startDate' in body) out.startDate = body.startDate
   if (onTask && 'dueDate' in body) out.dueDate = body.dueDate
+  if (onTask && 'dueAt' in body) out.dueAt = body.dueAt
+  if (onTask && 'outcome' in body) out.outcome = body.outcome
 
   if (onTask && Array.isArray(body.attachments)) {
     const have = attachmentsOf(existing.attachments)

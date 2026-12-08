@@ -40,6 +40,15 @@ export interface Todo {
   recurrence: Recurrence | null
   recurrenceNextAt: string | null
   createdAt: string
+  // Exact due moment (date + time) — reminder at that time. dueDate stays the day.
+  dueAt?: string | null
+  // Sales Pipeline task (src/components/leads/DealTasks.tsx): its deal, named like on the board.
+  dealId?: string | null
+  dealName?: string | null
+  taskType?: string | null
+  outcome?: string | null
+  // Set = imported from Freshsales (src/lib/freshsales-tasks.ts)
+  freshsalesTaskId?: string | null
 }
 
 export const STATUSES: { key: Status; label: string; bar: string; dot: string; soft: string }[] = [
@@ -85,14 +94,22 @@ export const todayKey = () => {
 export const fmtDay = (s: string) =>
   new Date(dayKey(s) + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
-export function fmtRange(t: Pick<Todo, 'startDate' | 'dueDate'>): string | null {
-  if (t.startDate && t.dueDate) return dayKey(t.startDate) === dayKey(t.dueDate) ? fmtDay(t.dueDate) : `${fmtDay(t.startDate)} - ${fmtDay(t.dueDate)}`
-  if (t.dueDate) return `Due ${fmtDay(t.dueDate)}`
+/** "10:07" — a due time in the viewer's clock, or null when the task has a day only. */
+export const fmtDueTime = (dueAt: string | null | undefined) =>
+  dueAt ? new Date(dueAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null
+
+export function fmtRange(t: Pick<Todo, 'startDate' | 'dueDate'> & { dueAt?: string | null }): string | null {
+  const time = fmtDueTime(t.dueAt)
+  const due = (d: string) => time ? `${fmtDay(d)} ${time}` : fmtDay(d)
+  if (t.startDate && t.dueDate) return dayKey(t.startDate) === dayKey(t.dueDate) ? due(t.dueDate) : `${fmtDay(t.startDate)} - ${due(t.dueDate)}`
+  if (t.dueDate) return `Due ${due(t.dueDate)}`
   if (t.startDate) return `From ${fmtDay(t.startDate)}`
   return null
 }
 
-export const isOverdue = (t: Todo, today = todayKey()) => t.status !== 'DONE' && !!t.dueDate && dayKey(t.dueDate) < today
+// A task with a due time is overdue once that moment passes; a day-only task the day after.
+export const isOverdue = (t: Todo, today = todayKey()) => t.status !== 'DONE' && (
+  t.dueAt ? new Date(t.dueAt).getTime() < Date.now() : !!t.dueDate && dayKey(t.dueDate) < today)
 
 const TYPE_PALETTE = [
   'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:border-violet-500/30',

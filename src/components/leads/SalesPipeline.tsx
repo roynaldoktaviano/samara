@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2, Plus, History } from 'lucide-react'
+import { CalendarDays, Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2, Plus, History } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/format'
@@ -28,6 +29,7 @@ import LinkBookingDialog from '@/components/leads/LinkBookingDialog'
 import NewDealDialog from '@/components/leads/NewDealDialog'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
+import { DealTaskButton, DealTasksSection, TaskSourceSwitch, useTaskSource, type OpenTaskStub } from '@/components/leads/DealTasks'
 
 const TRIP_TYPE_LABEL: Record<DealTripType, string> = { PRIVATE_CHARTER: 'Private Charter', OPEN_TRIP: 'Open Trip' }
 
@@ -43,9 +45,17 @@ const UNOWNED = '__unowned__'
 
 type Channel = 'all' | 'website' | 'whatsapp' | 'instagram' | 'manual'
 const CHANNEL_LABEL: Record<Channel, string> = { all: 'All channels', whatsapp: 'WhatsApp', website: 'Website form', instagram: 'Instagram / Messenger', manual: 'Manual' }
-// Won / Lost period (API `closed`): last 90 days, one year, or everything back to 2020
+// Deal source (API `source`): every deal, or only the ones born in the ERP (no Freshsales imports)
+type DealSource = 'all' | 'erp'
+const DEAL_SOURCE_LABEL: Record<DealSource, string> = { erp: 'ERP Only', all: 'Freshsales Included' }
+// Board period (API `period`): deals made in the last 30 / 90 / 180 days, or all. Won / Lost go by
+// when they were won / lost.
+type BoardPeriod = '30' | '90' | '180' | 'all'
+const BOARD_PERIODS: BoardPeriod[] = ['30', '90', '180', 'all']
+const boardPeriodLabel = (p: BoardPeriod) => p === 'all' ? 'All time' : `Last ${p} days`
+// Won / Lost period (API `closed`): the board period, one year, or everything back to 2020
 type ClosedPeriod = 'recent' | 'all' | string
-const closedPeriodLabel = (p: ClosedPeriod, days: number) => p === 'recent' ? `Last ${days} days` : p === 'all' ? 'All time' : p
+const closedPeriodLabel = (p: ClosedPeriod, board: BoardPeriod) => p === 'recent' ? boardPeriodLabel(board) : p === 'all' ? 'All time' : p
 
 interface PipelineChat {
   id: string; brand: WhatsappBrand; lastMessageAt: string; lastMessagePreview: string | null; unreadCount: number
@@ -57,10 +67,16 @@ interface PipelineLead {
   id: string; leadId: string | null; customerId: string | null; orderId: string | null; freshsalesDealId: string | null
   // Freshsales deal name of a history deal with no person (Freshsales deal without contact)
   fsDealName: string | null
+  // Name sales typed over the automatic one (POST /api/deals/[id]/name); null = automatic
+  customName: string | null
   brand: WhatsappBrand; channel: string | null; notes: DealNote[]
+  // Open tasks (Add task) — the card's task icon
+  openTasks: OpenTaskStub[]
   paymentStatus: DealPaymentStatus | null
   stageChanges: { id: string; fromStage: LeadStage | null; toStage: LeadStage; changedAt: string; source: string }[]
   name: string; phone: string | null; email: string | null; stage: LeadStage; stageUpdatedAt: string | null
+  // Agent deal: the guest it's for (names the deal) and the agent it came through
+  guestName: string | null; bookingType: string | null; agentName: string | null
   leadQuality: 'HOT' | 'WARM' | 'COLD' | null; guestCount: number | null; travelStartDate: string | null
   travelEndDate: string | null; travelSeason: string | null; productInterest: string | null
   budgetMin: number | null; budgetMax: number | null; budgetCurrency: string | null
@@ -175,8 +191,11 @@ function tripSummary(l: PipelineLead): string {
  * through PATCH /api/leads/[id]/stage, so the Leads module's transition rules and
  * Qualified field requirements apply here too.
  */
-export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
+export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest, deepLinkId, onDeepLinkHandled }: {
   onOpenChat: (conversationId: string) => void
+  /** A deal to open on arrival (My Works "Open deal") — fetched by id when it isn't on the board. */
+  deepLinkId?: string | null
+  onDeepLinkHandled?: () => void
   onOpenMetaChat?: (conversationId: string) => void
   onOpenEmail?: (conversationId: string) => void
   onOpenBooking?: (bookingId: string) => void
@@ -189,8 +208,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
 
   const [columns, setColumns] = useState<Column[]>([])
   const [unsorted, setUnsorted] = useState<UnsortedChat[]>([])
-  const [newLookbackDays, setNewLookbackDays] = useState(30)
-  const [closedLookbackDays, setClosedLookbackDays] = useState(90)
+  const [period, setPeriod] = useState<BoardPeriod>('30')
   const [closedPeriod, setClosedPeriod] = useState<ClosedPeriod>('recent')
   const [closedYears, setClosedYears] = useState<number[]>([])
   // Cards per column ("Load more" raises one column by a page) — only for the filters it was set
@@ -204,6 +222,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   // Board opens on everything — all channels, all pipelines (brands), all sales
   const [channel, setChannel] = useState<Channel>('all')
   const [brand, setBrand] = useState<WhatsappBrand | 'all'>('all')
+  const [dealSource, setDealSource] = useState<DealSource>('all')
   const brands = useTenantBrands()
   useKeepBrandInTenant(brands, brand, setBrand)
   const [owner, setOwner] = useState('all')
@@ -213,6 +232,9 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const [triageOpen, setTriageOpen] = useState(true)
   const [triaging, setTriaging] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Deal name being edited in the panel header (null = not editing)
+  const [nameDraft, setNameDraft] = useState<string | null>(null)
+  const [nameSaving, setNameSaving] = useState(false)
   const [editLeadId, setEditLeadId] = useState<string | null>(null)
   const [editDealId, setEditDealId] = useState<string | null>(null)
   // Lead details popup (profile, needs, messages) — opened from the deal panel, board stays put
@@ -226,6 +248,10 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropStage, setDropStage] = useState<LeadStage | null>(null)
   const [mobileStage, setMobileStage] = useState<LeadStage>(COLUMNS[0])
+  // Deal tasks: All / ERP only / Freshsales only (card icons + the panel's Tasks section)
+  const [taskSource, setTaskSource] = useTaskSource()
+  // A deal opened by id (My Works) that the current filters keep off the board
+  const [extraCard, setExtraCard] = useState<PipelineLead | null>(null)
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
@@ -233,14 +259,16 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     return () => clearTimeout(t)
   }, [searchInput])
 
-  const filterKey = [channel, brand, owner, search, closedPeriod].join('|')
+  const filterKey = [channel, brand, owner, search, period, closedPeriod, dealSource].join('|')
   const load = useCallback(async () => {
     const params = new URLSearchParams()
     if (channel !== 'all') params.set('channel', channel)
     if (brand !== 'all') params.set('brand', brand)
     if (isAdmin && owner !== 'all') params.set('ownerId', owner)
     if (search) params.set('q', search)
+    params.set('period', period)
     if (closedPeriod !== 'recent') params.set('closed', closedPeriod)
+    if (dealSource === 'erp') params.set('source', 'erp')
     const limits = limitState.key === filterKey ? limitState.map : {}
     for (const [stage, n] of Object.entries(limits)) params.set(`limit.${stage}`, String(n))
     const res = await fetch(`/api/sales-pipeline?${params}`)
@@ -248,14 +276,12 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
       const data = await res.json()
       setColumns(data.columns)
       setUnsorted(data.unsorted)
-      setNewLookbackDays(data.newLookbackDays)
-      setClosedLookbackDays(data.closedLookbackDays)
       setClosedYears(data.closedYears ?? [])
       if (data.pageSize) setPaging({ size: data.pageSize, max: data.maxPerColumn })
     }
     setLoadedKey(filterKey)
     setLoadingMore(null)
-  }, [channel, brand, owner, search, isAdmin, closedPeriod, filterKey, limitState])
+  }, [channel, brand, owner, search, isAdmin, period, closedPeriod, dealSource, filterKey, limitState])
 
   const loadMore = (stage: LeadStage, shown: number) => {
     setLoadingMore(stage)
@@ -278,7 +304,24 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
 
   const byStage = useMemo(() => Object.fromEntries(columns.map(c => [c.stage, c])) as Record<LeadStage, Column | undefined>, [columns])
   const allLeads = useMemo(() => columns.flatMap(c => c.items), [columns])
-  const selected = selectedId ? allLeads.find(l => l.id === selectedId) ?? null : null
+  const selected = selectedId ? allLeads.find(l => l.id === selectedId) ?? (extraCard?.id === selectedId ? extraCard : null) : null
+
+  const deepLinkDone = useRef(onDeepLinkHandled)
+  useEffect(() => { deepLinkDone.current = onDeepLinkHandled })
+  useEffect(() => {
+    if (!deepLinkId) return
+    let alive = true
+    fetch(`/api/sales-pipeline?dealId=${encodeURIComponent(deepLinkId)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!alive) return
+        if (d?.card) { setExtraCard(d.card); setSelectedId(d.card.id) }
+        else toast.error('This deal is not available to you on the Sales Pipeline')
+        deepLinkDone.current?.()
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [deepLinkId])
 
   // The Guest this lead became (via its booking, else same email) — feeds the booking history —
   // and the person's other deals (a closed deal points to the open one / "New deal").
@@ -287,6 +330,25 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const [newDealFor, setNewDealFor] = useState<PipelineLead | null>(null)
   const [personDealsTick, setPersonDealsTick] = useState(0)
   const selectedBookingGuest = selected?.booking?.customer.id ?? selected?.customerId ?? null
+  // Rename a deal (typed name wins over the automatic one); empty / null → back to automatic.
+  const saveDealName = async (deal: PipelineLead, name: string | null) => {
+    setNameSaving(true)
+    try {
+      const res = await fetch(`/api/deals/${deal.id}/name`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(data?.error ?? 'Failed to rename deal'); return }
+      toast.success(data?.customName ? 'Deal renamed' : 'Deal name set back to automatic')
+      setNameDraft(null)
+      await load()
+    } finally {
+      setNameSaving(false)
+    }
+  }
+
+  // Another deal opened → drop a half-typed name
+  useEffect(() => { setNameDraft(null) }, [selectedId])
   const selectedLeadId = selected?.leadId ?? null
   useEffect(() => {
     setDetailGuestId(selectedBookingGuest)
@@ -389,17 +451,20 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     if (lead) changeStage(lead, stage)
   }
   const isClosed = (s: LeadStage) => s === 'CLOSED_WON' || s === 'CLOSED_LOST'
-  const cardTitle = (l: PipelineLead) => l.fsDealName ?? leadDealName(l)
+  const autoTitle = (l: PipelineLead) => l.fsDealName ?? leadDealName({ ...l, customName: null })
+  const cardTitle = (l: PipelineLead) => l.customName?.trim() || autoTitle(l)
+  // Who the enquiry came through, when the deal is named after someone else (an agent's guest)
+  const viaAgent = (l: PipelineLead) => (l.guestName && l.guestName.trim().toLowerCase() !== l.name.trim().toLowerCase() ? l.agentName ?? l.name : null)
 
   // Won / Lost period picker — in both closed column headers (and the phone stage view)
   const periodPicker = (className?: string) => (
     <Select value={closedPeriod} onValueChange={setClosedPeriod}>
       <SelectTrigger size="sm" aria-label="Won / Lost period"
         className={cn('data-[size=sm]:h-5 gap-0.5 border-0 bg-transparent dark:bg-transparent px-1.5 py-0 text-[11px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:hover:bg-muted focus-visible:ring-1 [&_svg]:size-3', className)}>
-        <SelectValue>{closedPeriodLabel(closedPeriod, closedLookbackDays)}</SelectValue>
+        <SelectValue>{closedPeriodLabel(closedPeriod, period)}</SelectValue>
       </SelectTrigger>
       <SelectContent align="end">
-        <SelectItem value="recent">Last {closedLookbackDays} days</SelectItem>
+        <SelectItem value="recent">{boardPeriodLabel(period)}</SelectItem>
         {closedYears.map(y => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
         <SelectItem value="all">All time</SelectItem>
       </SelectContent>
@@ -433,7 +498,10 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           overdue && 'border-destructive/40 bg-destructive/5',
                           dragId === l.id && 'opacity-50')}>
                         <div className="flex items-start justify-between gap-2">
-                          <p className={cn('text-sm font-medium leading-tight line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-primary')} title={cardTitle(l)}>{cardTitle(l)}</p>
+                          <div className="min-w-0">
+                            <p className={cn('text-sm font-medium leading-tight line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-primary')} title={cardTitle(l)}>{cardTitle(l)}</p>
+                            {viaAgent(l) && <p className="mt-0.5 text-[11px] text-muted-foreground truncate" title={`Enquiry from ${viaAgent(l)}`}>via {viaAgent(l)}</p>}
+                          </div>
                           <span className="flex items-center gap-1.5 shrink-0">
                             {unread > 0 && <span className="rounded-full px-1.5 text-[10px] font-semibold text-white" style={{ backgroundColor: WA_GREEN }}>{unread}</span>}
                             <ChannelIcons lead={l} />
@@ -476,12 +544,15 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           {isClosed(stage) && l.stageUpdatedAt && (
                             <span className="shrink-0 tabular-nums" title={`${stage === 'CLOSED_WON' ? 'Won' : 'Lost'} on`}>{formatDate(l.stageUpdatedAt)}</span>
                           )}
+                          <span className="flex items-center gap-2 shrink-0">
                           {waiting !== null && (
                             <span className={cn('flex items-center gap-0.5 font-medium shrink-0', waiting >= STAGNANT_HOURS ? 'text-destructive' : 'text-warning')}
                               title="Guest's last message has no reply yet">
                               <Clock className="h-3 w-3" /> No reply {waiting < 1 ? `${Math.max(1, Math.round(waiting * 60))} min` : `${Math.floor(waiting)}h`}
                             </span>
                           )}
+                          <DealTaskButton dealId={l.id} dealName={cardTitle(l)} dealOwnerId={l.owner?.id ?? null} openTasks={l.openTasks ?? []} source={taskSource} onChanged={load} />
+                          </span>
                         </div>
                       </div>
                     )
@@ -506,6 +577,28 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
             <Input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search name / email / number" aria-label="Search leads"
               className="pl-9 sm:pl-8 max-sm:h-10 max-sm:rounded-full max-sm:bg-muted/60 max-sm:border-0" />
           </div>
+          <RadioGroup value={dealSource} onValueChange={v => setDealSource(v as DealSource)} aria-label="Deal source"
+            className="col-span-2 flex items-center gap-4 h-9 px-3 rounded-md border bg-card">
+            {(['erp', 'all'] as DealSource[]).map(s => (
+              <label key={s} className="flex items-center gap-2 text-sm cursor-pointer whitespace-nowrap">
+                <RadioGroupItem value={s} />
+                {DEAL_SOURCE_LABEL[s]}
+              </label>
+            ))}
+          </RadioGroup>
+          <div className="col-span-2 flex items-center gap-2 h-9" title="Which tasks the card task icons count">
+            <span className="text-xs text-muted-foreground">Tasks</span>
+            <TaskSourceSwitch value={taskSource} onChange={setTaskSource} />
+          </div>
+          <Select value={period} onValueChange={v => setPeriod(v as BoardPeriod)}>
+            <SelectTrigger aria-label="Period" className="w-full sm:w-40">
+              <CalendarDays className="h-4 w-4 text-muted-foreground" />
+              <SelectValue>{boardPeriodLabel(period)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {BOARD_PERIODS.map(p => <SelectItem key={p} value={p}>{boardPeriodLabel(p)}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <Select value={channel} onValueChange={v => setChannel(v as Channel)}>
             <SelectTrigger aria-label="Filter by channel" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -615,7 +708,6 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                 <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1 min-w-0">
                     {col && col.total > items.length ? `${items.length} of ${col.total.toLocaleString('en-US')}` : items.length} deal{items.length === 1 ? '' : 's'}
-                    {mobileStage === 'NEW' && ` · last ${newLookbackDays} days`}
                     {isClosed(mobileStage) && <>{' · '}{periodPicker('-ml-1 data-[size=sm]:h-7 text-xs')}</>}
                   </span>
                   {usdTotal > 0 && <span className="font-medium text-foreground tabular-nums">{money(usdTotal, 'USD')}</span>}
@@ -660,7 +752,6 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                   <div className="flex items-center justify-between gap-1 h-5">
                     <span className="text-[10px] text-muted-foreground truncate">
                       {usdTotal > 0 ? money(usdTotal, 'USD') : '\u00a0'}
-                      {stage === 'NEW' && ` · last ${newLookbackDays} days`}
                     </span>
                     {isClosed(stage) && periodPicker('-mr-1.5')}
                   </div>
@@ -688,13 +779,47 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
               <div className="divide-y">
                 {/* Deal header — same name as on the card, the guest page and booking history */}
                 <div className="px-5 pt-5 pb-4 pr-12 space-y-2">
-                  <SheetTitle className="text-base font-semibold leading-snug text-primary break-words">{cardTitle(selected)}</SheetTitle>
+                  {nameDraft === null ? (
+                    <div className="flex items-start gap-1.5">
+                      <SheetTitle className="text-base font-semibold leading-snug text-primary break-words">{cardTitle(selected)}</SheetTitle>
+                      {(!isClosed(selected.stage) || isAdmin) && (
+                        <button type="button" onClick={() => setNameDraft(cardTitle(selected))}
+                          className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                          title="Rename deal" aria-label="Rename deal">
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <form className="space-y-1.5" onSubmit={e => { e.preventDefault(); void saveDealName(selected, nameDraft.trim() && nameDraft.trim() !== autoTitle(selected) ? nameDraft : null) }}>
+                      <SheetTitle className="sr-only">{cardTitle(selected)}</SheetTitle>
+                      <Input autoFocus value={nameDraft} maxLength={300} disabled={nameSaving} aria-label="Deal name"
+                        onChange={e => setNameDraft(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNameDraft(null) } }}
+                        className="h-9 text-sm font-medium" />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button type="submit" size="sm" className="h-7 px-2.5 text-xs" disabled={nameSaving}>
+                          {nameSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={nameSaving} onClick={() => setNameDraft(null)}>Cancel</Button>
+                        {selected.customName && (
+                          <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 px-2.5 text-xs" disabled={nameSaving}
+                            onClick={() => void saveDealName(selected, null)} title={autoTitle(selected)}>
+                            Use automatic name
+                          </Button>
+                        )}
+                      </div>
+                      {selected.customName && <p className="text-[11px] text-muted-foreground break-words">Automatic: {autoTitle(selected)}</p>}
+                    </form>
+                  )}
                   <p className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2">
                     <span>{WHATSAPP_BRAND_LABELS[selected.brand]}</span>
                     {selected.orderId && <span className="font-mono" title={selected.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>Order ID {selected.orderId}</span>}
                   </p>
                   <p className="text-sm text-muted-foreground break-words">
+                    {viaAgent(selected) && <span>Guest <span className="font-medium text-foreground">{selected.guestName}</span> · via </span>}
                     <span className="font-medium text-foreground">{selected.name}</span>
+                    {viaAgent(selected) && selected.agentName && selected.agentName !== selected.name && <span> ({selected.agentName})</span>}
                     {contact && <> · {contact}</>}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
@@ -707,8 +832,14 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                         {selected.booking.bookingCode} · {selected.booking.status.replace(/_/g, ' ')}
                       </button>
                     )}
+                    {selected.leadId && !isClosed(selected.stage) && (
+                      <Button size="sm" variant="outline" className={cn('h-7 px-2 text-xs', !selected.booking && 'ml-auto')} onClick={() => setNewDealFor(selected)}
+                        title="An agent asking for another client? Give that guest a deal of their own.">
+                        <Plus className="h-3.5 w-3.5" /> Another guest
+                      </Button>
+                    )}
                     {!selected.booking && !isClosed(selected.stage) && (
-                      <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => setLinkDeal(selected)}
+                      <Button size="sm" variant="outline" className={cn('h-7 px-2 text-xs', !selected.leadId && 'ml-auto')} onClick={() => setLinkDeal(selected)}
                         title="Booked under another name (agent's guest, repeat guest)? Link the booking so it moves this deal.">
                         <Link2 className="h-3.5 w-3.5" /> Link booking
                       </Button>
@@ -811,6 +942,9 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                     </details>
                   )}
                 </section>
+
+                {/* Tasks (Freshsales-style) — each one also sits in its owner's My Works */}
+                <DealTasksSection key={selected.id} dealId={selected.id} dealName={cardTitle(selected)} dealOwnerId={selected.owner?.id ?? null} onChanged={load} />
 
                 {/* Trip details */}
                 <section className="px-5 py-4 space-y-3">
@@ -923,7 +1057,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                 {/* The same person's other deals — jump between the live one and the closed history */}
                 {personDeals && personDeals.some(d => d.id !== selected.id) && (
                   <section className="px-5 py-4 space-y-2">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5"><History className="h-3 w-3" /> Other deals of this guest</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5"><History className="h-3 w-3" /> Other deals of this contact</p>
                     <ul className="space-y-1">
                       {personDeals.filter(d => d.id !== selected.id).map(d => {
                         const onBoard = allLeads.some(l => l.id === d.id)
@@ -1010,7 +1144,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
           else onOpenEmail?.(t.id)
         }} />
       {newDealFor?.leadId && (
-        <NewDealDialog open leadId={newDealFor.leadId} guestName={newDealFor.name} defaultBrand={newDealFor.brand}
+        <NewDealDialog open leadId={newDealFor.leadId} contactName={newDealFor.name} anotherGuest={!isClosed(newDealFor.stage)} defaultBrand={newDealFor.brand}
           onClose={() => setNewDealFor(null)}
           onCreated={async dealId => { setNewDealFor(null); await load(); setPersonDealsTick(t => t + 1); setSelectedId(dealId) }} />
       )}

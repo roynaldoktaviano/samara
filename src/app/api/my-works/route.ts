@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { parseTodoInput, todoUploadPrefix, referencedAssignees, notifyNewAssignees, applyRecurrenceSchedule, spawnRecurringTodos } from '@/lib/todo'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { withDealName, MY_WORKS_INCLUDE } from '@/lib/deal-task'
 
 // "My Works" — one board per user: their own Todo rows plus tasks other people assigned to
 // them (on the task or one of its sub tasks). `?scope=assigned` returns only the latter (sidebar
@@ -24,9 +25,9 @@ export async function GET(req: NextRequest) {
       ? { userId: { not: me }, OR: [{ assigneeIds: { has: me } }, { subAssigneeIds: { has: me } }] }
       : mine,
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-    include: { user: { select: { id: true, name: true, email: true } } },
+    include: MY_WORKS_INCLUDE,
   })
-  return NextResponse.json({ todos, uploadPrefix: todoUploadPrefix(me) })
+  return NextResponse.json({ todos: todos.map(withDealName), uploadPrefix: todoUploadPrefix(me) })
 }
 
 export async function POST(req: NextRequest) {

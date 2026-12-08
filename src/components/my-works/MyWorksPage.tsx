@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
-import { Plus, Search, Kanban, GanttChart, List, Filter, Trash2, ListTodo, CalendarDays, Mail } from 'lucide-react'
+import { Plus, Search, Kanban, GanttChart, List, Filter, Trash2, ListTodo, CalendarDays, Mail, Handshake } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import ListView from './ListView'
 import KanbanView from './KanbanView'
@@ -22,6 +22,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 import { useConfirm } from '@/components/ui/confirm-dialog'
+import { TASK_TYPES, TASK_OUTCOMES, TASK_SOURCE_LABEL, taskSourceMatches, type TaskSource } from '@/lib/task-options'
 
 type ViewMode = 'kanban' | 'timeline' | 'list' | 'calendar'
 const VIEW_KEY = 'my-works:view'
@@ -33,8 +34,13 @@ const VIEWS: { key: ViewMode; label: string; icon: React.ElementType }[] = [
   { key: 'timeline', label: 'Timeline', icon: GanttChart },
 ]
 
-interface FormState { title: string; notes: string; type: string; startDate: string; dueDate: string; priority: Priority; status: Status; attachments: Attachment[]; subtasks: Subtask[]; assigneeIds: string[]; recurrence: Recurrence | '' }
-const emptyForm = (status: Status = 'TODO'): FormState => ({ title: '', notes: '', type: '', startDate: '', dueDate: '', priority: 'MEDIUM', status, attachments: [], subtasks: [], assigneeIds: [], recurrence: '' })
+// dueTime: optional HH:mm on the end date — the task then reminds at that moment (Todo.dueAt).
+// taskType / outcome: Sales Pipeline tasks only.
+interface FormState { title: string; notes: string; type: string; startDate: string; dueDate: string; dueTime: string; priority: Priority; status: Status; attachments: Attachment[]; subtasks: Subtask[]; assigneeIds: string[]; recurrence: Recurrence | ''; taskType: string; outcome: string }
+const emptyForm = (status: Status = 'TODO'): FormState => ({ title: '', notes: '', type: '', startDate: '', dueDate: '', dueTime: '', priority: 'MEDIUM', status, attachments: [], subtasks: [], assigneeIds: [], recurrence: '', taskType: '', outcome: '' })
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** The local end date + HH:mm as an instant, or null when there's no time. */
+const dueAtOf = (f: Pick<FormState, 'dueDate' | 'dueTime'>) => f.dueDate && f.dueTime ? new Date(`${f.dueDate}T${f.dueTime}:00`).toISOString() : null
 
 type Source = 'all' | 'mine' | 'assigned'
 
@@ -52,7 +58,7 @@ function repeatHint(recurrence: Recurrence, day: string): string {
  * One board for my own tasks (full edit) and tasks other people assigned to me or to one of
  * their sub tasks (progress only — see restrictToProgress in src/lib/todo.ts).
  */
-export default function MyWorksPage() {
+export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: string) => void } = {}) {
   const meId = useSession().data?.user?.id ?? ''
   const confirm = useConfirm()
   const [users, setUsers] = useState<WorkUser[]>([])
@@ -64,6 +70,8 @@ export default function MyWorksPage() {
   const [priorityFilter, setPriorityFilter] = useState<Priority[]>([])
   const [typeFilter, setTypeFilter] = useState<string[]>([])
   const [overdueOnly, setOverdueOnly] = useState(false)
+  // Made in the ERP vs imported from Freshsales (Sales Pipeline tasks)
+  const [origin, setOrigin] = useState<TaskSource>('all')
   // null until loaded — the toggle stays hidden rather than flashing the wrong state.
   const [emailEnabled, setEmailEnabled] = useState<boolean | null>(null)
 
@@ -134,20 +142,27 @@ export default function MyWorksPage() {
       (!priorityFilter.length || priorityFilter.includes(t.priority)) &&
       (!typeFilter.length || (t.type && typeFilter.includes(t.type))) &&
       (!overdueOnly || isOverdue(t, today)) &&
+      taskSourceMatches(origin, t.freshsalesTaskId) &&
       (source === 'all' || (source === 'mine') === isOwnTask(t, meId)))
-  }, [sorted, search, priorityFilter, typeFilter, overdueOnly, today, source, meId])
+  }, [sorted, search, priorityFilter, typeFilter, overdueOnly, today, source, meId, origin])
+  const hasFreshsales = todos.some(t => t.freshsalesTaskId)
 
-  const activeFilters = priorityFilter.length + typeFilter.length + (overdueOnly ? 1 : 0) + (source !== 'all' ? 1 : 0)
+  const activeFilters = priorityFilter.length + typeFilter.length + (overdueOnly ? 1 : 0) + (source !== 'all' ? 1 : 0) + (origin !== 'all' ? 1 : 0)
 
   function openCreate(status: Status = 'TODO', day?: string) {
     setEditing(null); setForm({ ...emptyForm(status), ...(day ? { startDate: day, dueDate: day } : {}) }); setFormError(''); setModalOpen(true)
   }
   function openEdit(t: Todo) {
     setEditing(t)
+    const at = t.dueAt ? new Date(t.dueAt) : null
     setForm({
       title: t.title, notes: t.notes ?? '', type: t.type ?? '',
-      startDate: t.startDate ? dayKey(t.startDate) : '', dueDate: t.dueDate ? dayKey(t.dueDate) : '',
+      startDate: t.startDate ? dayKey(t.startDate) : '',
+      // With a due time the end date is that moment's local day (what the time input is relative to)
+      dueDate: at ? `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())}` : t.dueDate ? dayKey(t.dueDate) : '',
+      dueTime: at ? `${pad2(at.getHours())}:${pad2(at.getMinutes())}` : '',
       priority: t.priority, status: t.status, attachments: t.attachments ?? [], subtasks: t.subtasks ?? [], assigneeIds: t.assigneeIds ?? [], recurrence: t.recurrence ?? '',
+      taskType: t.taskType ?? '', outcome: t.outcome ?? '',
     })
     setFormError(''); setModalOpen(true)
   }
@@ -159,9 +174,14 @@ export default function MyWorksPage() {
     if (form.recurrence && !form.startDate && !form.dueDate) { setFormError('A repeating task needs a start or end date'); return }
     setSaving(true); setFormError('')
     const ro = !!editing && !isOwnTask(editing, meId)
+    const { dueTime: _t, taskType, outcome, ...rest } = form
+    const dueAt = dueAtOf(form)
     const payload = ro
-      ? { status: form.status, attachments: form.attachments, startDate: form.startDate || null, dueDate: form.dueDate || null }
-      : { ...form, startDate: form.startDate || null, dueDate: form.dueDate || null, recurrence: form.recurrence || null }
+      ? { status: form.status, attachments: form.attachments, startDate: form.startDate || null, dueDate: form.dueDate || null, dueAt, ...(editing?.dealId ? { outcome: outcome || null } : {}) }
+      : {
+        ...rest, startDate: form.startDate || null, dueDate: form.dueDate || null, dueAt, recurrence: form.recurrence || null,
+        ...(editing?.dealId ? { taskType: taskType || null, outcome: outcome || null } : {}),
+      }
     const res = await fetch(editing ? `/api/my-works/${editing.id}` : '/api/my-works', {
       method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     })
@@ -309,12 +329,23 @@ export default function MyWorksPage() {
                   </div>
                 </div>
               )}
+              {(hasFreshsales || origin !== 'all') && (
+                <div className="space-y-2">
+                  <p className={labelCls}>Source</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(['all', 'erp', 'freshsales'] as const).map(k => (
+                      <button key={k} onClick={() => setOrigin(k)} aria-pressed={origin === k}
+                        className={`px-2.5 py-1 rounded-md border text-xs font-medium ${origin === k ? 'bg-primary/10 border-primary/40 text-primary-strong' : 'text-muted-foreground hover:bg-muted'}`}>{TASK_SOURCE_LABEL[k]}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                 <input type="checkbox" className="h-4 w-4 accent-primary" checked={overdueOnly} onChange={e => setOverdueOnly(e.target.checked)} />
                 Overdue only
               </label>
               {activeFilters > 0 && (
-                <Button variant="link" size="sm" onClick={() => { setPriorityFilter([]); setTypeFilter([]); setOverdueOnly(false); setSource('all') }} className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground underline">Clear filters</Button>
+                <Button variant="link" size="sm" onClick={() => { setPriorityFilter([]); setTypeFilter([]); setOverdueOnly(false); setSource('all'); setOrigin('all') }} className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground underline">Clear filters</Button>
               )}
             </PopoverContent>
           </Popover>
@@ -375,6 +406,34 @@ export default function MyWorksPage() {
                   {canProgress ? 'You can update the status, estimation dates, add files and tick sub tasks. Other fields belong to the task owner. Date changes are logged in Activity.' : 'Only sub tasks are assigned to you — tick them or change their dates from the List view.'}
                 </p>
               )}
+              {editing?.dealId && (
+                <div className="rounded-lg border bg-muted/40 px-3 py-2.5 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <Handshake className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] text-muted-foreground">Sales Pipeline deal{editing.freshsalesTaskId ? ' · task from Freshsales' : ''}</p>
+                      <p className="text-sm font-medium break-words">{editing.dealName ?? 'Deal'}</p>
+                    </div>
+                    {onOpenDeal && <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={() => { setModalOpen(false); onOpenDeal(editing.dealId!) }}>Open deal</Button>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="work-task-type" className={labelCls}>Task type</Label>
+                      <NativeSelect id="work-task-type" disabled={ro} className={disabledCls} value={form.taskType} onChange={e => setForm(f => ({ ...f, taskType: e.target.value }))}>
+                        <option value="">Select a type</option>
+                        {(form.taskType && !TASK_TYPES.includes(form.taskType as never) ? [form.taskType, ...TASK_TYPES] : TASK_TYPES).map(t => <option key={t} value={t}>{t}</option>)}
+                      </NativeSelect>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="work-outcome" className={labelCls}>Outcome</Label>
+                      <NativeSelect id="work-outcome" disabled={!canProgress} className={disabledCls} value={form.outcome} onChange={e => setForm(f => ({ ...f, outcome: e.target.value }))}>
+                        <option value="">Select an outcome</option>
+                        {(form.outcome && !TASK_OUTCOMES.includes(form.outcome as never) ? [form.outcome, ...TASK_OUTCOMES] : TASK_OUTCOMES).map(o => <option key={o} value={o}>{o}</option>)}
+                      </NativeSelect>
+                    </div>
+                  </div>
+                </div>
+              )}
               {/* Owner-only fields; the disabled fieldset makes them read-only on the Assigned board. */}
               <fieldset disabled={ro} className="space-y-4 min-w-0">
               <div className="space-y-1.5">
@@ -389,14 +448,20 @@ export default function MyWorksPage() {
               </div>
               </fieldset>
               {/* Estimation stays editable for assignees on the task. */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_7.5rem] gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="work-start-date" className={labelCls}>Start Date</Label>
                   <Input id="work-start-date" type="date" disabled={!canProgress} className={disabledCls} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="work-end-date" className={labelCls}>End Date</Label>
-                  <Input id="work-end-date" type="date" disabled={!canProgress} className={disabledCls} min={form.startDate || undefined} value={form.dueDate} onChange={e => setForm(f => ({ ...f, dueDate: e.target.value }))} />
+                  <Input id="work-end-date" type="date" disabled={!canProgress} className={disabledCls} min={form.startDate || undefined} value={form.dueDate} onChange={e => setForm(f => ({ ...f, dueDate: e.target.value, ...(e.target.value ? {} : { dueTime: '' }) }))} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="work-due-time" className={labelCls}>Due Time</Label>
+                  <Input id="work-due-time" type="time" disabled={!canProgress || !form.dueDate} className={disabledCls} value={form.dueTime}
+                    title={form.dueDate ? 'Optional — you get a bell and phone reminder at this time' : 'Set an end date first'}
+                    onChange={e => setForm(f => ({ ...f, dueTime: e.target.value }))} />
                 </div>
               </div>
               <div className="space-y-1.5">

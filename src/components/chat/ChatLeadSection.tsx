@@ -28,6 +28,7 @@ interface LeadDeal {
   id: string; name: string; brand: WhatsappBrand; stage: LeadStage; stageUpdatedAt: string | null; createdAt: string
   amount: number | null; currency: string | null; lostReason: LeadLostReason | null; qualifiedLeadAt: string | null
   owner: { id: string; name: string | null } | null; booking: { id: string; bookingCode: string } | null
+  guestName: string | null
 }
 const isClosedStage = (s: LeadStage | null | undefined) => s === 'CLOSED_WON' || s === 'CLOSED_LOST'
 
@@ -71,7 +72,12 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   // All of this person's deals — the Won / Lost ones are shown as history, never as the live deal.
   const [deals, setDeals] = useState<LeadDeal[]>([])
   const [leadName, setLeadName] = useState('')
-  const [newDealOpen, setNewDealOpen] = useState(false)
+  // 'next' = new trip after a closed deal; 'another' = another guest's deal next to an open one (agent)
+  const [newDealOpen, setNewDealOpen] = useState<false | 'next' | 'another'>(false)
+  // The open deal picked when the contact has several (an agent's guests) — null = the newest open one
+  const [pickedDealId, setPickedDealId] = useState<string | null>(null)
+  const pickedRef = useRef<string | null>(null)
+  pickedRef.current = pickedDealId
   const [creatingDeal, setCreatingDeal] = useState(false)
   // The deal shown (open, else newest — may be Won / Lost) and its "Qualified lead" tick (Deal.qualifiedLeadAt)
   const [dealId, setDealId] = useState<string | null>(null)
@@ -107,7 +113,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     if (!leadId) return
     if (initial) setLoading(true)
     try {
-      const res = await fetch(`/api/leads/${leadId}`)
+      const res = await fetch(`/api/leads/${leadId}${pickedRef.current ? `?deal=${encodeURIComponent(pickedRef.current)}` : ''}`)
       if (!res.ok) { if (initial) setNoAccess(res.status === 404 || res.status === 403); return }
       setNoAccess(false)
       const data = await res.json()
@@ -131,6 +137,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   useEffect(() => {
     setLostPending(false)
     setWonPending(false)
+    pickedRef.current = null
+    setPickedDealId(null)
     if (!leadId) { setStage(null); setDealId(null); setQualifiedAt(null); setForm(LEAD_FORM_EMPTY); setSaved(LEAD_FORM_EMPTY); return }
     load(true)
   }, [leadId, load])
@@ -161,7 +169,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     if (!leadId || !form.firstName.trim()) return false
     setSaving(true)
     try {
-      const res = await fetch(`/api/leads/${leadId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      const res = await fetch(`/api/leads/${leadId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, ...(pickedDealId && { dealId: pickedDealId }) }) })
       if (!res.ok) { const b = await res.json().catch(() => ({})); toast.error(b?.error ?? 'Failed to save lead'); return false }
       setSaved(form)
       if (!quiet) toast.success('Lead saved')
@@ -265,7 +273,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
     setStageBusy(true)
     try {
       const res = await fetch(`/api/leads/${leadId}/stage`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: target, ...extra }),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: target, ...extra, ...(pickedDealId && { dealId: pickedDealId }) }),
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -284,8 +292,8 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       setWonPending(false)
       toast.success(`Moved to ${LEAD_STAGE_LABEL[target]}`)
       onChanged()
-      // A deal just Won / Lost leaves the live slot for the history list
-      if (isClosedStage(target)) void load(false)
+      // A deal just Won / Lost leaves the live slot for the history list (back to the newest open deal)
+      if (isClosedStage(target)) { pickedRef.current = null; setPickedDealId(null); void load(false, true) }
       return true
     } finally {
       setStageBusy(false)
@@ -314,6 +322,16 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   }
 
   const closedDeals = deals.filter(d => isClosedStage(d.stage))
+  const openDeals = deals.filter(d => !isClosedStage(d.stage))
+
+  async function pickDeal(id: string) {
+    if (id === dealId) return
+    if (dirty && !(await confirm({ title: 'Discard unsaved changes?', description: 'Switching deal reloads the form.', confirmLabel: 'Discard', cancelLabel: 'Keep editing' }))) return
+    pickedRef.current = id
+    setPickedDealId(id)
+    setLostPending(false); setWonPending(false)
+    void load(false, true)
+  }
   const historyOnly = hasDeals && !hasOpenDeal
 
   if (!leadId) {
@@ -340,10 +358,34 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
 
   return (
     <section className="space-y-4">
-      {hasOpenDeal && dealName && (
+      {hasOpenDeal && openDeals.length > 1 ? (
+        // An agent with several guests: one open deal each — pick which one this panel works on
+        <div className="space-y-1.5">
+          <Label htmlFor={`deal-pick-${conversationId}`} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Open deals ({openDeals.length})</Label>
+          <Select value={dealId ?? undefined} onValueChange={v => void pickDeal(v)}>
+            <SelectTrigger id={`deal-pick-${conversationId}`} className="h-auto min-h-9 w-full text-left text-xs font-medium text-primary whitespace-normal">
+              <SelectValue placeholder="Select deal" />
+            </SelectTrigger>
+            <SelectContent>
+              {openDeals.map(d => (
+                <SelectItem key={d.id} value={d.id} className="text-xs whitespace-normal">
+                  {d.name} <span className="text-muted-foreground">· {LEAD_STAGE_LABEL[d.stage]}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground">Chat messages don&apos;t move these deals by themselves — move each guest&apos;s deal here.</p>
+        </div>
+      ) : hasOpenDeal && dealName && (
         <p className="flex items-start gap-1.5 text-xs font-medium text-primary break-words">
           <BriefcaseBusiness className="mt-0.5 h-3.5 w-3.5 shrink-0" />{dealName}
         </p>
+      )}
+      {hasOpenDeal && hasDeals && canEdit && (
+        <Button size="sm" variant="outline" className="h-7 w-full text-xs" onClick={() => setNewDealOpen('another')} disabled={saving}
+          title="An agent asking for another client? Give that guest a deal of their own.">
+          <Plus className="h-3.5 w-3.5" /> Deal for another guest
+        </Button>
       )}
       {historyOnly && (
         <div className="rounded-md border border-dashed p-2.5 space-y-2">
@@ -352,7 +394,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
             The earlier deal is closed and kept below as history. A new trip for this guest? Start a new deal.
           </p>
           {canEdit && (
-            <Button size="sm" variant="brand" className="h-8 w-full text-xs" onClick={() => setNewDealOpen(true)} disabled={saving}>
+            <Button size="sm" variant="brand" className="h-8 w-full text-xs" onClick={() => setNewDealOpen('next')} disabled={saving}>
               <Plus className="h-3.5 w-3.5" /> New deal
             </Button>
           )}
@@ -487,10 +529,10 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
       )}
 
       {leadId && newDealOpen && (
-        <NewDealDialog open leadId={leadId} guestName={leadName || form.firstName}
+        <NewDealDialog open leadId={leadId} contactName={leadName || form.firstName} anotherGuest={newDealOpen === 'another'}
           chat={{ channel, conversationId }}
           onClose={() => setNewDealOpen(false)}
-          onCreated={() => { setNewDealOpen(false); void load(false, true); onChanged() }} />
+          onCreated={id => { setNewDealOpen(false); pickedRef.current = id; setPickedDealId(id); void load(false, true); onChanged() }} />
       )}
 
       <DealRequirementsDialog

@@ -160,13 +160,30 @@ export interface DealMakerInput {
   skipPushFor?: string[] | null
   /** The chat this enquiry came in on: its holder takes a new deal before round-robin when the contact owner has left. */
   whatsappConversationId?: string | null
+  /**
+   * The guest this deal is for when someone else (an agent) enquires for them — "New deal" with a
+   * guest name. Then it only joins an open deal of that same guest (or claims the person's one open
+   * deal that has no guest yet); any other guest's deal is left alone, so one agent can carry one
+   * deal per client. The deal is named after them (src/lib/deal-name.ts).
+   */
+  guestName?: string | null
+  /** Booked via an agent: the new deal's booking type is AGENT (agent revenue stays out of ad ROAS). */
+  agentBooking?: boolean
+  agentId?: string | null
+}
+
+/** Guest names compared loosely: case, spacing, "Mr." / "Mrs." don't make two people. */
+export function sameGuestName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const n = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/\b(mr|mrs|ms|miss|dr)\.?\s+/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const x = n(a), y = n(b)
+  return !!x && x === y
 }
 
 export type DealMakerResult = { dealId: string; action: 'created' | 'joined' | 'merged'; ownerId: string | null; pushes: PushNotice[] }
 
 /** Deal name in tasks / notifications — the same format as every deal screen (src/lib/deal-name.ts). */
-const dealLabel = (person: { name: string; destination: string | null }, d: { tripType: TripType | null; productInterest?: string | null; travelStartDate?: Date | null; travelEndDate?: Date | null }) =>
-  formatDealName({ tripType: d.tripType, yacht: d.productInterest, startDate: d.travelStartDate, endDate: d.travelEndDate, destination: person.destination, guestName: person.name })
+const dealLabel = (person: { name: string; destination: string | null }, d: { tripType: TripType | null; productInterest?: string | null; travelStartDate?: Date | null; travelEndDate?: Date | null; guestName?: string | null }) =>
+  formatDealName({ tripType: d.tripType, yacht: d.productInterest, startDate: d.travelStartDate, endDate: d.travelEndDate, destination: person.destination, guestName: d.guestName || person.name })
 
 export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealMakerResult> {
   const at = input.at ?? new Date()
@@ -183,17 +200,20 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
 
   const deals = await db.deal.findMany({
     where: personWhere,
-    select: { id: true, stage: true, tripType: true, brand: true, ownerId: true, createdAt: true, travelStartDate: true, travelEndDate: true, guestCount: true, productInterest: true, leadId: true, customerId: true, bookingType: true, enquiryChannel: true, enquiryTripType: true },
+    select: { id: true, stage: true, tripType: true, brand: true, ownerId: true, createdAt: true, travelStartDate: true, travelEndDate: true, guestCount: true, productInterest: true, leadId: true, customerId: true, bookingType: true, enquiryChannel: true, enquiryTripType: true, guestName: true, agentId: true, bookingId: true },
     orderBy: { createdAt: 'desc' },
   })
-  const open = deals.filter(d => !isClosedDealStage(d.stage))
+  const guestName = input.guestName?.replace(/\s+/g, ' ').trim().slice(0, 200) || null
+  // With a guest name, only that guest's deal — or a still-unnamed, unbooked one to claim — is "theirs".
+  const forGuest = (d: typeof deals[number]) => !guestName || sameGuestName(d.guestName, guestName) || (!d.guestName && !d.bookingId)
+  const open = deals.filter(d => !isClosedDealStage(d.stage) && forGuest(d))
   const sameType = (d: { tripType: TripType | null }) => !input.tripType || !d.tripType || d.tripType === input.tripType
   // Exact type first, then an untyped one
   const match = open.filter(d => d.brand === input.brand && sameType(d))
     .sort((a, b) => Number(b.tripType === input.tripType) - Number(a.tripType === input.tripType) || +b.createdAt - +a.createdAt)[0]
   // Same submission arriving twice (form + WhatsApp, double click): any brand — a site's button may open
   // another brand's number — but the same trip type, so a PC and an OT request stay two deals (snippet 92).
-  const recent = deals.find(d => at.getTime() - d.createdAt.getTime() < SAME_SUBMIT_MS && !isClosedDealStage(d.stage) && sameType(d))
+  const recent = deals.find(d => at.getTime() - d.createdAt.getTime() < SAME_SUBMIT_MS && !isClosedDealStage(d.stage) && sameType(d) && forGuest(d))
 
   // Marketing classification (src/lib/deal-classify.ts): how the guest reached out + booking type
   const leadEntrySource = person.cardLeadId ? (await db.lead.findUnique({ where: { id: person.cardLeadId }, select: { entrySource: true } }))?.entrySource ?? null : null
@@ -211,6 +231,9 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     if (!d.productInterest && input.productInterest) data.productInterest = input.productInterest
     if (!d.customerId && input.customerId) data.customerId = input.customerId
     if (!d.leadId && person.cardLeadId) data.leadId = person.cardLeadId
+    if (!d.guestName && guestName) data.guestName = guestName
+    if (!d.agentId && input.agentId) data.agentId = input.agentId
+    if (input.agentBooking && d.bookingType !== 'AGENT') data.bookingType = 'AGENT'
     if (Object.keys(data).length) await db.deal.update({ where: { id: d.id }, data })
     if (input.inquiryId) await db.inquiry.update({ where: { id: input.inquiryId }, data: { dealId: d.id } })
   }
@@ -221,12 +244,18 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     await fillEmpty(target)
     const sameSubmit = at.getTime() - target.createdAt.getTime() < SAME_SUBMIT_MS
     if (sameSubmit) return { dealId: target.id, action: 'merged', ownerId: target.ownerId, pushes }
+    // An unnamed deal just given its guest ("New deal" with a guest name) — not a new contact.
+    if (guestName && !target.guestName) {
+      await db.dealNote.create({ data: { dealId: target.id, kind: 'SYSTEM', body: `Guest set: ${guestName}`, createdById: input.actingUserId ?? null, createdAt: at } })
+      return { dealId: target.id, action: 'joined', ownerId: target.ownerId, pushes }
+    }
 
     await db.dealNote.create({
       data: { dealId: target.id, kind: 'ENQUIRY', body: `${input.enquiry ? 'Enquired again' : 'Contacted again'} via ${via}${input.summary ? ` — ${input.summary}` : ''}`.slice(0, 4000), createdById: input.actingUserId ?? null, createdAt: at },
     })
     if (input.enquiry) {
       const label = dealLabel(person, {
+        guestName: target.guestName ?? guestName,
         tripType: target.tripType ?? input.tripType, productInterest: target.productInterest ?? input.productInterest,
         travelStartDate: target.travelStartDate ?? input.travelStartDate, travelEndDate: target.travelEndDate ?? input.travelEndDate,
       })
@@ -236,7 +265,7 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
       const link = leadId ? leadLink(leadId) : null
       if (target.ownerId && await isSalesUserStillEmployed(db as PrismaClient, target.ownerId, at)) {
         await db.todo.create({
-          data: { userId: target.ownerId, title: title.slice(0, 300), notes: body, type: 'Sales Pipeline', priority: 'HIGH', dueDate: new Date(at.getTime() + REENQUIRY_TASK_MS), dealId: target.id },
+          data: { userId: target.ownerId, title: title.slice(0, 300), notes: body, type: 'Sales Pipeline', priority: 'HIGH', dueDate: new Date(at.getTime() + REENQUIRY_TASK_MS), dueAt: new Date(at.getTime() + REENQUIRY_TASK_MS), dealId: target.id },
         })
         await db.notification.create({ data: { userId: target.ownerId, type: 'DEAL_ENQUIRY', title: title.slice(0, 300), body, link } })
         pushes.push({ userId: target.ownerId, title, body, leadId })
@@ -287,7 +316,9 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
       channel: input.channel,
       enquiryChannel,
       enquiryTripType: input.enquiry ? input.tripType : null,
-      bookingType: await detectBookingType(db, { leadId: person.cardLeadId, customerId: input.customerId ?? person.customerIds[0] ?? null, enquiryChannel, at }),
+      bookingType: input.agentBooking ? 'AGENT' : await detectBookingType(db, { leadId: person.cardLeadId, customerId: input.customerId ?? person.customerIds[0] ?? null, enquiryChannel, at }),
+      guestName,
+      agentId: input.agentId ?? null,
       createdAt: at,
     },
     select: { id: true },
@@ -315,7 +346,7 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     }
   }
   if (ownerId && ownerId !== input.actingUserId) {
-    const title = `New enquiry: ${dealLabel(person, input)}`
+    const title = `New enquiry: ${dealLabel(person, { ...input, guestName })}`
     const body = `via ${via}${input.summary ? ` — ${input.summary}` : ''}`.slice(0, 1000)
     await db.notification.create({ data: { userId: ownerId, type: 'LEAD_ASSIGNED', title: title.slice(0, 300), body, link: person.cardLeadId ? leadLink(person.cardLeadId) : null } })
     pushes.push({ userId: ownerId, title, body, leadId: person.cardLeadId })

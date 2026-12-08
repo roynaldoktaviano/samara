@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { toE164 } from '@/lib/contact-identity'
-import { OPEN_STAGES, nextDealOrderId } from '@/lib/deal-maker'
+import { OPEN_STAGES, nextDealOrderId, sameGuestName } from '@/lib/deal-maker'
 import { syncLeadStageFromBooking } from '@/lib/lead-stage-auto'
 import { amountUsdFields, detectBookingType, enquiryChannelOf } from '@/lib/deal-classify'
 import { refreshDealAttribution } from '@/lib/deal-attribution'
@@ -15,7 +15,7 @@ import { refreshDealAttribution } from '@/lib/deal-attribution'
 export async function linkBookingDeals(db: PrismaClient, bookingId: string, people: { leadId: string | null; customerId: string }[], userId: string | null): Promise<void> {
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, tripType: true, startDate: true, endDate: true, guestCount: true, totalPrice: true, currency: true, source: true, createdAt: true, yacht: { select: { name: true } }, deals: { select: { id: true } } },
+    select: { id: true, tripType: true, startDate: true, endDate: true, guestCount: true, totalPrice: true, currency: true, source: true, createdAt: true, agentId: true, customer: { select: { name: true } }, yacht: { select: { name: true } }, deals: { select: { id: true } } },
   })
   if (!booking) return
   const brand: WhatsappBrand = /siloina/i.test(booking.yacht?.name ?? '') ? 'SILOINA' : /otium/i.test(booking.yacht?.name ?? '') ? 'OTIUM' : /mischief/i.test(booking.yacht?.name ?? '') ? 'MISCHIEF' : 'SAMARA'
@@ -28,13 +28,26 @@ export async function linkBookingDeals(db: PrismaClient, bookingId: string, peop
         OR: [...(p.leadId ? [{ leadId: p.leadId }] : []), { customerId: p.customerId }],
       },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, tripType: true, bookingType: true },
+      select: { id: true, tripType: true, bookingType: true, guestName: true, agentId: true },
     })
-    const pick = open.find(d => d.tripType === booking.tripType) ?? open.find(d => !d.tripType)
+    // An agent's lead holds one deal per guest: the booked guest's own deal first, never another named guest's.
+    const typeOk = (d: typeof open[number]) => d.tripType === booking.tripType || !d.tripType
+    const pick = open.find(d => typeOk(d) && sameGuestName(d.guestName, booking.customer.name))
+      ?? open.filter(d => !d.guestName).find(d => d.tripType === booking.tripType)
+      ?? open.filter(d => !d.guestName).find(d => !d.tripType)
+      // Only one open deal: it's this booking's even if the guest name was typed differently ("Smith Family")
+      ?? (open.length === 1 && typeOk(open[0]) ? open[0] : undefined)
     if (pick && !linked.has(pick.id)) {
       // An agent booking makes the deal an agent deal (agent revenue stays out of ad ROAS)
       const agent = booking.source === 'AGENT' && pick.bookingType !== 'AGENT' ? { bookingType: 'AGENT' as const } : {}
-      await db.deal.update({ where: { id: pick.id }, data: { bookingId: booking.id, customerId: p.customerId, tripType: booking.tripType, ...agent, ...(booking.yacht?.name && { productInterest: booking.yacht.name }) } })
+      await db.deal.update({
+        where: { id: pick.id },
+        data: {
+          bookingId: booking.id, customerId: p.customerId, tripType: booking.tripType, ...agent, ...(booking.yacht?.name && { productInterest: booking.yacht.name }),
+          ...(!pick.agentId && booking.agentId && { agentId: booking.agentId }),
+          ...(!pick.guestName && booking.source === 'AGENT' && { guestName: booking.customer.name }),
+        },
+      })
       linked.add(pick.id)
       continue
     }
@@ -53,6 +66,8 @@ export async function linkBookingDeals(db: PrismaClient, bookingId: string, peop
         // Booking.totalPrice is always USD (booking.currency is only how the guest is invoiced)
         amount: booking.totalPrice, currency: 'USD', channel: 'BOOKING', productInterest: booking.yacht?.name ?? null,
         enquiryChannel, bookingType, ...(await amountUsdFields(db, booking.totalPrice, 'USD')),
+        agentId: booking.agentId,
+        guestName: booking.source === 'AGENT' ? booking.customer.name : null,
       },
       select: { id: true },
     })
@@ -102,6 +117,8 @@ export async function dealCandidatesForBooking(db: PrismaClient, p: DealMatchInp
   const phones = new Set<string>()
   const addEmail = (e: string | null | undefined) => { const v = e?.trim().toLowerCase(); if (v) emails.add(v) }
   const addPhone = (ph: string | null | undefined, international = false) => { const v = toE164(ph, { international }); if (v) phones.add(v) }
+  // The booked guests' names — matched against an agent deal's Deal.guestName
+  const guestNames: string[] = []
 
   if (p.agentId) {
     const agent = await db.agent.findUnique({ where: { id: p.agentId }, select: { email: true, whatsapp: true, contacts: { select: { id: true, email: true, whatsapp: true } } } })
@@ -110,8 +127,8 @@ export async function dealCandidatesForBooking(db: PrismaClient, p: DealMatchInp
   }
   const customerIds = (p.customerIds ?? []).filter(Boolean)
   if (customerIds.length) {
-    const customers = await db.customer.findMany({ where: { id: { in: customerIds } }, select: { email: true, phoneE164: true } })
-    for (const c of customers) { addEmail(c.email); if (c.phoneE164) phones.add(c.phoneE164) }
+    const customers = await db.customer.findMany({ where: { id: { in: customerIds } }, select: { email: true, phoneE164: true, name: true } })
+    for (const c of customers) { addEmail(c.email); if (c.phoneE164) phones.add(c.phoneE164); guestNames.push(c.name) }
   }
 
   const who: Prisma.DealWhereInput[] = []
@@ -126,7 +143,7 @@ export async function dealCandidatesForBooking(db: PrismaClient, p: DealMatchInp
       ...(p.excludeDealIds?.length && { id: { notIn: p.excludeDealIds } }),
     },
     select: {
-      id: true, stage: true, tripType: true, travelStartDate: true, guestCount: true, createdAt: true,
+      id: true, stage: true, tripType: true, travelStartDate: true, guestCount: true, createdAt: true, guestName: true,
       owner: { select: { id: true, name: true } }, lead: { select: { name: true } }, customer: { select: { name: true } },
     },
     orderBy: { createdAt: 'desc' },
@@ -153,10 +170,15 @@ export async function dealCandidatesForBooking(db: PrismaClient, p: DealMatchInp
     if (paxKnown && paxOk) { score += 2; reasons.push('same pax') }
     if (paxKnown && !paxOk) score -= 1
     if (p.salespersonId && d.owner?.id === p.salespersonId) { score += 1; reasons.push('same sales') }
+    // An agent deal names its guest: the same guest is the strongest sign, another guest rules out auto-linking
+    const guestMatch = !!d.guestName && guestNames.some(n => sameGuestName(n, d.guestName))
+    const otherGuest = !!d.guestName && guestNames.length > 0 && !guestMatch
+    if (guestMatch) { score += 4; reasons.push('same guest') }
+    if (otherGuest) score -= 2
     out.push({
-      id: d.id, name: d.lead?.name ?? d.customer?.name ?? '—', stage: d.stage, tripType: d.tripType,
+      id: d.id, name: d.guestName ? `${d.guestName} (via ${d.lead?.name ?? d.customer?.name ?? '—'})` : d.lead?.name ?? d.customer?.name ?? '—', stage: d.stage, tripType: d.tripType,
       travelStartDate: d.travelStartDate, guestCount: d.guestCount, owner: d.owner,
-      strong: dateOk && paxOk, score, reasons,
+      strong: (dateOk && paxOk && !otherGuest) || (guestMatch && (dateOk || !d.travelStartDate)), score, reasons,
     })
   }
   return out.sort((a, b) => b.score - a.score)
@@ -181,8 +203,8 @@ export type AttachResult = { ok: true } | { ok: false; status: number; error: st
  */
 export async function attachDealToBooking(db: PrismaClient, dealId: string, bookingId: string, userId: string | null): Promise<AttachResult> {
   const [deal, booking] = await Promise.all([
-    db.deal.findFirst({ where: { id: dealId, deletedAt: null }, select: { id: true, stage: true, bookingId: true, bookingType: true, leadId: true } }),
-    db.booking.findUnique({ where: { id: bookingId }, select: { id: true, status: true, customerId: true, tripType: true, source: true, startDate: true, endDate: true, guestCount: true, yacht: { select: { name: true } } } }),
+    db.deal.findFirst({ where: { id: dealId, deletedAt: null }, select: { id: true, stage: true, bookingId: true, bookingType: true, leadId: true, guestName: true, agentId: true } }),
+    db.booking.findUnique({ where: { id: bookingId }, select: { id: true, status: true, customerId: true, tripType: true, source: true, startDate: true, endDate: true, guestCount: true, agentId: true, customer: { select: { name: true } }, yacht: { select: { name: true } } } }),
   ])
   if (!deal) return { ok: false, status: 404, error: 'Deal not found' }
   if (!booking) return { ok: false, status: 404, error: 'Booking not found' }
@@ -197,6 +219,8 @@ export async function attachDealToBooking(db: PrismaClient, dealId: string, book
       travelStartDate: booking.startDate, travelEndDate: booking.endDate, guestCount: booking.guestCount,
       ...(booking.source === 'AGENT' && deal.bookingType !== 'AGENT' && { bookingType: 'AGENT' as const }),
       ...(booking.yacht?.name && { productInterest: booking.yacht.name }),
+      ...(!deal.agentId && booking.agentId && { agentId: booking.agentId }),
+      ...(!deal.guestName && booking.source === 'AGENT' && { guestName: booking.customer.name }),
     },
   })
   // The lead's booking history shows it too (the lead itself stays — it's the enquirer, e.g. the agent)

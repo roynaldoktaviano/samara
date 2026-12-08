@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { parseTodoInput, attachmentsOf, deleteTodoFiles, restrictToProgress, referencedAssignees, notifyNewAssignees, notifyTaskCompleted, logEstimationChanges, applyRecurrenceSchedule } from '@/lib/todo'
+import { parseTodoInput, attachmentsOf, deleteTodoFiles, restrictToProgress, referencedAssignees, notifyNewAssignees, notifyTaskCompleted, logEstimationChanges, applyRecurrenceSchedule, followDueDay } from '@/lib/todo'
+import { withDealName, MY_WORKS_INCLUDE } from '@/lib/deal-task'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
 // The owner can change anything; an assignee (on the task or one of its sub tasks) can only
@@ -25,6 +26,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const body = isOwner ? raw : restrictToProgress(raw, existing, me)
   const parsed = parseTodoInput(body, me, existing)
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
+  followDueDay(parsed.data, existing)
   // restrictToProgress already limits sub task edits to done ticks; keep the stored assignees.
   if (!isOwner && 'subtasks' in parsed.data) parsed.data.subAssigneeIds = existing.subAssigneeIds
 
@@ -51,7 +53,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const todo = await db.todo.update({
     where: { id }, data: parsed.data,
     // Same shape as GET — the board shows who a task assigned to me is from.
-    include: { user: { select: { id: true, name: true, email: true } } },
+    include: MY_WORKS_INCLUDE,
   })
   if (isOwner && 'attachments' in parsed.data) {
     const kept = new Set(attachmentsOf(todo.attachments).map(a => a.url))
@@ -68,7 +70,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (todo.assigneeIds.length || todo.subAssigneeIds.length || existing.assigneeIds.length || existing.subAssigneeIds.length) {
     emitTenantEvent(session.user.tenantId, 'my-works')
   }
-  return NextResponse.json({ todo })
+  return NextResponse.json({ todo: withDealName(todo) })
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

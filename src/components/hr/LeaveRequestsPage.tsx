@@ -11,9 +11,10 @@ import { Label } from '@/components/ui/label'
 import { formatDate, formatDateRange } from '@/lib/format'
 import { FreelanceRecommendationsField, type FreelanceRecommendation } from './FreelanceRecommendationsField'
 import { MultiFilePicker } from '@/components/ui/file-preview'
+import { countLeaveDays, holidaySetFor, type LeaveHolidayLite } from '@/lib/hr/leave-days'
 import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
 
-interface EmployeeLite { id: string; fullName: string; employeeNumber: string; leaveBalance: number | null; employmentStatus: string | null; isCrew: boolean }
+interface EmployeeLite { id: string; fullName: string; employeeNumber: string; leaveBalance: number | null; employmentStatus: string | null; isCrew: boolean; locationId?: string | null }
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
 interface LeaveRequest {
   id: string
@@ -118,6 +119,7 @@ function EmployeeCombobox({ id, value, options, onChange }: {
 export default function LeaveRequestsPage() {
   const [requests, setRequests] = useState<LeaveRequest[]>([])
   const [employees, setEmployees] = useState<EmployeeLite[]>([])
+  const [holidays, setHolidays] = useState<LeaveHolidayLite[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<'All' | 'PENDING' | 'APPROVED' | 'REJECTED'>('All')
 
@@ -140,7 +142,8 @@ export default function LeaveRequestsPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [rRes, eRes] = await Promise.all([fetch('/api/hr/leave-requests'), fetch('/api/hr/employees')])
+    const [rRes, eRes, hRes] = await Promise.all([fetch('/api/hr/leave-requests'), fetch('/api/hr/employees'), fetch('/api/hr/leave-requests/holidays')])
+    if (hRes.ok) setHolidays(await hRes.json())
     const list: LeaveRequest[] = rRes.ok ? await rRes.json() : []
     setRequests(list)
     // Freelance staff aren't on the leave-accrual system — same rule the API enforces
@@ -154,19 +157,14 @@ export default function LeaveRequestsPage() {
   useEffect(() => { load() }, [load])
 
   const selectedEmployee = employees.find(e => e.id === form.employeeId)
-  // Mirrors countLeaveDays on the server: crew count every calendar day (they work
-  // weekends too), everyone else skips Sat/Sun since those were never working days.
+  // Same countLeaveDays the server uses: crew count every calendar day (they work
+  // weekends too), everyone else skips Sat/Sun and National Holidays (set by HR) for
+  // their work location, since those were never working days.
   const days = form.startDate && form.endDate ? (() => {
     const start = new Date(form.startDate)
     const end = new Date(form.endDate)
     if (end < start) return 0
-    if (selectedEmployee?.isCrew) return Math.round((end.getTime() - start.getTime()) / 86400000) + 1
-    let count = 0
-    for (const d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-      const dow = d.getUTCDay()
-      if (dow !== 0 && dow !== 6) count++
-    }
-    return count
+    return countLeaveDays(start, end, !!selectedEmployee?.isCrew, holidaySetFor(holidays, selectedEmployee?.locationId))
   })() : 0
   const overBalance = form.type === 'LEAVE' && selectedEmployee?.leaveBalance != null && days > selectedEmployee.leaveBalance
 

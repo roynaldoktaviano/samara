@@ -19,19 +19,23 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const role = chatRole((session.user as { role?: string }).role)
   try {
     const { id } = await params
-    const { stage, lostReason, lostNote, paymentStatus, amount, currency, tripType, enquiryChannel, bookingType } = await request.json()
+    const { stage, lostReason, lostNote, paymentStatus, amount, currency, tripType, enquiryChannel, bookingType, guestName, dealId } = await request.json()
     if (!isLeadStage(stage)) return NextResponse.json({ error: 'Invalid stage' }, { status: 400 })
 
     const lead = await db.lead.findFirst({ where: { id, ...leadOwnerScope(role, session.user.id) }, select: { id: true, name: true, stage: true, tripType: true } })
     if (!lead) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-    let deal = await primaryDealOfLead(db, id)
+    // `dealId`: the deal picked in the chat panel (an agent's lead can hold one open deal per guest)
+    let deal = typeof dealId === 'string' && dealId
+      ? await db.deal.findFirst({ where: { id: dealId, leadId: id, deletedAt: null }, select: { id: true, stage: true } })
+      : await primaryDealOfLead(db, id)
+    if (!deal && typeof dealId === 'string' && dealId) return NextResponse.json({ error: 'Deal not found' }, { status: 404 })
     if (!deal) {
       const made = await runDealMakerLocked(db, { leadId: id, brand: 'SAMARA', tripType: lead.tripType, channel: 'MANUAL', enquiry: false, actingUserId: session.user.id })
       deal = { id: made.dealId, stage: 'NEW' }
     }
     const from = deal.stage
-    const r = await changeDealStage(db, { dealId: deal.id, stage, lostReason, lostNote, paymentStatus, amount, currency, tripType, enquiryChannel, bookingType, user: { id: session.user.id, name: session.user.name, role } })
+    const r = await changeDealStage(db, { dealId: deal.id, stage, lostReason, lostNote, paymentStatus, amount, currency, tripType, enquiryChannel, bookingType, guestName, user: { id: session.user.id, name: session.user.name, role } })
     if (!r.ok) return NextResponse.json({ error: r.error, missing: r.missing }, { status: r.status })
 
     logActivity({

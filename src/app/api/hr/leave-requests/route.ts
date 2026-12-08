@@ -7,7 +7,7 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { matchEmployeesToYachts, TRIP_BOOKING_STATUSES } from '@/lib/payroll'
-import { sanitizeFreelanceRecommendations, countLeaveDays, resolveLeaveWaitingOn, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, parseLeaveType, usesLeaveBalance, sanitizeLeaveAttachments } from '@/lib/leave-request'
+import { sanitizeFreelanceRecommendations, countLeaveDays, loadLeaveHolidayDates, resolveLeaveWaitingOn, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, parseLeaveType, usesLeaveBalance, sanitizeLeaveAttachments } from '@/lib/leave-request'
 
 const ALLOWED = ['OWNER', 'HR']
 
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
 
   const employee = await db.employee.findUnique({
     where: { id: employeeId },
-    select: { id: true, fullName: true, leaveBalance: true, userId: true, user: { select: { role: true } }, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } }, employmentStatus: true },
+    select: { id: true, fullName: true, leaveBalance: true, userId: true, locationId: true, user: { select: { role: true } }, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } }, employmentStatus: true },
   })
   if (!employee) return NextResponse.json({ error: 'Employee not found' }, { status: 404 })
 
@@ -109,7 +109,8 @@ export async function POST(req: NextRequest) {
   const routing = await resolveLeaveRouting(db, employee, yachts)
   const yachtId = routing.yachtId
 
-  const days = countLeaveDays(start, end, !!yachtId)
+  const holidayDates = await loadLeaveHolidayDates(db, start, end, employee.locationId, !!yachtId)
+  const days = countLeaveDays(start, end, !!yachtId, holidayDates)
 
   // Block over-requesting past what's left — leaveBalance can be null (no policy tracked
   // for this employee yet), in which case there's nothing to cap against. WFH / sick leave never

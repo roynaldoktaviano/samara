@@ -47,6 +47,7 @@ import { inactiveSalesUserIds, unavailableSalesUsers } from './sales-availabilit
 import { BOOKING_STAGES, CONVERSATION_STAGES } from './lead-pipeline'
 import { yachtFromFreshsales } from './deal-product-interest'
 import { formatDealName } from './deal-name'
+import { guestFromFreshsalesName } from './deal-guest-name'
 import { sendPushToUser } from './push'
 import { leadLink, leadPushUrl } from './chat-link'
 import { notifyNewLead } from './lead-notify'
@@ -169,10 +170,11 @@ const DEAL_SELECT = {
   id: true, freshsalesDealId: true, orderId: true, leadId: true, customerId: true, brand: true, tripType: true, productInterest: true, stage: true, stageUpdatedAt: true,
   lostReason: true, lostNote: true, amount: true, currency: true, travelStartDate: true, travelEndDate: true, guestCount: true,
   ownerId: true, createdAt: true, deletedAt: true, channel: true, paymentStatus: true, neverUpload: true, bookingId: true,
-  bookingType: true, enquiryChannel: true, enquiryTripType: true, amountUsd: true, fxRate: true,
+  bookingType: true, enquiryChannel: true, enquiryTripType: true, amountUsd: true, fxRate: true, guestName: true,
 } satisfies Prisma.DealSelect
-// Marketing classification is only filled in where the ERP deal has none — sales may have set it.
-const FILL_ONLY_DEAL_FIELDS = new Set(['bookingType', 'enquiryChannel', 'enquiryTripType'])
+// Marketing classification (and an agent deal's guest) is only filled in where the ERP deal has
+// none — sales may have set it.
+const FILL_ONLY_DEAL_FIELDS = new Set(['bookingType', 'enquiryChannel', 'enquiryTripType', 'guestName'])
 type DealRow = Prisma.DealGetPayload<{ select: typeof DEAL_SELECT }>
 type DealWant = Partial<Omit<DealRow, 'id'>>
 // Trip facts of a deal on an ERP booking — the booking owns them, Freshsales doesn't overwrite.
@@ -620,6 +622,11 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     want.bookingType = cls.bookingType
     if (cls.enquiryChannel) want.enquiryChannel = cls.enquiryChannel
     if (cls.enquiryTripType) want.enquiryTripType = cls.enquiryTripType
+    // Agent deal: the guest sales typed in the deal name ("S1-A: Hannah Jayne (3 pax) …") names it
+    if (cls.bookingType === 'AGENT') {
+      const guest = guestFromFreshsalesName(d.name)
+      if (guest) want.guestName = guest
+    }
     const pay = name('DEAL_PAYMENT_STATUS', d.paymentStatusFsId)
     const payWanted = (pay && PAYMENT_MAP[pay.toLowerCase()]) || STAGE_PAYMENT[sn.toLowerCase()]
     if (payWanted) want.paymentStatus = payWanted
@@ -836,7 +843,7 @@ async function notifyOwnerHandoffs(db: PrismaClient, handoffs: { dealId: string;
   const deals = await retryDb(db, () => db.deal.findMany({
     where: { id: { in: live.map(h => h.dealId) } },
     select: {
-      id: true, leadId: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true,
+      id: true, leadId: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true, guestName: true,
       lead: { select: { name: true } }, customer: { select: { name: true } },
       notes: { where: { kind: 'ENQUIRY' }, orderBy: { createdAt: 'desc' }, take: 1, select: { body: true } },
     },
@@ -849,7 +856,7 @@ async function notifyOwnerHandoffs(db: PrismaClient, handoffs: { dealId: string;
     if (!d) continue
     const label = formatDealName({
       tripType: d.tripType, yacht: d.productInterest, startDate: d.travelStartDate, endDate: d.travelEndDate,
-      guestName: d.lead?.name ?? d.customer?.name,
+      guestName: d.guestName ?? d.lead?.name ?? d.customer?.name,
     })
     const title = `New enquiry: ${label}`.slice(0, 300)
     const enquiry = d.notes[0]?.body.replace(/^New enquiry via /, 'via ') ?? null

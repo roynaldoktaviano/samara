@@ -32,7 +32,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const body = await request.json().catch(() => ({})) as {
       channel?: string; conversationId?: string; brand?: string
-      trip?: { tripType?: string; productInterest?: string; destinationId?: string; travelStartDate?: string; travelEndDate?: string; guestCount?: string | number }
+      trip?: { tripType?: string; productInterest?: string; destinationId?: string; travelStartDate?: string; travelEndDate?: string; guestCount?: string | number; guestName?: string; agentBooking?: boolean }
     }
     let brand: WhatsappBrand = (WHATSAPP_BRANDS as readonly string[]).includes(body.brand ?? '') ? body.brand as WhatsappBrand : 'SAMARA'
     let channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'EMAIL' | 'MANUAL' = 'MANUAL'
@@ -83,7 +83,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       })
     }
 
-    const r = await createDealFromLead(db, { leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id })
+    // "Deal for another guest": an agent enquiring for a client — the deal is that guest's, not the agent's.
+    const guestName = typeof body.trip?.guestName === 'string' ? body.trip.guestName.trim().slice(0, 200) || null : null
+    const r = await createDealFromLead(db, { leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id, guestName, agentBooking: body.trip?.agentBooking === true })
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
 
     if (r.created) {
@@ -92,7 +94,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         userName: session.user.name ?? session.user.email ?? 'Unknown',
         userRole: role,
         action: 'CREATE', entity: 'Lead', entityId: id,
-        detail: `Create deal from chat (${lead.name})`,
+        detail: `Create deal from chat (${lead.name}${guestName ? ` for guest ${guestName}` : ''})`,
       }, db).catch(() => {})
       emitTenantEvent(session.user.tenantId, 'chat')
     }

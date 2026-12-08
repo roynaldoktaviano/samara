@@ -63,6 +63,10 @@ export function bookingDealName(b: DealBooking, guestName?: string | null): stri
 
 export interface DealLead {
   name: string
+  /** Deal.customName — a name sales typed over the automatic one; wins over everything. */
+  customName?: string | null
+  /** Deal.guestName — the guest when an agent enquired for them; wins over everything else. */
+  guestName?: string | null
   tripType?: DealTripType | null
   productInterest?: string | null
   travelStartDate?: string | Date | null
@@ -73,14 +77,19 @@ export interface DealLead {
 
 // A booked lead takes its name from the booking (real yacht/dates); before that, from what
 // sales filled in on the lead (trip type, yacht interest, planned dates, destination).
+// The guest: Deal.guestName (typed by sales — an agent's client) → the booked guest → the lead.
+// A name sales typed themselves (Deal.customName) replaces all of it.
 export function leadDealName(l: DealLead): string {
-  if (l.booking) return bookingDealName(l.booking, l.booking.customer?.name ?? l.name)
+  const custom = l.customName?.trim()
+  if (custom) return custom
+  const guest = l.guestName?.trim() || null
+  if (l.booking) return bookingDealName(l.booking, guest ?? l.booking.customer?.name ?? l.name)
   return formatDealName({
     tripType: l.tripType,
     yacht: l.productInterest,
     startDate: l.travelStartDate,
     endDate: l.travelEndDate,
     destination: l.destination?.name,
-    guestName: l.name,
+    guestName: guest ?? l.name,
   })
 }

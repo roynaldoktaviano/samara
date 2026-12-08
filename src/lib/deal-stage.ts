@@ -18,6 +18,9 @@ export const TRIP_TYPE_NEEDED_MSG = (stage: LeadStage) => `Set the trip type (Pr
 export const PAYMENT_NEEDED_MSG = 'Pick the payment status (deposit paid or paid in full) to mark this deal Won.'
 export const AMOUNT_NEEDED_MSG = 'Enter the deal amount (more than 0) to mark this deal Won.'
 export const CLASSIFICATION_NEEDED_MSG = (stage: LeadStage, missing: string[]) => `Set the ${missing.join(' and ')} (Edit → Deal) before moving this deal to ${LEAD_STAGE_LABEL[stage]}.`
+export const GUEST_NAME_NEEDED_MSG = (stage: LeadStage) => `An agent deal needs the guest's name (Edit → Deal → Guest name) before moving to ${LEAD_STAGE_LABEL[stage]}.`
+export const AGENT_GUEST_NAME_MSG = 'An agent deal needs the guest\'s name — fill in Guest name.'
+const cleanGuestName = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 200) || null : null)
 export const WON_CURRENCIES = ['USD', 'IDR', 'EUR'] as const
 const isWonCurrency = (v: unknown): v is typeof WON_CURRENCIES[number] => typeof v === 'string' && (WON_CURRENCIES as readonly string[]).includes(v)
 const positiveAmount = (v: unknown) => {
@@ -41,7 +44,7 @@ export async function primaryDealOfLead(db: PrismaClient, leadId: string) {
 
 // Fields a stage move still needs — the UI asks for exactly these in one popup and resends the
 // move with them (src/components/leads/DealRequirementsDialog.tsx).
-export type DealRequirement = 'tripType' | 'enquiryChannel' | 'bookingType' | 'paymentStatus' | 'amount'
+export type DealRequirement = 'tripType' | 'enquiryChannel' | 'bookingType' | 'guestName' | 'paymentStatus' | 'amount'
 export type StageChangeResult = { ok: true } | { ok: false; status: number; error: string; missing?: DealRequirement[] }
 
 export async function changeDealStage(db: PrismaClient, p: {
@@ -57,11 +60,12 @@ export async function changeDealStage(db: PrismaClient, p: {
   tripType?: unknown
   enquiryChannel?: unknown
   bookingType?: unknown
+  guestName?: unknown
   user: { id: string; name?: string | null; role: string }
 }): Promise<StageChangeResult> {
   if (!isLeadStage(p.stage)) return { ok: false, status: 400, error: 'Invalid stage' }
   const target = p.stage as LeadStage
-  const deal = await db.deal.findFirst({ where: { id: p.dealId, deletedAt: null, ...dealAccessScope(p.user.role, p.user.id) }, select: { id: true, stage: true, tripType: true, paymentStatus: true, amount: true, currency: true, bookingType: true, enquiryChannel: true } })
+  const deal = await db.deal.findFirst({ where: { id: p.dealId, deletedAt: null, ...dealAccessScope(p.user.role, p.user.id) }, select: { id: true, stage: true, tripType: true, paymentStatus: true, amount: true, currency: true, bookingType: true, enquiryChannel: true, guestName: true } })
   if (!deal) return { ok: false, status: 404, error: 'Not found' }
   if (deal.stage === target) return { ok: false, status: 409, error: `Already in ${LEAD_STAGE_LABEL[target]}` }
   const isAdmin = roleMatches(p.user.role, ['ADMIN'])
@@ -70,6 +74,7 @@ export async function changeDealStage(db: PrismaClient, p: {
   const newTripType = p.tripType === 'PRIVATE_CHARTER' || p.tripType === 'OPEN_TRIP' ? p.tripType : null
   const newChannel = isDealEnquiryChannel(p.enquiryChannel) ? p.enquiryChannel : null
   const newBookingType = isDealBookingType(p.bookingType) ? p.bookingType : null
+  const newGuestName = cleanGuestName(p.guestName)
   // Every missing field at once, so the UI can ask for all of them in one popup.
   const missing: DealRequirement[] = []
   // Parity C3: trip type confirmed before In Active Communication (and the booking stages after it).
@@ -78,6 +83,8 @@ export async function changeDealStage(db: PrismaClient, p: {
     if (!deal.tripType && !newTripType) missing.push('tripType')
     if (!deal.enquiryChannel && !newChannel) missing.push('enquiryChannel')
     if (!deal.bookingType && !newBookingType) missing.push('bookingType')
+    // An agent's deal is named after their guest, not the agent (src/lib/deal-name.ts)
+    if ((newBookingType ?? deal.bookingType) === 'AGENT' && !deal.guestName && !newGuestName) missing.push('guestName')
   }
   // Parity C3: Won (= deposit received) needs the payment status
   const payment = isDealPaymentStatus(p.paymentStatus) ? p.paymentStatus : deal.paymentStatus
@@ -90,6 +97,7 @@ export async function changeDealStage(db: PrismaClient, p: {
     const error = missing.includes('tripType') ? TRIP_TYPE_NEEDED_MSG(target)
       : missing.includes('enquiryChannel') || missing.includes('bookingType')
         ? CLASSIFICATION_NEEDED_MSG(target, [missing.includes('enquiryChannel') && 'enquiry channel', missing.includes('bookingType') && 'booking type'].filter((x): x is string => !!x))
+        : missing.includes('guestName') ? GUEST_NAME_NEEDED_MSG(target)
         : missing.includes('paymentStatus') ? PAYMENT_NEEDED_MSG : AMOUNT_NEEDED_MSG
     return { ok: false, status: 400, error, missing }
   }
@@ -104,6 +112,7 @@ export async function changeDealStage(db: PrismaClient, p: {
         ...(newTripType && newTripType !== deal.tripType ? { tripType: newTripType } : {}),
         ...(newChannel && newChannel !== deal.enquiryChannel ? { enquiryChannel: newChannel } : {}),
         ...(newBookingType && newBookingType !== deal.bookingType ? { bookingType: newBookingType } : {}),
+        ...(newGuestName && newGuestName !== deal.guestName ? { guestName: newGuestName } : {}),
         ...(target === 'CLOSED_LOST' ? { lostReason: p.lostReason as LeadLostReason, lostNote: note } : { lostReason: null, lostNote: null }),
         ...(target === 'CLOSED_WON' && isDealPaymentStatus(p.paymentStatus) ? { paymentStatus: p.paymentStatus } : {}),
         ...(newAmount !== null ? { amount: newAmount, currency: newCurrency ?? deal.currency ?? 'USD', ...(await amountUsdFields(tx, newAmount, newCurrency ?? deal.currency ?? 'USD')) } : {}),
@@ -122,10 +131,10 @@ export async function changeDealStage(db: PrismaClient, p: {
 /** Trip fields of a deal edited by hand; refused on a Won / Lost deal unless ADMIN (or nothing changes). */
 export async function updateDealFields(db: PrismaClient, p: {
   dealId: string
-  data: { tripType?: 'PRIVATE_CHARTER' | 'OPEN_TRIP' | null; productInterest?: string | null; amount?: number | null; currency?: string | null; travelStartDate?: Date | null; travelEndDate?: Date | null; guestCount?: number | null; isTest?: boolean; bookingType?: DealBookingType | null; enquiryChannel?: DealEnquiryChannel | null }
+  data: { tripType?: 'PRIVATE_CHARTER' | 'OPEN_TRIP' | null; productInterest?: string | null; amount?: number | null; currency?: string | null; travelStartDate?: Date | null; travelEndDate?: Date | null; guestCount?: number | null; isTest?: boolean; bookingType?: DealBookingType | null; enquiryChannel?: DealEnquiryChannel | null; guestName?: string | null }
   role: string
 }): Promise<StageChangeResult> {
-  const deal = await db.deal.findUnique({ where: { id: p.dealId }, select: { stage: true, stageUpdatedAt: true, leadId: true, tripType: true, productInterest: true, amount: true, currency: true, travelStartDate: true, travelEndDate: true, guestCount: true, isTest: true, bookingType: true, enquiryChannel: true } })
+  const deal = await db.deal.findUnique({ where: { id: p.dealId }, select: { stage: true, stageUpdatedAt: true, leadId: true, tripType: true, productInterest: true, amount: true, currency: true, travelStartDate: true, travelEndDate: true, guestCount: true, isTest: true, bookingType: true, enquiryChannel: true, guestName: true } })
   if (!deal) return { ok: false, status: 404, error: 'Not found' }
   // Test flag (reports / ad uploads leave the deal out) — admin only, allowed on closed deals too
   if (p.data.isTest !== undefined && p.data.isTest !== deal.isTest) {
@@ -133,6 +142,7 @@ export async function updateDealFields(db: PrismaClient, p: {
     await db.deal.update({ where: { id: p.dealId }, data: { isTest: p.data.isTest } })
   }
   const { isTest: _isTest, ...fields } = p.data
+  if (fields.guestName !== undefined) fields.guestName = cleanGuestName(fields.guestName)
   p = { ...p, data: fields }
   if (deal.stage === 'CLOSED_WON' && p.data.amount !== undefined && (p.data.amount ?? null) !== (deal.amount ?? null) && !(p.data.amount && p.data.amount > 0)) {
     return { ok: false, status: 400, error: 'A Won deal needs an amount above 0.' }
@@ -149,6 +159,13 @@ export async function updateDealFields(db: PrismaClient, p: {
   }
   if (!Object.keys(changed).length) return { ok: true }
   if (isClosedDealStage(deal.stage) && !roleMatches(p.role, ['ADMIN'])) return { ok: false, status: 409, error: CLOSED_READ_ONLY_MSG }
+  // Made (or kept) an agent deal → it must say whose trip it is. Checked only when one of the two
+  // changes, so an older agent deal without a guest name doesn't block an unrelated save.
+  if ('bookingType' in changed || 'guestName' in changed) {
+    const type = 'bookingType' in changed ? changed.bookingType : deal.bookingType
+    const guest = 'guestName' in changed ? changed.guestName : deal.guestName
+    if (type === 'AGENT' && !guest) return { ok: false, status: 400, error: AGENT_GUEST_NAME_MSG }
+  }
   if ('amount' in changed || 'currency' in changed) {
     const amount = 'amount' in changed ? (changed.amount as number | null) : deal.amount
     const currency = 'currency' in changed ? (changed.currency as string | null) : deal.currency

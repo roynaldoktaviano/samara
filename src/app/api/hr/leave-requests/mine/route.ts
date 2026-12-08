@@ -6,7 +6,7 @@ import { getDb } from '@/lib/get-db'
 
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { matchEmployeesToYachts, TRIP_BOOKING_STATUSES } from '@/lib/payroll'
-import { sanitizeFreelanceRecommendations, countLeaveDays, resolveLeaveWaitingOn, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, parseLeaveType, usesLeaveBalance, sanitizeLeaveAttachments } from '@/lib/leave-request'
+import { sanitizeFreelanceRecommendations, countLeaveDays, loadLeaveHolidayDates, resolveLeaveWaitingOn, resolveLeaveRouting, leaveRoutingFlags, notifyLeaveSubmitted, parseLeaveType, usesLeaveBalance, sanitizeLeaveAttachments } from '@/lib/leave-request'
 
 // Who a leave request falls back to notifying when the requester's Employee record has
 // no manager (or no manager with a login) — same list HR/Admin already see the full
@@ -22,7 +22,7 @@ export async function GET() {
 
   const employee = await db.employee.findUnique({
     where: { userId: session.user.id },
-    select: { id: true, fullName: true, leaveBalance: true, leaveEntitlementPolicy: true, employmentStatus: true, location: { select: { name: true } }, manager: { select: { fullName: true } } },
+    select: { id: true, fullName: true, leaveBalance: true, leaveEntitlementPolicy: true, employmentStatus: true, locationId: true, location: { select: { name: true } }, manager: { select: { fullName: true } } },
   })
   if (!employee) return NextResponse.json({ linked: false, employee: null, requests: [] })
 
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest) {
 
   const employee = await db.employee.findUnique({
     where: { userId: session.user.id },
-    select: { id: true, fullName: true, leaveBalance: true, userId: true, user: { select: { role: true } }, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } }, employmentStatus: true },
+    select: { id: true, fullName: true, leaveBalance: true, userId: true, locationId: true, user: { select: { role: true } }, managerId: true, manager: { select: { userId: true } }, location: { select: { name: true } }, employmentStatus: true },
   })
   if (!employee) return NextResponse.json({ error: "Your account isn't linked to an HR employee profile yet. Ask an Admin to link it under Team." }, { status: 400 })
 
@@ -107,7 +107,8 @@ export async function POST(req: NextRequest) {
   const routing = await resolveLeaveRouting(db, employee, yachts)
   const yachtId = routing.yachtId
 
-  const days = countLeaveDays(start, end, !!yachtId)
+  const holidayDates = await loadLeaveHolidayDates(db, start, end, employee.locationId, !!yachtId)
+  const days = countLeaveDays(start, end, !!yachtId, holidayDates)
 
   // Block over-requesting past what's left — leaveBalance can be null (no policy tracked
   // for this employee yet), in which case there's nothing to cap against. WFH / sick leave never
