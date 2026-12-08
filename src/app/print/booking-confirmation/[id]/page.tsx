@@ -158,7 +158,6 @@ export default function BookingConfirmationLetterPage() {
 
   const detailRows: [string, string][] = [
     ['Guest Name', booking.customer.name],
-    ...(booking.agent?.name ? [['Booking Agent', booking.agent.name] as [string, string]] : []),
     ['Vessel', vesselName],
     ['Destination', destination],
     ['Travel Dates', `${fmtDate(booking.startDate)} – ${fmtDate(booking.endDate)}`],

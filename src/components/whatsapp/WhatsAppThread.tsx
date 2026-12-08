@@ -26,7 +26,7 @@ import { useWhatsappTemplates, templateKey } from '@/components/whatsapp/useWhat
 import { WHATSAPP_CHAT_CATEGORIES, WHATSAPP_CHAT_CATEGORY_LABEL, isNoLeadChatCategory, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { chatOnScreen, useChatPresence } from '@/lib/use-chat-presence'
-import { useMessageJump, flashRowClass } from '@/components/chat/useMessageJump'
+import { useMessageJump, flashRowClass, flashBubbleClass } from '@/components/chat/useMessageJump'
 
 const ACCENT = '#25D366' // WhatsApp green — this module only
 
@@ -745,7 +745,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
                         <Reply className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    <div className={`${m.mediaUrl && isVisualMedia(m.mediaType) ? 'w-[min(85%,320px)]' : 'max-w-[85%] md:max-w-[70%]'} relative min-w-0 [overflow-wrap:anywhere] rounded-lg px-3 py-2 shadow-sm text-sm ${m.reactionIn ? 'mb-3.5' : ''} ${m.direction === 'OUT' ? 'text-white' : 'bg-card text-foreground'} ${isPending && !failed ? 'opacity-80' : ''}`}
+                    <div className={`${m.mediaUrl && isVisualMedia(m.mediaType) ? 'w-[min(85%,320px)]' : 'max-w-[85%] md:max-w-[70%]'} relative min-w-0 [overflow-wrap:anywhere] rounded-lg px-3 py-2 shadow-sm text-sm ${m.reactionIn ? 'mb-3.5' : ''} ${flashBubbleClass(highlightId === m.id)} ${m.direction === 'OUT' ? 'text-white' : 'bg-card text-foreground'} ${isPending && !failed ? 'opacity-80' : ''}`}
                       style={m.direction === 'OUT' ? { backgroundColor: '#005c4b' } : undefined}>
                       {/* The customer's reaction sits on the bubble's lower edge, like WhatsApp. */}
                       {m.reactionIn && (

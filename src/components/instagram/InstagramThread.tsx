@@ -19,7 +19,7 @@ import ChatLeadSection, { CHAT_LEAD_PANEL_KEY as PANEL_PREF_KEY } from '@/compon
 import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { useChatPresence } from '@/lib/use-chat-presence'
-import { useMessageJump, flashRowClass } from '@/components/chat/useMessageJump'
+import { useMessageJump, flashRowClass, flashBubbleClass } from '@/components/chat/useMessageJump'
 
 const IG_BLUE = '#3897F0'
 const MESSENGER_BLUE = '#0866FF'
@@ -412,7 +412,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
               </button>
             )}
             <div className={`max-w-[65%] flex flex-col ${m.direction === 'OUT' ? 'items-end' : 'items-start'}`}>
-            <div className={`rounded-3xl px-4 py-2 text-sm ${m.direction === 'OUT' ? 'text-white' : 'bg-muted text-foreground'} ${failed ? 'opacity-60' : m.status === 'PENDING' ? 'opacity-75' : ''}`}
+            <div className={`rounded-3xl px-4 py-2 text-sm ${flashBubbleClass(highlightId === m.id)} ${m.direction === 'OUT' ? 'text-white' : 'bg-muted text-foreground'} ${failed ? 'opacity-60' : m.status === 'PENDING' ? 'opacity-75' : ''}`}
               style={m.direction === 'OUT' ? { backgroundColor: accent } : undefined}>
               {m.replyTo && (
                 <button type="button" title="Go to the original message"
