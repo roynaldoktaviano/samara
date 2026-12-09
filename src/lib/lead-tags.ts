@@ -23,7 +23,10 @@ export const LEAD_TAG_LABEL: Record<LeadTag, string> = { FORM_LEAD: 'Form Lead' 
 export const NEWSLETTER_FORM_IDS_KEY = 'newsletter_form_ids'
 export const LEAD_MAGNET_FORM_IDS_KEY = 'lead_magnet_form_ids'
 // The samaraliveaboard.com newsletter form (handover §2) — was ignored, now becomes a subscriber.
-export const DEFAULT_NEWSLETTER_FORM_IDS = 'samaraliveaboard.com:90693'
+// otiumyacht.com's footer Elementor "Newsletter" form (Roy, 10 Dec 2026: its sign-ups were landing as leads).
+export const DEFAULT_NEWSLETTER_FORM_IDS = 'samaraliveaboard.com:90693, otiumyacht.com:elementor:83bce15'
+// An Elementor form's own name (the plugin sends it as form_name) that marks a sign-up form.
+const NEWSLETTER_FORM_NAME_RE = /\b(newsletter|subscribe|subscription|sign[\s-]?up)\b/i
 
 function field(data: Record<string, unknown>, ...keys: string[]): string {
   for (const k of keys) {
@@ -59,6 +62,7 @@ export async function formKindOf(db: PrismaClient | Prisma.TransactionClient, da
   if (type === 'lead_magnet' || type === 'leadmagnet') return 'LEAD_MAGNET'
   if (type === 'form' || type === 'form_lead' || type === 'enquiry' || type === 'inquiry') return 'FORM'
   if (await formIdListed(db, data, NEWSLETTER_FORM_IDS_KEY, DEFAULT_NEWSLETTER_FORM_IDS)) return 'NEWSLETTER'
+  if (NEWSLETTER_FORM_NAME_RE.test(field(data, 'form_name', 'form-name'))) return 'NEWSLETTER'
   if (field(data, 'lead_magnet')) return 'LEAD_MAGNET'
   if (await formIdListed(db, data, LEAD_MAGNET_FORM_IDS_KEY)) return 'LEAD_MAGNET'
   return 'FORM'
