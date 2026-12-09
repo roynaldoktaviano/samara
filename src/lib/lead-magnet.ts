@@ -106,11 +106,22 @@ export async function sendBrandEmail(tenantId: string, p: { to: string; subject:
       ...(replyTo ? { replyTo } : {}),
       ...(p.attachmentUrl ? { attachments: [{ path: p.attachmentUrl, filename: filename! }] } : {}),
     })
-    if (error || !data) return { ok: false, error: error?.message ?? 'Send failed' }
+    if (error || !data) return { ok: false, error: explainResendError(error?.message ?? 'Send failed', from) }
     return { ok: true, id: data.id }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Failed to reach Resend' }
   }
+}
+
+// Resend's own wording, plus what to do about it — shown in the toast and the Sent log.
+function explainResendError(message: string, from: string): string {
+  const m = message.toLowerCase()
+  const domain = from.match(/@([^>\s]+)/)?.[1]
+  if (m.includes('not verified') || m.includes('domain'))
+    return `${message} — add and verify ${domain ?? 'the sender domain'} in Resend (resend.com/domains), or clear the From email to use the shared Chat › Email sender.`
+  if (m.includes('api key')) return `${message} — the tenant's Resend API key is wrong or missing (Super Admin › tenant secrets).`
+  if (m.includes('attachment') || m.includes('fetch')) return `${message} — Resend could not download the PDF; check the file opens from its link.`
+  return message
 }
 
 export interface LeadMagnetRequest {
