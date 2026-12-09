@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { X, Ship } from 'lucide-react'
+import { X, Ship, Eye, EyeOff } from 'lucide-react'
 import { RupiahInput } from '@/components/ui/rupiah-input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,6 +9,9 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 import { formatDateRange } from '@/lib/format'
+import { MultiFilePicker } from '@/components/ui/file-preview'
+import { uploadPrivateFile } from '@/lib/private-files-client'
+import { usePasswordGate } from '@/components/ui/password-gate'
 
 interface BookingLite {
   id: string; bookingCode: string; destination: string | null; startDate: string; endDate: string
@@ -16,7 +19,7 @@ interface BookingLite {
 }
 interface YachtLite { id: string; name: string }
 interface EmployeeLite { id: string; fullName: string; employmentStatus: string | null; isActive: boolean }
-export interface FreelanceEmployee {
+export type FreelanceEmployee = {
   id: string
   fullName: string
   phone: string | null
@@ -26,7 +29,24 @@ export interface FreelanceEmployee {
   freelanceFeeType: string | null
   replacingEmployeeId: string | null
   tripAssignments: { booking: BookingLite }[]
-}
+} & Partial<Record<DocKey, string[]>>
+
+// Same document slots as the full Employee modal's Documents tab (same Employee columns,
+// same private-R2 upload bucket) — a freelancer's KTP/seaman book/BST/MCU etc. are still
+// needed before they can board.
+const DOC_FIELDS = [
+  ['ktpFiles', 'ID Card (KTP) / Passport'],
+  ['kkFiles', 'Family Card (KK)'],
+  ['npwpFiles', 'NPWP Card'],
+  ['photoFiles', 'Passport Photo'],
+  ['seamanBookFiles', 'Seaman Book'],
+  ['bstFiles', 'BST (Basic Safety Training)'],
+  ['medicalCheckupFiles', 'Medical Check Up'],
+  ['ijazahFiles', 'Diploma'],
+  ['certificateFiles', 'Certificates'],
+  ['contractFiles', 'Contract'],
+] as const
+type DocKey = typeof DOC_FIELDS[number][0]
 
 const FEE_TYPES = ['Per Day', 'Per Month']
 
@@ -42,9 +62,9 @@ const fmtTrip = (b: BookingLite) => {
   return `${b.bookingCode}${b.yacht ? ` · ${b.yacht.name}` : ''} · ${dates}`
 }
 
-// A deliberately lighter form than the full Add/Edit Employee modal (no bank account,
-// salary band, or document tabs — none of that applies to a one-off freelance
-// engagement) — see the "Add Freelance" button next to "Add Employee" in
+// A deliberately lighter form than the full Add/Edit Employee modal (no bank account or
+// salary band — none of that applies to a one-off freelance engagement; documents do,
+// see the Documents tab) — see the "Add Freelance" button next to "Add Employee" in
 // EmployeesPage.tsx. Still creates/updates a real Employee row (employmentStatus:
 // 'Freelance'), just through a narrower set of fields.
 export default function AddFreelanceModal({ editing, employees, onClose, onSaved }: {
@@ -74,6 +94,14 @@ export default function AddFreelanceModal({ editing, employees, onClose, onSaved
   const [replacingOpen, setReplacingOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [tab, setTab] = useState<'details' | 'documents'>('details')
+  const [docs, setDocs] = useState<Record<DocKey, string[]>>(() =>
+    Object.fromEntries(DOC_FIELDS.map(([k]) => [k, editing?.[k] ?? []])) as Record<DocKey, string[]>)
+  const privateGate = usePasswordGate()
+  // Document upload batches still in flight (HR docs go straight to private R2 on pick).
+  const [docUploads, setDocUploads] = useState(0)
+  const trackDocUpload = useCallback((up: boolean) => setDocUploads(n => Math.max(0, n + (up ? 1 : -1))), [])
+  const uploadDoc = useCallback((file: File) => uploadPrivateFile(file, 'hr-employee'), [])
 
   const searchTrips = useCallback(async (q: string, yachtId: string, date: string) => {
     const params = new URLSearchParams()
@@ -110,7 +138,8 @@ export default function AddFreelanceModal({ editing, employees, onClose, onSaved
   const clearReplacing = () => { setReplacingEmployeeId(''); setReplacingSearch('') }
 
   async function save() {
-    if (!fullName.trim()) { setError('Full name is required'); return }
+    if (!fullName.trim()) { setError('Full name is required'); setTab('details'); return }
+    if (docUploads > 0) { setError('Please wait until the documents finish uploading'); return }
     setSaving(true); setError('')
     const body = {
       fullName: fullName.trim(),
@@ -122,13 +151,21 @@ export default function AddFreelanceModal({ editing, employees, onClose, onSaved
       freelanceFeeType: fee ? feeType : null,
       replacingEmployeeId: replacingEmployeeId || null,
       tripBookingIds: selectedTrips.map(t => t.id),
+      ...docs,
     }
-    const res = await fetch(editing ? `/api/hr/employees/${editing.id}` : '/api/hr/employees', {
-      method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    })
-    const data = await res.json()
-    if (!res.ok) { setError(data.error ?? 'An error occurred'); setSaving(false); return }
-    setSaving(false); onSaved()
+    try {
+      const res = await fetch(editing ? `/api/hr/employees/${editing.id}` : '/api/hr/employees', {
+        method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      // A proxy error page (413/502/504) isn't JSON — never leave the button stuck on "Saving…".
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { setError(data.error ?? `Save failed (HTTP ${res.status}) — please try again`); return }
+      onSaved()
+    } catch {
+      setError('Network error — please check your connection and try again')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -138,8 +175,46 @@ export default function AddFreelanceModal({ editing, employees, onClose, onSaved
           <Ship className="h-4 w-4 text-primary-strong" />
           <DialogTitle className="font-bold text-sm">{editing ? 'Edit Freelance' : 'Add Freelance'}</DialogTitle>
         </DialogHeader>
+        <div className="flex items-center gap-1 px-6 pt-3 border-b bg-muted/30">
+          {([
+            { value: 'details', label: 'Details' },
+            { value: 'documents', label: 'Documents' },
+          ] as const).map(t => (
+            <button key={t.value} type="button" onClick={() => setTab(t.value)}
+              className={`px-3.5 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                tab === t.value ? 'border-primary text-primary-strong' : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
         <div className="px-6 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
           {error && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{error}</p>}
+
+          {tab === 'documents' && (
+          <div className="space-y-5">
+            <div className="flex justify-end">
+              <Button type="button" variant="outline" size="sm" className="rounded-full text-muted-foreground"
+                onClick={privateGate.revealed ? privateGate.hide : privateGate.requestReveal}>
+                {privateGate.revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                {privateGate.revealed ? 'Hide' : 'Show Documents'}
+              </Button>
+            </div>
+            {!privateGate.revealed ? (
+              <div className="border-2 border-dashed rounded-xl py-12 text-center text-sm text-muted-foreground">
+                Documents are hidden. Click &quot;Show Documents&quot; and enter your password to view &amp; upload.
+              </div>
+            ) : DOC_FIELDS.map(([key, label]) => (
+              <div key={key} className="space-y-1.5" role="group" aria-labelledby={`freelance-${key}-label`}>
+                <p id={`freelance-${key}-label`} className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
+                <MultiFilePicker files={docs[key]} onChange={files => setDocs(d => ({ ...d, [key]: files }))} upload={uploadDoc} onUploadingChange={trackDocUpload} />
+              </div>
+            ))}
+            {privateGate.dialog}
+          </div>
+          )}
+
+          {tab === 'details' && (<>
 
           <div className="space-y-1.5">
             <Label htmlFor="freelance-full-name" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Full Name</Label>
@@ -261,11 +336,12 @@ export default function AddFreelanceModal({ editing, employees, onClose, onSaved
               </NativeSelect>
             </div>
           </div>
+          </>)}
         </div>
         <DialogFooter className="px-6 py-4 border-t bg-muted/50">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} loading={saving} className="font-semibold">
-            {saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Freelance'}
+          <Button onClick={save} loading={saving} disabled={docUploads > 0} className="font-semibold">
+            {saving ? 'Saving…' : docUploads > 0 ? 'Uploading…' : editing ? 'Save Changes' : 'Add Freelance'}
           </Button>
         </DialogFooter>
       </DialogContent>

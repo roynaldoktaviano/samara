@@ -337,14 +337,40 @@ export async function startNodeInstrumentation() {
     await fetch(`http://127.0.0.1:${port}/api/marketing/offline-feed/sync`, { headers: cronHeaders })
   })
 
-  // Website forms the CF7 → ERP webhook missed yesterday (src/lib/form-leak-report.ts): Freshsales
-  // contacts made by the form without an ERP form inquiry → bell + push to ADMIN / OWNER, daily
-  // 09:00 WITA. Needs the Freshsales → ERP sync (any mode) for a fresh archive; says so if it's
-  // not running. FORM_LEAK_REPORT=off disables it.
-  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_DISCONNECTED !== '1' && process.env.FORM_LEAK_REPORT !== 'off') {
+  // Website form submits the site itself refused (reCAPTCHA / spam check / validation): the plugin's
+  // browser copy (/api/webhooks/form-capture) becomes the lead when no server copy came within 3 min
+  // (src/lib/form-capture.ts) — what Freshsales' form tracker did for us before the cutover. Every
+  // minute, every tenant; FORM_CAPTURE_RESCUE=off disables it.
+  if (process.env.NODE_ENV === 'production' && process.env.FORM_CAPTURE_RESCUE !== 'off') {
+    let rescuing = false
+    const rescueTick = async () => {
+      if (rescuing) return
+      rescuing = true
+      try {
+        const { processFormCaptures } = await import('@/lib/form-capture')
+        const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { id: true, slug: true, databaseUrl: true } })
+        for (const t of tenants) {
+          await processFormCaptures(t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl), { id: t.id, slug: t.slug })
+            .catch(err => console.error(`[scheduler] form-capture rescue (${t.slug}) failed:`, err))
+        }
+      } catch (err) {
+        console.error('[scheduler] form-capture rescue failed:', err)
+      } finally {
+        rescuing = false
+      }
+    }
+    setTimeout(rescueTick, 60_000)
+    setInterval(rescueTick, 60_000)
+  }
+
+  // Daily website-form report, 09:00 WITA (src/lib/form-leak-report.ts) → bell + push to ADMIN /
+  // OWNER: forms the ERP had to save from the browser copy, sites still on the old plugin, and —
+  // while Freshsales is connected — its form contacts with no ERP form enquiry. FORM_LEAK_REPORT=off
+  // disables it.
+  if (process.env.NODE_ENV === 'production' && process.env.FORM_LEAK_REPORT !== 'off') {
     scheduleDailyAtWita([[9, 0]], 'form-leak report', async () => {
       const { runFormLeakReport } = await import('@/lib/form-leak-report')
-      await runFormLeakReport(db)
+      await runFormLeakReport(db, console.log, { freshsales: process.env.FRESHSALES_DISCONNECTED !== '1' && process.env.FRESHSALES_ERP_SYNC !== 'off' })
     })
   }
 

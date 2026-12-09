@@ -4,8 +4,9 @@ import { useState, useEffect, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import { Camera, CheckCircle2, Loader2, Search, ChevronDown } from 'lucide-react'
 import { useFileDrop } from '@/hooks/useFileDrop'
+import { SAMARA_LOGO } from '@/lib/brand'
 
-const LOGO = 'https://samaraliveaboard.com/wp-content/uploads/2025/08/Logo-Samara-icon-192x192-1.png'
+const LOGO = SAMARA_LOGO
 
 interface OrderItem { id: string; itemId: string | null; itemName: string; unit: string | null; orderedQty: number; receivedQty: number; remaining: number }
 interface Employee { id: string; fullName: string }
@@ -90,7 +91,7 @@ export default function PoReceivePage() {
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
       <div className="flex flex-col items-center gap-4 text-gray-400">
-        <img src={LOGO} alt="Samara" className="w-14 h-14 opacity-60 animate-pulse" />
+        <img src={LOGO} alt="Samara" className="h-10 w-auto opacity-60 animate-pulse" />
         <Loader2 className="h-6 w-6 animate-spin" />
         <p className="text-sm">Loading…</p>
       </div>
@@ -100,7 +101,7 @@ export default function PoReceivePage() {
   if (error) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
       <div className="text-center max-w-sm">
-        <img src={LOGO} alt="Samara" className="w-16 h-16 mx-auto mb-4 opacity-70" />
+        <img src={LOGO} alt="Samara" className="h-10 w-auto mx-auto mb-4 opacity-70" />
         <h1 className="text-xl font-bold text-gray-800 mb-2">
           {error === 'This link has expired' ? 'Link Expired' : 'Invalid Link'}
         </h1>
@@ -134,7 +135,7 @@ export default function PoReceivePage() {
     <div className="min-h-screen bg-gray-50 pb-10">
       <div className="max-w-md mx-auto px-4 pt-8">
         <div className="text-center mb-6">
-          <img src={LOGO} alt="Samara" className="w-12 h-12 mx-auto mb-2 opacity-80" />
+          <img src={LOGO} alt="Samara" className="h-9 w-auto mx-auto mb-3 opacity-80" />
           <h1 className="text-lg font-bold text-gray-900">Confirm PO Goods Receipt</h1>
           <p className="text-sm text-gray-500 mt-1">{order.poNumber}{order.supplierName ? ` — ${order.supplierName}` : ''}</p>
         </div>

@@ -754,6 +754,39 @@ model LeadContact {
 // to whichever Lead/Customer a CF7 submission resolves to — see the visitorId
 // handling in POST /api/webhooks/cf7. This is what builds the "visitor
 // journey" view Freshsales shows on a contact's timeline.
+// Browser copy of each website form submit (Samara ERP Tracking plugin ≥ 2026.12.09), keyed by the
+// capture id the plugin also puts in the form, so the normal server-side copy (CF7 / Elementor hook →
+// /api/webhooks/cf7) is matched to it. A capture whose server copy never comes (the site rejected the
+// submit: reCAPTCHA / spam check / validation) is turned into the lead by the ERP itself — the job
+// Freshsales' own form tracker used to do (src/lib/form-capture.ts).
+model FormCapture {
+  id           String    @id @default(cuid())
+  captureId    String    @unique
+  formKind     String? // cf7 | elementor
+  formId       String?
+  website      String?
+  pageUrl      String?
+  // Browser copy, enriched by WordPress like the server copy (IP, UA, cookies, first touch).
+  // Null while only the server copy has arrived.
+  payload      Json?
+  // What the browser saw: CF7 mail_sent / spam / validation_failed / mail_failed / aborted,
+  // Elementor success / error. Null = no answer seen (page closed, network error).
+  clientStatus String?
+  visitorIp    String?
+  hasContact   Boolean   @default(false)
+  serverAt     DateTime? // the server-side copy arrived
+  processedAt  DateTime?
+  // server | rescued | superseded | skipped:<reason>
+  outcome      String?
+  leadId       String?
+  customerId   String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([createdAt])
+  @@index([processedAt])
+}
+
 model PageView {
   id         String   @id @default(cuid())
   visitorId  String

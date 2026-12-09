@@ -2,9 +2,11 @@
 
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { SAMARA_LOGO_WHITE } from '@/lib/brand'
 
 type TenantOverride = {
   logoUrl?: string | null
+  logoOnDark?: string | null
   name?: string | null
   bgColor?: string | null
   showName?: boolean
@@ -20,7 +22,6 @@ export function usePageTransition() {
   return useContext(TransitionContext)
 }
 
-const SAMARA_LOGO = 'https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png'
 const SAMARA_NAME = 'Samara Liveaboard'
 const SAMARA_BG   = '#0c2e3a'
 
@@ -34,7 +35,8 @@ export function PageTransitionProvider({ children }: { children: ReactNode }) {
     setTimeout(onComplete, delay)
   }, [])
 
-  const logo     = tenant.logoUrl  ?? SAMARA_LOGO
+  // Overlay is always a dark background — prefer the tenant's on-dark logo variant.
+  const logo     = tenant.logoOnDark ?? tenant.logoUrl ?? SAMARA_LOGO_WHITE
   const name     = tenant.name     ?? SAMARA_NAME
   const bgColor  = tenant.bgColor  ?? SAMARA_BG
   const showName = tenant.showName ?? false
@@ -58,7 +60,7 @@ export function PageTransitionProvider({ children }: { children: ReactNode }) {
               transition={{ duration: 0.35, delay: 0.1 }}
               className="flex flex-col items-center gap-5"
             >
-              <img src={logo} alt={name} className="w-14 h-14 object-contain" />
+              <img src={logo} alt={name} className="h-14 w-auto max-w-[240px] object-contain" />
 
               {showName && (
                 <motion.p

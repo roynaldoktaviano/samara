@@ -4,8 +4,8 @@ import { useState, useEffect, useRef } from "react";
 import { signIn, getSession } from "next-auth/react";
 import { getTenantBranding } from "@/lib/tenant-branding";
 import { usePageTransition } from "@/components/PageTransitionOverlay";
+import { SAMARA_LOGO } from '@/lib/brand'
 
-const SAMARA_LOGO = "https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png.webp";
 
 interface TenantInfo {
   tenantName: string;

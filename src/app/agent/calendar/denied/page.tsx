@@ -1,4 +1,5 @@
 'use client'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 export default function CalendarDeniedPage() {
   return (
@@ -11,7 +12,7 @@ export default function CalendarDeniedPage() {
       onContextMenu={e => e.preventDefault()}
     >
       <img
-        src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png.webp"
+        src={SAMARA_LOGO}
         alt="Samara Liveaboard"
         style={{ height: 40, marginBottom: 32, objectFit: 'contain' }}
       />

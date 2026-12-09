@@ -56,6 +56,12 @@ export function getClientIp(request: NextRequest): string | null {
 // Best-effort country guess from an IP, normalized to a NATIONALITIES entry.
 // Returns null for local/private IPs, unresolvable lookups, or countries not
 // in that list (VPNs and mobile carriers routinely make this an approximation).
+/** "US" → the nationality the ERP stores ("American"); null for anything that isn't a known ISO-2 code. */
+export function nationalityFromIso2(code: string | null | undefined): string | null {
+  const c = (code ?? '').trim().toUpperCase()
+  return /^[A-Z]{2}$/.test(c) ? ISO2_TO_NATIONALITY[c] ?? null : null
+}
+
 export function countryFromIp(ip: string | null): string | null {
   if (!ip) return null
   const geo = geoip.lookup(ip)

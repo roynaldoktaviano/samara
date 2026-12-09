@@ -6,7 +6,8 @@ import { getDb } from '@/lib/get-db'
 
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
-import { computeTotals, OtherIncomeItem } from '@/lib/payroll'
+import { computeTotals, countWeekdaysInRange, OtherIncomeItem, payrollPeriodRange } from '@/lib/payroll'
+import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
 
 const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 
@@ -29,10 +30,55 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ entryI
   const db = await getDb(session)
   const entry = await db.payslipEntry.findUnique({
     where: { id: entryId },
-    include: { payrollPeriod: true, employee: { select: { id: true, fullName: true } } },
+    include: {
+      payrollPeriod: {
+        include: {
+          submittedBy: { select: { name: true } },
+          createdBy: { select: { name: true } },
+        },
+      },
+      employee: { select: { id: true, fullName: true, locationId: true, uangMakan: true } },
+    },
   })
   if (!entry) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json(entry)
+
+  // Attendance & Leave Summary for the payslip — same window and working-day baseline
+  // the payroll generator uses for Meal Allowance (see periods/[id]/route.ts): Mon–Fri in
+  // the 20th–19th window, minus weekday national holidays applicable to the employee's
+  // work location (none for vessel crew). WFO = baseline − every non-HADIR weekday record.
+  const { start, end } = payrollPeriodRange(entry.payrollPeriod.year, entry.payrollPeriod.month)
+  const [records, holidays, vesselLocationIds] = await Promise.all([
+    db.attendanceRecord.findMany({
+      where: { employeeId: entry.employeeId, status: { not: 'HADIR' }, date: { gte: start, lte: end } },
+      select: { date: true, status: true },
+    }),
+    db.nationalHoliday.findMany({ where: { date: { gte: start, lte: end } }, select: { date: true, excludedLocationIds: true } }),
+    getVesselLocationIds(db),
+  ])
+  const isWeekday = (d: Date) => { const dow = d.getDay(); return dow !== 0 && dow !== 6 }
+  const locKey = entry.employee.locationId ?? ''
+  const holidayDays = vesselLocationIds.has(locKey)
+    ? 0
+    : holidays.filter(h => isWeekday(h.date) && !h.excludedLocationIds.includes(locKey)).length
+  const workingDays = countWeekdaysInRange(start, end) - holidayDays
+  const weekdayRecords = records.filter(r => isWeekday(r.date))
+  const countOf = (status: string) => weekdayRecords.filter(r => r.status === status).length
+  const attendanceSummary = {
+    workingDays,
+    wfo: Math.max(0, workingDays - weekdayRecords.length),
+    wfh: countOf('WFH'),
+    annualLeave: countOf('CUTI'),
+    sickLeave: countOf('SAKIT'),
+  }
+
+  const { submittedBy, createdBy, ...period } = entry.payrollPeriod
+  return NextResponse.json({
+    ...entry,
+    payrollPeriod: period,
+    attendanceSummary,
+    mealRate: entry.employee.uangMakan ?? 0,
+    preparedByName: submittedBy?.name ?? createdBy?.name ?? null,
+  })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ entryId: string }> }) {

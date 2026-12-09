@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 const KEY = 'company_info'
 
@@ -18,7 +19,7 @@ export interface CompanyInfo {
 
 const DEFAULT: CompanyInfo = {
   name:    'Samara Yachting',
-  logoUrl: 'https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png',
+  logoUrl: SAMARA_LOGO,
   tagline: 'PREMIUM YACHT EXPERIENCES',
   address: 'Jalan Tukad Badung IXB No.9, Renon, Denpasar Selatan, Kota Denpasar, Bali 80234',
   phone:   '+62 859-5495-1085',

@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { type RecruitmentRequestBase, PriorityBadge, RecruitmentRequestDetails } from '@/components/hr/recruitment-shared'
 import { LeaveTypeBadge, SickLetterButton, type LeaveType } from '@/components/hr/leave-shared'
+import { TeamApprovedLeave } from '@/components/hr/TeamApprovedLeave'
 import { PrRejectionThread, type PrReply } from '@/components/purchasing/PrRejectionThread'
 
 interface ApprovalRequest {
@@ -419,6 +420,8 @@ export default function MyApprovalsPage() {
           ))}
         </div>
       )}
+
+      <TeamApprovedLeave className="pt-2" />
 
       <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide pt-2">Business Trips</h3>
       {businessTripApprovals.length === 0 ? (

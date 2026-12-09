@@ -1,5 +1,9 @@
+import { SAMARA_LOGO, SAMARA_LOGO_WHITE } from '@/lib/brand'
+
 export type TenantBranding = {
   logoUrl: string
+  // Variant for dark backgrounds (dark-mode sidebar, login transition overlay).
+  logoOnDark?: string
   name: string
   bgColor: string
   sidebarBg?: string
@@ -13,7 +17,8 @@ export type TenantBranding = {
 // To add a new tenant's custom theme, add an entry here and redeploy.
 const TENANT_MAP: Record<string, TenantBranding> = {
   samara: {
-    logoUrl:  'https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png',
+    logoUrl:    SAMARA_LOGO,
+    logoOnDark: SAMARA_LOGO_WHITE,
     name:     'Samara Liveaboard',
     bgColor:  '#0c2e3a',
     showName: true,
@@ -30,7 +35,8 @@ const TENANT_MAP: Record<string, TenantBranding> = {
 }
 
 const DEFAULT: TenantBranding = {
-  logoUrl:  'https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png',
+  logoUrl:    SAMARA_LOGO,
+  logoOnDark: SAMARA_LOGO_WHITE,
   name:     'Samara Liveaboard',
   bgColor:  '#0c2e3a',
   showName: true,
@@ -40,7 +46,7 @@ export function getTenantBranding(slug?: string | null, overrides?: { logoUrl?: 
   const base = (slug && TENANT_MAP[slug]) ? TENANT_MAP[slug] : DEFAULT
   return {
     ...base,
-    ...(overrides?.logoUrl ? { logoUrl: overrides.logoUrl } : {}),
+    ...(overrides?.logoUrl && overrides.logoUrl !== base.logoUrl ? { logoUrl: overrides.logoUrl, logoOnDark: undefined } : {}),
     ...(overrides?.name    ? { name:    overrides.name    } : {}),
   }
 }

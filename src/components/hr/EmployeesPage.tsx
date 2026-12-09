@@ -105,6 +105,32 @@ function withCurrent(list: string[], current: string): string[] {
   return current && !list.includes(current) ? [...list, current] : list
 }
 
+// Employment statuses that run until a Contract End date — filtering by one of these
+// sorts the table soonest-ending first, so HR can see whose contract is about to lapse.
+const FIXED_TERM_STATUSES = ['Probation', 'Internship', 'Freelance', 'Contract (PKWT)']
+
+// Days from today (local midnight) to a contract end date; negative once it has passed.
+function daysUntil(date: string): number {
+  const end = new Date(date.slice(0, 10) + 'T00:00:00')
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  return Math.round((end.getTime() - today.getTime()) / 86_400_000)
+}
+
+// Contract End cell: the date plus a countdown — red when expired or ≤30 days left,
+// amber within 120 days (the same window as HR Overview's Contracts Expiring Soon).
+function ContractEndCell({ date }: { date: string | null }) {
+  if (!date) return <span className="text-muted-foreground">—</span>
+  const d = daysUntil(date)
+  const tone = d <= 30 ? 'text-destructive' : d <= 120 ? 'text-warning' : 'text-muted-foreground'
+  const hint = d < 0 ? `Expired ${-d}d ago` : d === 0 ? 'Ends today' : `in ${d}d`
+  return (
+    <div className="leading-tight">
+      <p className="text-muted-foreground">{formatDate(date)}</p>
+      <p className={`text-[10px] font-medium ${tone}`}>{hint}</p>
+    </div>
+  )
+}
+
 function formatServiceYear(joinDate: string | null, endDate: string | null): string {
   if (!joinDate) return '—'
   const start = new Date(joinDate)
@@ -854,8 +880,10 @@ export default function EmployeesPage() {
       e.leaveBalance != null ? String(e.leaveBalance) : '', e.gender ?? '', e.location?.name ?? '',
       e.department ?? '', e.employmentStatus ?? '', e.joinDate ? e.joinDate.slice(0, 10) : '',
       formatServiceYear(e.joinDate, e.resignedAt), e.isActive ? 'Active' : 'Inactive',
+      e.contractEndDate ? e.contractEndDate.slice(0, 10) : '',
     ])
-    downloadFile(buildCSV([CSV_HEADERS, ...rows]), `employees-${new Date().toISOString().slice(0, 10)}.csv`)
+    // Export-only extra column (the import reads columns by header name and ignores it).
+    downloadFile(buildCSV([[...CSV_HEADERS, 'Contract End'], ...rows]), `employees-${new Date().toISOString().slice(0, 10)}.csv`)
   }
 
   function downloadTemplate() {
@@ -889,6 +917,10 @@ export default function EmployeesPage() {
     const matchEmploymentStatus = employmentStatusFilter === 'All' || (employmentStatusFilter === 'None' ? !e.employmentStatus : e.employmentStatus === employmentStatusFilter)
     return matchSearch && matchEntity && matchBusinessUnit && matchLocation && matchRole && matchStatus && matchEmploymentStatus
   })
+  if (FIXED_TERM_STATUSES.includes(employmentStatusFilter)) {
+    // Soonest-ending contract first; no end date set goes last.
+    filtered.sort((a, b) => (a.contractEndDate ?? '9999').localeCompare(b.contractEndDate ?? '9999'))
+  }
 
   // Free-text column, so legacy values outside EMPLOYMENT_STATUSES still get an option.
   const employmentStatusOptions = [...new Set([...EMPLOYMENT_STATUSES, ...employees.map(e => e.employmentStatus).filter((s): s is string => !!s)])]
@@ -1114,13 +1146,14 @@ export default function EmployeesPage() {
                 <th className="text-center px-4 py-3 font-medium">Leave</th>
                 <th className="text-left px-4 py-3 font-medium">Join</th>
                 <th className="text-left px-4 py-3 font-medium">Service Year</th>
+                <th className="text-left px-4 py-3 font-medium">Contract End</th>
                 <th className="text-center px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y">
               {filtered.length === 0 ? (
-                <tr><td colSpan={11} className="text-center py-12 text-muted-foreground text-sm">
+                <tr><td colSpan={12} className="text-center py-12 text-muted-foreground text-sm">
                   <IdCard className="h-8 w-8 mx-auto mb-2 opacity-20" />
                   {hasActiveFilters ? 'No employees match your filters.' : 'No employees yet. Click "Add Employee" to get started.'}
                 </td></tr>
@@ -1153,6 +1186,7 @@ export default function EmployeesPage() {
                   <td className="px-4 py-3 text-muted-foreground text-xs text-center">{emp.leaveBalance ?? '—'}</td>
                   <td className="px-4 py-3 text-muted-foreground text-xs whitespace-nowrap">{formatDate(emp.joinDate)}</td>
                   <td className="px-4 py-3 text-muted-foreground text-xs whitespace-nowrap">{formatServiceYear(emp.joinDate, emp.resignedAt)}</td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap"><ContractEndCell date={emp.contractEndDate} /></td>
                   <td className="px-4 py-3 text-center" onClick={e => e.stopPropagation()}>
                     <button type="button" onClick={() => toggleActive(emp)} title={!emp.isActive ? 'Reactivate' : 'Deactivate'} aria-label={`${!emp.isActive ? 'Reactivate' : 'Deactivate'} ${emp.fullName}`}>
                       {emp.isActive

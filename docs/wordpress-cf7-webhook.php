@@ -6,6 +6,7 @@ if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 const SAMARA_ERP_BASE   = 'https://erp.samarayachting.com/api/webhooks';
 const SAMARA_ERP_TENANT = 'samara';
 const SAMARA_TOUCH_KEYS = array('utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid');
+const SAMARA_ERP_VERSION = '2026.12.09';
 
 // ── 1. Browser: page-view beacon (to this site) + first-touch cookies — no secret here ──
 add_action('wp_footer', function () {
@@ -125,6 +126,7 @@ add_action('rest_api_init', function () {
 // snippet that dies / times out, can no longer stop the lead from reaching the ERP. The POST is
 // blocking so a failure is seen; a failed send is queued and retried by WP-Cron (see below). The ERP
 // drops a repeat of the same submission within 2 minutes, so a retry never stores a second copy.
+// A submit CF7 refuses never gets here — the browser copy (section 5) covers those.
 // (Before 2026-12-04 this was wpcf7_mail_sent + blocking=false: ~60% of Mischief landing-page
 // leads never arrived, with no error anywhere.)
 add_action('wpcf7_before_send_mail', function ($contact_form) {
@@ -139,14 +141,70 @@ add_action('wpcf7_before_send_mail', function ($contact_form) {
     }
 
     // CF7 form ID — the ERP ignores forms that are never a lead (newsletter 90693, handover §2).
-    $data['form_id'] = (string) $contact_form->id();
+    $data['form_id']   = (string) $contact_form->id();
+    $data['form_kind'] = 'cf7';
+    // Same id as the browser copy (section 5), so the ERP knows this submit did arrive.
+    $data['samara_capture_id'] = samara_erp_capture_id_from_post();
 
-    // Page the form was submitted from (incl. its ?utm_… query string).
-    $page_url = (string) $submission->get_meta('url');
+    $data = samara_erp_enrich($data, (string) $submission->get_meta('url'), (string) $submission->get_meta('remote_ip'));
+    samara_erp_send('cf7', wp_json_encode($data));
+}, 1);
+
+// ── 3b. Server: forward each Elementor Pro form submission to the ERP (phinisi.com) ──
+// Same webhook as CF7. Elementor field ids become the keys (name, email, phone, message, utm_* …);
+// any other question ("I'm interested in", "Country", "Timeline" …) is added to the message as
+// "Title: answer", and "<form name> – <first choice field>" becomes the trip type.
+add_action('elementor_pro/forms/new_record', function ($record, $handler) {
+    if (!defined('SAMARA_ERP_WEBHOOK_SECRET')) return;
+
+    $fields = (array) $record->get('fields');
+    $form_name = (string) $record->get_form_settings('form_name');
+    $data = array('form_id' => 'elementor:' . (string) $record->get_form_settings('id'), 'form_kind' => 'elementor', 'form_name' => $form_name);
+    $extras = array();
+    $choice = '';
+    foreach ($fields as $id => $f) {
+        $type  = isset($f['type']) ? (string) $f['type'] : '';
+        if (in_array($type, array('honeypot', 'recaptcha', 'recaptcha_v3', 'acceptance', 'step', 'html', 'upload', 'password'), true)) continue;
+        $value = isset($f['value']) ? (is_array($f['value']) ? implode(', ', $f['value']) : (string) $f['value']) : '';
+        $data[(string) $id] = $value;
+        if ($value === '' || samara_erp_known_field((string) $id)) continue;
+        $title = isset($f['title']) && $f['title'] !== '' ? (string) $f['title'] : (string) $id;
+        $extras[] = $title . ': ' . $value;
+        if ($choice === '' && in_array($type, array('select', 'radio'), true)) $choice = $value;
+    }
+    if ($extras) $data['message'] = trim((isset($data['message']) ? $data['message'] : '') . "\n\n" . implode("\n", $extras));
+    if (empty($data['trip-type'])) $data['trip-type'] = trim($form_name . ($choice !== '' ? ' – ' . $choice : ''));
+    $data['samara_capture_id'] = samara_erp_capture_id_from_post();
+
+    $page_url = isset($_POST['referrer']) ? esc_url_raw(wp_unslash($_POST['referrer'])) : (string) wp_get_referer();
+    $data = samara_erp_enrich($data, $page_url, '');
+    samara_erp_send('cf7', wp_json_encode($data));
+}, 1, 2);
+
+// Keys the ERP reads by name — everything else on an Elementor form goes into the message.
+function samara_erp_known_field($key) {
+    static $known = null;
+    if ($known === null) {
+        $known = array_merge(SAMARA_TOUCH_KEYS, array('name', 'first_name', 'last_name', 'email', 'phone', 'message', 'trip-type', 'trip_type',
+            'check-in', 'check-out', 'guests', 'destination', 'duration', 'budget', 'ad_consent', 'consent_region', 'brand',
+            'first_landing_page', 'first_referrer', 'last_landing_page', 'last_referrer', '_fbc', '_fbp', 'consent', 'samara_capture_id'));
+    }
+    return in_array(strtolower($key), $known, true) || strpos($key, 'ft_') === 0;
+}
+
+function samara_erp_capture_id_from_post() {
+    $id = isset($_POST['samara_capture_id']) ? (string) wp_unslash($_POST['samara_capture_id']) : '';
+    return preg_match('/^[A-Za-z0-9_-]{8,64}$/', $id) ? $id : '';
+}
+
+// Everything both copies (server hook and browser capture) add to a submission: page URL, visitor
+// IP + UA, visitor id, Meta cookies (unless consent says no), current + first touch, plugin version.
+function samara_erp_enrich($data, $page_url, $fallback_ip) {
     $data['page-url']   = $page_url;
-    $data['visitor_ip'] = samara_erp_visitor_ip() ?: (string) $submission->get_meta('remote_ip');
-    // The CF7 submit is the visitor's own browser request, so this is their User-Agent.
+    $data['visitor_ip'] = samara_erp_visitor_ip() ?: $fallback_ip;
+    // The submit is the visitor's own browser request, so this is their User-Agent.
     $data['user_agent'] = isset($_SERVER['HTTP_USER_AGENT']) ? substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 1000) : '';
+    $data['samara_erp_plugin'] = SAMARA_ERP_VERSION;
 
     $cookie = function ($name) {
         return isset($_COOKIE[$name]) ? sanitize_text_field(wp_unslash($_COOKIE[$name])) : '';
@@ -186,15 +244,13 @@ add_action('wpcf7_before_send_mail', function ($contact_form) {
         $ft = $cookie('samara_ft_' . $ft_key);
         if ($ft !== '') $data['ft_' . $ft_key] = $ft;
     }
+    return $data;
+}
 
-    $body = wp_json_encode($data);
-    if (!samara_erp_post_cf7($body, 8)) samara_erp_queue_cf7($body);
-}, 1);
-
-// One blocking POST to the ERP's CF7 webhook. True = the ERP answered 2xx (or 4xx: a rejection —
-// bad secret, no contact data — that a retry would not fix; the ERP logs those itself).
-function samara_erp_post_cf7($body, $timeout) {
-    $res = wp_remote_post(SAMARA_ERP_BASE . '/cf7?tenant=' . SAMARA_ERP_TENANT, array(
+// One blocking POST to an ERP webhook ('cf7' or 'form-capture'). True = the ERP answered 2xx (or
+// 4xx: a rejection — bad secret, no contact data — that a retry would not fix; the ERP logs those).
+function samara_erp_post($path, $body, $timeout) {
+    $res = wp_remote_post(SAMARA_ERP_BASE . '/' . $path . '?tenant=' . SAMARA_ERP_TENANT, array(
         'timeout'  => $timeout,
         'blocking' => true,
         'headers'  => array(
@@ -204,26 +260,32 @@ function samara_erp_post_cf7($body, $timeout) {
         'body'     => $body,
     ));
     if (is_wp_error($res)) {
-        error_log('[samara-erp] CF7 forward failed: ' . $res->get_error_message());
+        error_log('[samara-erp] ' . $path . ' forward failed: ' . $res->get_error_message());
         return false;
     }
     $code = (int) wp_remote_retrieve_response_code($res);
     if ($code >= 500 || $code === 0) {
-        error_log('[samara-erp] CF7 forward failed: HTTP ' . $code);
+        error_log('[samara-erp] ' . $path . ' forward failed: HTTP ' . $code);
         return false;
     }
     return true;
 }
 
+// Sends now; a failure waits in the retry queue.
+function samara_erp_send($path, $body) {
+    if (!samara_erp_post($path, $body, 8)) samara_erp_queue($path, $body);
+}
+
 // Failed sends wait in an option (not autoloaded) and are retried by WP-Cron: 1, 5, 15, 60, 180
-// minutes, then dropped with an error_log line (the Freshsales → ERP sync still catches the lead).
+// minutes, then dropped with an error_log line. The ERP matches a late copy to its browser capture
+// (same capture id), so a retry never stores a second enquiry.
 const SAMARA_ERP_CF7_QUEUE   = 'samara_erp_cf7_queue';
 const SAMARA_ERP_CF7_BACKOFF = array(60, 300, 900, 3600, 10800);
 
-function samara_erp_queue_cf7($body, $attempt = 0) {
+function samara_erp_queue($path, $body, $attempt = 0) {
     $queue = get_option(SAMARA_ERP_CF7_QUEUE, array());
     if (!is_array($queue)) $queue = array();
-    $queue[] = array('body' => $body, 'attempt' => $attempt, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$attempt]);
+    $queue[] = array('path' => $path, 'body' => $body, 'attempt' => $attempt, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$attempt]);
     update_option(SAMARA_ERP_CF7_QUEUE, $queue, false);
     samara_erp_schedule_cf7_retry($queue);
 }
@@ -240,14 +302,15 @@ add_action('samara_erp_cf7_retry', function () {
     update_option(SAMARA_ERP_CF7_QUEUE, array(), false); // taken; failures are re-queued below
     $left = array();
     foreach ($queue as $item) {
+        $path = isset($item['path']) ? $item['path'] : 'cf7'; // items queued by 2026.12.04 have no path
         if ($item['due'] > time()) { $left[] = $item; continue; }
-        if (samara_erp_post_cf7($item['body'], 15)) continue;
+        if (samara_erp_post($path, $item['body'], 15)) continue;
         $next = $item['attempt'] + 1;
         if ($next >= count(SAMARA_ERP_CF7_BACKOFF)) {
-            error_log('[samara-erp] CF7 forward dropped after ' . $next . ' tries: ' . substr($item['body'], 0, 500));
+            error_log('[samara-erp] ' . $path . ' forward dropped after ' . $next . ' tries: ' . substr($item['body'], 0, 500));
             continue;
         }
-        $left[] = array('body' => $item['body'], 'attempt' => $next, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$next]);
+        $left[] = array('path' => $path, 'body' => $item['body'], 'attempt' => $next, 'due' => time() + SAMARA_ERP_CF7_BACKOFF[$next]);
     }
     // Merge with anything queued while this run was posting.
     $now = get_option(SAMARA_ERP_CF7_QUEUE, array());
@@ -325,3 +388,162 @@ add_filter('rest_post_dispatch', function ($response, $server, $request) {
     ));
     return $response;
 }, 10, 3);
+
+// ── 5. Browser copy of every form submit → this site → ERP (2026.12.09) ──
+// Contact Form 7 checks a submit on the server (reCAPTCHA, spam, validation) and the hooks above only
+// run when it passes. Freshsales' own tracker reads the form in the browser instead, so forms CF7
+// refused (often an empty reCAPTCHA token in the Instagram / Facebook in-app browser) reached
+// Freshsales but never the ERP — ~40% of the Mischief landing-page leads in Dec 2026. Now the
+// browser sends its own copy on submit, with a capture id it also puts in the form; the server copy
+// carries the same id. The ERP makes the lead from the server copy as before, and from the browser
+// copy only when the server copy never arrives (ERP src/lib/form-capture.ts). Covers CF7 and
+// Elementor Pro forms; any other form can opt in with data-samara-capture on its <form>.
+add_action('wp_footer', function () {
+    if (!defined('SAMARA_ERP_WEBHOOK_SECRET')) return;
+    ?>
+    <script id="samara-erp-form-capture">
+    (function () {
+      if (window.__samaraFormCapture) return; window.__samaraFormCapture = 1;
+      var EP = <?php echo wp_json_encode(rest_url('samara/v1/form-capture')); ?>;
+      var SKIP = /^(_wpcf7_.+|g-recaptcha-response|h-captcha-response|cf-turnstile-response|samara_capture_id|post_id|queried_id|referer_title|action|referrer)$/;
+      function newId() {
+        var a = new Uint8Array(16);
+        (window.crypto || window.msCrypto).getRandomValues(a);
+        return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      }
+      function send(o) {
+        var b = JSON.stringify(o);
+        try { if (navigator.sendBeacon && navigator.sendBeacon(EP, new Blob([b], { type: 'application/json' }))) return; } catch (e) {}
+        try { fetch(EP, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b, keepalive: true, credentials: 'same-origin' }); } catch (e) {}
+      }
+      function kindOf(f) {
+        if (!f || f.tagName !== 'FORM') return '';
+        if (f.classList.contains('wpcf7-form')) return 'cf7';
+        if (f.classList.contains('elementor-form')) return 'elementor';
+        return f.hasAttribute('data-samara-capture') ? 'other' : '';
+      }
+      function labelOf(f, el) {
+        var l = el.id && f.querySelector('label[for="' + el.id + '"]');
+        return l ? (l.textContent || '').trim().slice(0, 120) : '';
+      }
+      function collect(f) {
+        var fields = {}, labels = {}, n = 0;
+        for (var i = 0; i < f.elements.length && n < 100; i++) {
+          var el = f.elements[i], name = el.name;
+          if (!name || el.disabled) continue;
+          var t = (el.type || '').toLowerCase();
+          if (/^(file|password|submit|button|reset|image)$/.test(t)) continue;
+          if ((t === 'checkbox' || t === 'radio') && !el.checked) continue;
+          var key = name.replace(/^form_fields\[(.+)\]$/, '$1').replace(/\[\]$/, '');
+          if (SKIP.test(key)) continue;
+          var val = el.tagName === 'SELECT' && el.multiple
+            ? Array.prototype.filter.call(el.options, function (o) { return o.selected; }).map(function (o) { return o.value; }).join(', ')
+            : String(el.value == null ? '' : el.value);
+          val = val.slice(0, 5000);
+          fields[key] = fields[key] ? fields[key] + ', ' + val : val;
+          var lab = labelOf(f, el); if (lab) labels[key] = lab;
+          n++;
+        }
+        return { fields: fields, labels: labels };
+      }
+      // Capture phase on document: runs before CF7 / Elementor read the form, so the hidden capture
+      // id is part of what they post.
+      document.addEventListener('submit', function (e) {
+        var f = e.target, k = kindOf(f);
+        if (!k) return;
+        try {
+          var id = newId();
+          f.setAttribute('data-samara-capture-id', id);
+          var h = f.querySelector('input[name="samara_capture_id"]');
+          if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'samara_capture_id'; f.appendChild(h); }
+          h.value = id;
+          var c = collect(f);
+          send({ kind: 'capture', capture_id: id, form_kind: k, page_url: location.href, fields: c.fields, labels: c.labels });
+        } catch (err) {}
+      }, true);
+      function status(f, s) {
+        var id = f && f.getAttribute && f.getAttribute('data-samara-capture-id');
+        if (id && s) send({ kind: 'status', capture_id: id, status: String(s).slice(0, 40) });
+      }
+      // CF7 answers: mail_sent / validation_failed / spam / mail_failed / aborted …
+      document.addEventListener('wpcf7submit', function (e) {
+        var f = e.target && (e.target.tagName === 'FORM' ? e.target : (e.target.querySelector && e.target.querySelector('form')));
+        var d = e.detail || {};
+        status(f, d.status || (d.apiResponse && d.apiResponse.status));
+      }, false);
+      // Elementor Pro answers (jQuery events on the form).
+      if (window.jQuery) {
+        window.jQuery(document).on('submit_success', '.elementor-form', function () { status(this, 'success'); });
+        window.jQuery(document).on('error', '.elementor-form', function () { status(this, 'error'); });
+      }
+    })();
+    </script>
+    <?php
+}, 20);
+
+add_action('rest_api_init', function () {
+    register_rest_route('samara/v1', '/form-capture', array(
+        'methods'             => 'POST',
+        'permission_callback' => '__return_true', // public beacon; checked below, the ERP rate-limits per IP
+        'callback'            => function (WP_REST_Request $request) {
+            if (!defined('SAMARA_ERP_WEBHOOK_SECRET')) return new WP_REST_Response(null, 204);
+            if (strlen((string) $request->get_body()) > 48000) return new WP_REST_Response(null, 413);
+
+            $body = $request->get_json_params();
+            if (!is_array($body)) return new WP_REST_Response(null, 400);
+            $capture_id = isset($body['capture_id']) ? (string) $body['capture_id'] : '';
+            if (!preg_match('/^[A-Za-z0-9_-]{8,64}$/', $capture_id)) return new WP_REST_Response(null, 400);
+
+            $site_host = strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST));
+            $same_site = function ($u) use ($site_host) {
+                $h = strtolower((string) wp_parse_url((string) $u, PHP_URL_HOST));
+                return $h !== '' && ($h === $site_host || substr($h, -strlen('.' . $site_host)) === '.' . $site_host);
+            };
+            $origin = $request->get_header('origin') ?: $request->get_header('referer');
+            if ($origin && !$same_site($origin)) return new WP_REST_Response(null, 400);
+
+            if (isset($body['kind']) && $body['kind'] === 'status') {
+                $status = isset($body['status']) ? substr(sanitize_key((string) $body['status']), 0, 40) : '';
+                if ($status === '') return new WP_REST_Response(null, 400);
+                samara_erp_send('form-capture', wp_json_encode(array('kind' => 'status', 'capture_id' => $capture_id, 'status' => $status)));
+                return new WP_REST_Response(null, 204);
+            }
+
+            $page_url = isset($body['page_url']) ? (string) $body['page_url'] : '';
+            if (strlen($page_url) > 2000 || !$same_site($page_url)) return new WP_REST_Response(null, 400);
+            $kind = isset($body['form_kind']) && in_array($body['form_kind'], array('cf7', 'elementor', 'other'), true) ? $body['form_kind'] : 'other';
+
+            $data = array();
+            $fields = isset($body['fields']) && is_array($body['fields']) ? array_slice($body['fields'], 0, 100, true) : array();
+            foreach ($fields as $k => $v) {
+                if (!is_scalar($v)) continue;
+                $data[substr(preg_replace('/[^A-Za-z0-9_\-]/', '', (string) $k), 0, 80)] = substr(sanitize_textarea_field((string) $v), 0, 5000);
+            }
+            unset($data['']);
+            // Same shape as the server copy: CF7 form id, Elementor extras folded into the message.
+            if ($kind === 'cf7') {
+                $data['form_id'] = isset($data['_wpcf7']) ? $data['_wpcf7'] : '';
+            } elseif ($kind === 'elementor') {
+                $data['form_id'] = 'elementor:' . (isset($data['form_id']) ? $data['form_id'] : '');
+                $labels = isset($body['labels']) && is_array($body['labels']) ? $body['labels'] : array();
+                $extras = array();
+                foreach ($data as $k => $v) {
+                    if ($v === '' || $k === 'form_id' || $k === 'field_hp' || samara_erp_known_field($k)) continue;
+                    $title = isset($labels[$k]) && is_scalar($labels[$k]) ? sanitize_text_field((string) $labels[$k]) : $k;
+                    $extras[] = $title . ': ' . $v;
+                }
+                if ($extras) $data['message'] = trim((isset($data['message']) ? $data['message'] : '') . "\n\n" . implode("\n", $extras));
+            }
+            $data['form_kind'] = $kind;
+            $data = samara_erp_enrich($data, $page_url, '');
+
+            samara_erp_send('form-capture', wp_json_encode(array(
+                'kind'       => 'capture',
+                'capture_id' => $capture_id,
+                'form_kind'  => $kind,
+                'fields'     => $data,
+            )));
+            return new WP_REST_Response(null, 204);
+        },
+    ));
+});

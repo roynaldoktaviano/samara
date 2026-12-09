@@ -10,8 +10,9 @@ import {
   ONBOARDING_DOCS, ONBOARDING_SECTIONS, isDocRequired, isDocVisible, isFieldRequired, isFieldVisible,
   missingOnboardingFields, type OnboardingDocField, type OnboardingFormType, type OnboardingTextField,
 } from '@/lib/onboarding-fields'
+import { SAMARA_LOGO } from '@/lib/brand'
 
-const LOGO = 'https://samaraliveaboard.com/wp-content/uploads/2025/08/Logo-Samara-icon-192x192-1.png'
+const LOGO = SAMARA_LOGO
 const MAX_FILE_BYTES = 10 * 1024 * 1024
 
 type Purpose = 'NEW_JOINER' | 'EMPLOYEE_UPDATE'
@@ -51,7 +52,7 @@ function Centered({ icon, title, children }: { icon?: React.ReactNode; title: st
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
       <div className="text-center max-w-sm">
-        {icon ?? <img src={LOGO} alt="Samara" className="w-16 h-16 mx-auto mb-4 opacity-70" />}
+        {icon ?? <img src={LOGO} alt="Samara" className="h-10 w-auto mx-auto mb-4 opacity-70" />}
         <h1 className="text-xl font-bold text-gray-800 mb-2">{title}</h1>
         <div className="text-gray-500 text-sm">{children}</div>
       </div>
@@ -78,7 +79,7 @@ function PinScreen({ token, lockedUntil, purpose, onUnlocked }: { token: string;
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
       <form onSubmit={submit} className="w-full max-w-sm bg-white rounded-2xl border p-6 text-center">
-        <img src={LOGO} alt="Samara" className="w-12 h-12 mx-auto mb-3 opacity-80" />
+        <img src={LOGO} alt="Samara" className="h-9 w-auto mx-auto mb-3 opacity-80" />
         <h1 className="text-lg font-bold text-gray-900">{formTitle(purpose)}</h1>
         <p className="text-sm text-gray-500 mt-1 mb-5">Enter the 6-digit PIN you received from our HR team.</p>
         <label htmlFor="onboarding-pin" className="sr-only">PIN</label>
@@ -278,7 +279,7 @@ export default function OnboardingFormPage() {
   return (
     <Shell>
       <div className="text-center mb-6">
-        <img src={LOGO} alt="Samara" className="w-12 h-12 mx-auto mb-2 opacity-80" />
+        <img src={LOGO} alt="Samara" className="h-9 w-auto mx-auto mb-3 opacity-80" />
         <h1 className="text-xl font-bold text-gray-900">{formTitle(form.purpose)}</h1>
         <p className="text-sm text-gray-500 mt-1">
           {isUpdate

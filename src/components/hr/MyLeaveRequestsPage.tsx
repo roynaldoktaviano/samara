@@ -13,6 +13,7 @@ import { FreelanceRecommendationsField, type FreelanceRecommendation } from './F
 import { MultiFilePicker } from '@/components/ui/file-preview'
 import { toast } from 'sonner'
 import { countLeaveDays, holidaySetFor, type LeaveHolidayLite } from '@/lib/hr/leave-days'
+import { TeamApprovedLeave } from './TeamApprovedLeave'
 import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
 
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
@@ -168,6 +169,7 @@ export default function MyLeaveRequestsPage() {
           <p className="font-medium text-sm">Your account isn&apos;t linked to an HR employee profile yet</p>
           <p className="text-muted-foreground text-sm mt-1">Ask an Admin to link your login to an employee record under Team, then you&apos;ll be able to request leave here.</p>
         </div>
+        <TeamApprovedLeave />
       </div>
     )
   }
@@ -282,6 +284,8 @@ export default function MyLeaveRequestsPage() {
           </tbody>
         </table></div>
       </div>
+
+      <TeamApprovedLeave />
 
       <Dialog open={modal} onOpenChange={o => { if (!o) setModal(false) }}>
         <DialogContent aria-describedby={undefined} className="sm:max-w-md p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col" onInteractOutside={e => e.preventDefault()}>

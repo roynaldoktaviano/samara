@@ -1245,8 +1245,15 @@ export default function Home() {
               <img
                 src={branding.logoUrl}
                 alt={branding.name}
-                className="h-11 w-auto object-contain"
+                className={`h-11 w-auto object-contain${branding.logoOnDark ? ' dark:hidden' : ''}`}
               />
+              {branding.logoOnDark && (
+                <img
+                  src={branding.logoOnDark}
+                  alt={branding.name}
+                  className="h-11 w-auto object-contain hidden dark:block"
+                />
+              )}
             </div>
           </SidebarHeader>
 

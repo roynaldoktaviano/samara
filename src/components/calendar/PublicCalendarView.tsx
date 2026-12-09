@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, CalendarSearch, X, RotateCw } from 'lucide-react'
 import { getEffectiveBookingStatus, bookingStatusStyle } from '@/lib/booking-status'
 import { formatDate } from '@/lib/format'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 /* ── Types ── */
 interface PublicBooking {
@@ -349,7 +350,7 @@ function MobileView({ data, loading, year, month, yachtFilter, setFilter, prev, 
           {/* Full Samara logo + refresh */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <img
-              src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png.webp"
+              src={SAMARA_LOGO}
               alt="Samara Liveaboard"
               style={{ height: 28, width: 'auto', objectFit: 'contain', flexShrink: 1, minWidth: 0 }}
             />
@@ -756,7 +757,7 @@ export function PublicCalendarView() {
         style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8fafc', fontFamily: 'system-ui, sans-serif', padding: 24 }}
         onContextMenu={e => e.preventDefault()}
       >
-        <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png.webp" alt="Samara" style={{ height: 36, marginBottom: 32, objectFit: 'contain' }} />
+        <img src={SAMARA_LOGO} alt="Samara" style={{ height: 36, marginBottom: 32, objectFit: 'contain' }} />
         <div style={{ backgroundColor: 'white', borderRadius: 16, padding: '32px 40px', boxShadow: '0 4px 24px rgba(0,0,0,0.08)', textAlign: 'center', maxWidth: 360 }}>
           <div style={{ fontSize: 40, marginBottom: 12 }}>🔒</div>
           <h1 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700, color: '#1e293b' }}>Access Required</h1>
@@ -817,7 +818,7 @@ export function PublicCalendarView() {
       <div style={{ backgroundColor: 'white', borderBottom: '1px solid #e2e8f0', padding: '10px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         {/* Left: logo + title */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png.webp" alt="Samara Liveaboard" style={{ height: 36, width: 'auto', objectFit: 'contain' }} />
+          <img src={SAMARA_LOGO} alt="Samara Liveaboard" style={{ height: 36, width: 'auto', objectFit: 'contain' }} />
           <div style={{ width: 1, height: 32, backgroundColor: '#e2e8f0' }} />
           <div>
             <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#1e293b' }}>Vessel Schedule</p>

@@ -25,6 +25,7 @@ import { getEffectiveBookingStatus, bookingStatusStyle } from '@/lib/booking-sta
 import { formatDate, formatDateRange, formatMoney } from '@/lib/format'
 import { StatusBadge, BookingStatusBadge } from '@/components/ui/status-badge'
 import MobileCalendar, { type MobileCalendarEvent, type MobileCalendarAction } from '@/components/calendar/MobileCalendar'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 interface BookingEvent {
   id: string
@@ -1367,7 +1368,7 @@ export default function CalendarView() {
         <div class="month-page">
           <div class="page-header">
             <div class="page-header-left">
-              <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png" alt="Samara" />
+              <img src="${window.location.origin}${SAMARA_LOGO}" alt="Samara" />
               <div>
                 <div class="sub">Schedule</div>
                 <h2>${MONTH_NAMES[month]} ${year} &mdash; ${printYacht}</h2>

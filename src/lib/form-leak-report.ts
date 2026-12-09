@@ -73,27 +73,62 @@ export async function findFormLeaks(db: PrismaClient, from: Date, to: Date): Pro
 
 const fmtWita = (d: Date) => new Date(+d + WITA_OFFSET_MS).toISOString().slice(0, 16).replace('T', ' ')
 
-/** Runs the check for yesterday (WITA) and tells ADMIN / OWNER when something was missed or the check couldn't run. */
-export async function runFormLeakReport(db: PrismaClient, log: (m: string) => void = console.log): Promise<FormLeakResult> {
+/**
+ * Runs the check for yesterday (WITA) and tells ADMIN / OWNER when something needs a look:
+ *  - website form submits the site never accepted and the ERP saved from the browser copy
+ *    (src/lib/form-capture.ts) — the ERP's own yardstick, works without Freshsales;
+ *  - CF7 enquiries arriving with no browser copy at all (plugin < 2026.12.09 still on a site);
+ *  - while Freshsales is still connected: its form contacts the ERP has no form enquiry for.
+ */
+export async function runFormLeakReport(db: PrismaClient, log: (m: string) => void = console.log, opts: { freshsales?: boolean } = {}): Promise<{ title: string | null; body: string }> {
   const { from, to } = previousWitaDay()
-  const r = await findFormLeaks(db, from, to)
   const day = fmtWita(from).slice(0, 10)
-  let title: string, body: string
-  if (!r.ok) {
-    title = `Website form check (${day}) could not run`
-    body = r.reason
-  } else {
-    log(`[form-leak] ${day}: ${r.checked} website-form contacts in Freshsales, ${r.missed.length} without an ERP form inquiry`)
-    if (!r.missed.length) return r
-    const notIn = r.missed.filter(m => !m.inErp).length
-    title = `Website form: ${r.missed.length} of ${r.checked} enquiries on ${day} never reached the ERP webhook`
-    body = r.missed.map(m => `• ${m.name}${m.email ? ` (${m.email})` : ''} — ${m.tripType ?? '?'} — ${fmtWita(m.createdAt).slice(11)} WITA${m.inErp ? '' : ' — NOT in ERP yet'}`).join('\n')
-      + `\n\nIn Freshsales only via the form. ${notIn ? `${notIn} still missing from the ERP. ` : 'All were added to the ERP by the Freshsales sync (without the form\'s ad attribution). '}Check the Samara ERP Tracking plugin / CF7 on the WordPress sites.`
+  const parts: string[] = []
+  let headline: string | null = null
+
+  // ── ERP's own capture (no Freshsales needed) ──
+  const { captureDaySummary } = await import('@/lib/form-capture')
+  const cap = await captureDaySummary(db, from, to).catch(err => { log(`[form-leak] capture summary failed: ${err}`); return null })
+  if (cap) {
+    log(`[form-leak] ${day}: ${cap.total} browser captures (${cap.withContact} with contact), ${cap.server} via server, ${cap.rescued.length} rescued, ${cap.superseded} superseded, ${cap.pending} pending, ${cap.serverWithoutCapture} CF7 without capture`)
+    if (cap.rescued.length) {
+      headline = `Website form: ${cap.rescued.length} enquir${cap.rescued.length === 1 ? 'y' : 'ies'} on ${day} were refused by the website — saved by the ERP`
+      parts.push(cap.rescued.map(r => `• ${r.name}${r.email ? ` (${r.email})` : ''} — ${r.website ?? '?'} — ${r.clientStatus ?? 'no answer seen'} — ${fmtWita(r.at).slice(11)} WITA`).join('\n')
+        + '\nThey are in Leads with a round-robin owner. The guest may have seen an error on the site: check reCAPTCHA / Contact Form 7 there.')
+    }
+    if (cap.pending) parts.push(`${cap.pending} captured form(s) still waiting to be processed — check the server log ([form-capture]).`)
+    if (cap.serverWithoutCapture && !cap.total) {
+      headline ??= `Website form check (${day}): browser capture not running`
+      parts.push(`${cap.serverWithoutCapture} form enquir${cap.serverWithoutCapture === 1 ? 'y' : 'ies'} arrived without a browser copy — a site still runs the old Samara ERP Tracking plugin (< 2026.12.09), so refused forms there are NOT caught.`)
+    }
   }
-  log(`[form-leak] ${title}`)
+
+  // ── Freshsales cross-check, while it is still connected ──
+  if (opts.freshsales) {
+    const r = await findFormLeaks(db, from, to)
+    if (!r.ok) {
+      parts.push(`Freshsales cross-check skipped: ${r.reason}`)
+    } else {
+      log(`[form-leak] ${day}: ${r.checked} website-form contacts in Freshsales, ${r.missed.length} without an ERP form inquiry`)
+      if (r.missed.length) {
+        const notIn = r.missed.filter(m => !m.inErp).length
+        headline ??= `Website form: ${r.missed.length} of ${r.checked} enquiries on ${day} reached Freshsales but not the ERP`
+        parts.push(`In Freshsales but with no ERP form enquiry (not even a browser capture):\n`
+          + r.missed.map(m => `• ${m.name}${m.email ? ` (${m.email})` : ''} — ${m.tripType ?? '?'} — ${fmtWita(m.createdAt).slice(11)} WITA${m.inErp ? '' : ' — NOT in ERP yet'}`).join('\n')
+          + `\n${notIn ? `${notIn} still missing from the ERP. ` : 'All were added to the ERP by the Freshsales sync (without the form\'s ad attribution). '}Check that the site runs Samara ERP Tracking 2026.12.09.`)
+      }
+    }
+  }
+
+  const body = parts.join('\n\n')
+  if (!headline) {
+    if (body) log(`[form-leak] ${day}: ${body}`)
+    return { title: null, body }
+  }
+  log(`[form-leak] ${headline}`)
   const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'OWNER'] } }, select: { id: true } })
-  if (!admins.length) return r
-  await db.notification.createMany({ data: admins.map(u => ({ userId: u.id, type: 'FORM_LEAK', title: title.slice(0, 300), body: body.slice(0, 5000) })) })
-  for (const u of admins) sendPushToUser(db, u.id, { title, body: body.slice(0, 180), url: '/' }).catch(() => {})
-  return r
+  if (!admins.length) return { title: headline, body }
+  await db.notification.createMany({ data: admins.map(u => ({ userId: u.id, type: 'FORM_LEAK', title: headline!.slice(0, 300), body: body.slice(0, 5000) })) })
+  for (const u of admins) sendPushToUser(db, u.id, { title: headline, body: body.slice(0, 180), url: '/' }).catch(() => {})
+  return { title: headline, body }
 }

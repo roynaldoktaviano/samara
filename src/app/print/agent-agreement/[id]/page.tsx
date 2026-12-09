@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
+import { SAMARA_LOGO_WHITE } from '@/lib/brand'
 
 interface AgentData {
   id: string
@@ -305,9 +306,9 @@ function Header() {
     <div className="pg-header">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png"
+        src={SAMARA_LOGO_WHITE}
         alt="Samara Yachting"
-        style={{ height: 22, objectFit: 'contain', filter: 'brightness(0) invert(1)' }}
+        style={{ height: 22, objectFit: 'contain' }}
       />
     </div>
   )
@@ -354,9 +355,9 @@ function CnPAnnex({ year, otiumRate, agent, signDate }: {
         <div className="cover">
           <div className="cover-top">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png"
+            <img src={SAMARA_LOGO_WHITE}
               alt="Samara Yachting"
-              style={{ height: 64, objectFit: 'contain', filter: 'brightness(0) invert(1)', opacity: 0.9 }}
+              style={{ height: 64, objectFit: 'contain', opacity: 0.9 }}
             />
           </div>
           <div className="cover-title">
@@ -580,9 +581,9 @@ export default function AgentAgreementPrint() {
           <div className="cover">
             <div className="cover-top">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png"
+              <img src={SAMARA_LOGO_WHITE}
                 alt="Samara Yachting"
-                style={{ height: 64, objectFit: 'contain', filter: 'brightness(0) invert(1)', opacity: 0.9 }}
+                style={{ height: 64, objectFit: 'contain', opacity: 0.9 }}
               />
             </div>
             <div className="cover-title">
@@ -764,9 +765,9 @@ export default function AgentAgreementPrint() {
           <div className="cover">
             <div className="cover-top">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png"
+              <img src={SAMARA_LOGO_WHITE}
                 alt="Samara Yachting"
-                style={{ height: 64, objectFit: 'contain', filter: 'brightness(0) invert(1)', opacity: 0.9 }}
+                style={{ height: 64, objectFit: 'contain', opacity: 0.9 }}
               />
             </div>
             <div className="cover-title">

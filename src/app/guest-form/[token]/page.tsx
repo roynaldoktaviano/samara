@@ -6,8 +6,9 @@ import { CheckCircle, Loader2, ChevronRight, ChevronLeft, Save, Calendar, MapPin
 import { toast } from 'sonner'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import { formatDate } from '@/lib/format'
+import { SAMARA_LOGO, SAMARA_LOGO_WHITE } from '@/lib/brand'
 
-const LOGO = 'https://samaraliveaboard.com/wp-content/uploads/2025/08/Logo-Samara-icon-192x192-1.png'
+const LOGO = SAMARA_LOGO
 const TEAL = 'var(--brand)'
 const GOLD = 'var(--primary)'  
 
@@ -642,7 +643,7 @@ function GuestFormInner() {
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-[#f0f4f5]">
       <div className="flex flex-col items-center gap-4 text-gray-400">
-        <img src={LOGO} alt="Samara" className="w-14 h-14 opacity-60 animate-pulse" />
+        <img src={LOGO} alt="Samara" className="h-10 w-auto opacity-60 animate-pulse" />
         <Loader2 className="h-6 w-6 animate-spin" />
         <p className="text-sm">Loading your form…</p>
       </div>
@@ -653,7 +654,7 @@ function GuestFormInner() {
   if (error) return (
     <div className="min-h-screen flex items-center justify-center bg-[#f0f4f5] px-4">
       <div className="text-center max-w-sm">
-        <img src={LOGO} alt="Samara" className="w-16 h-16 mx-auto mb-4 opacity-70" />
+        <img src={LOGO} alt="Samara" className="h-10 w-auto mx-auto mb-4 opacity-70" />
         <h1 className="text-xl font-bold text-gray-800 mb-2">Link Not Valid</h1>
         <p className="text-gray-500 text-sm">{error === 'This link has expired' ? 'This guest form link has expired. Please contact us for a new link.' : error}</p>
       </div>
@@ -664,7 +665,7 @@ function GuestFormInner() {
   if (allDone) return (
     <div className="min-h-screen flex items-center justify-center bg-[#f0f4f5] px-4">
       <div className="text-center max-w-sm">
-        <img src={LOGO} alt="Samara" className="w-20 h-20 mx-auto mb-5" />
+        <img src={LOGO} alt="Samara" className="h-12 w-auto mx-auto mb-5" />
         <div className="w-16 h-16 bg-success/15 rounded-full flex items-center justify-center mx-auto mb-4">
           <CheckCircle className="w-9 h-9 text-success" />
         </div>
@@ -708,7 +709,7 @@ function GuestFormInner() {
             {/* Logo + brand */}
             <div className="flex items-center gap-3 mb-6">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={LOGO} alt="Samara" className="w-10 h-10 rounded-lg" />
+              <img src={SAMARA_LOGO_WHITE} alt="Samara Yachting" className="h-9 w-auto" />
               <div>
                 <p className="text-white/50 text-[10px] uppercase tracking-widest">Samara Liveaboard</p>
                 <p className="text-white font-bold text-sm leading-tight">Guest Profile Form</p>
@@ -919,7 +920,7 @@ export default function GuestFormPage() {
       <div className="min-h-screen flex items-center justify-center bg-[#f0f4f5]">
         <div className="flex flex-col items-center gap-4 text-gray-400">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={LOGO} alt="Samara" className="w-14 h-14 opacity-60 animate-pulse" />
+          <img src={LOGO} alt="Samara" className="h-10 w-auto opacity-60 animate-pulse" />
           <Loader2 className="h-6 w-6 animate-spin" />
         </div>
       </div>

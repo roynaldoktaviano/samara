@@ -2,6 +2,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import type { PrismaClient } from '@prisma/client'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 export interface CompanyInfo {
   name:    string
@@ -16,7 +17,7 @@ export interface CompanyInfo {
 
 const DEFAULTS: CompanyInfo = {
   name:    'Samara Yachting',
-  logoUrl: 'https://samaraliveaboard.com/wp-content/uploads/2025/08/Logo-Samara-icon-192x192-1.png',
+  logoUrl: SAMARA_LOGO,
   tagline: 'PREMIUM YACHT EXPERIENCES',
   address: 'Jalan Tukad Badung IXB No.9, Renon, Denpasar Selatan, Kota Denpasar, Bali 80234',
   phone:   '+62 859-5495-1085',

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from 'react'
 import { useParams } from 'next/navigation'
+import { SAMARA_LOGO } from '@/lib/brand'
 
 interface CompanyInfo {
   name:    string
@@ -84,7 +85,7 @@ export default function PaklaringPrintPage() {
 
   const co = company ?? {
     name:    'Samara Yachting',
-    logoUrl: 'https://samaraliveaboard.com/wp-content/uploads/2020/07/Element-1Samara-logo-72ppi-.png',
+    logoUrl: SAMARA_LOGO,
     tagline: 'PREMIUM YACHT EXPERIENCES',
     address: 'Jalan Tukad Badung IXB No.9, Renon, Denpasar Selatan, Kota Denpasar, Bali 80234',
     phone:   '+62 859-5495-1085',
