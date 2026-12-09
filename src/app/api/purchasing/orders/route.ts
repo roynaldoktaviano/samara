@@ -46,6 +46,9 @@ export async function GET(req: NextRequest) {
   const orders = await db.purchaseOrder.findMany({
     where,
     orderBy: { createdAt: 'desc' },
+    // dispatchPhotoKey still holds inline base64 photos on older POs (~8 MB across the list) —
+    // the list never shows it; the detail route (/orders/[id]) still returns it.
+    omit: { dispatchPhotoKey: true },
     include: {
       items: { select: { id: true, itemName: true, unit: true, orderedQty: true, receivedQty: true, unitCost: true, discountType: true, discountValue: true } },
       deliveryLocation: { select: { id: true, name: true, type: true, managedBy: true, yachtId: true } },

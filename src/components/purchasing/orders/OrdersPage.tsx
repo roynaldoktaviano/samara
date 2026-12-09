@@ -712,15 +712,20 @@ export default function OrdersPage({ warehouseView = false, openPoId, onOpenPoHa
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [oRes, iRes, sRes, lRes, eRes, rRes, tripsRes] = await Promise.all([fetch('/api/purchasing/orders'), fetch('/api/purchasing/items'), fetch('/api/purchasing/suppliers'), fetch('/api/purchasing/locations'), fetch('/api/purchasing/employees'), fetch('/api/purchasing/reimburse-accounts'), fetch('/api/purchasing/trips')])
-    if (oRes.ok) setOrders(await oRes.json())
-    if (iRes.ok) setPurchaseItems((await iRes.json()).filter((i: PurchaseItem) => i.isActive))
-    if (sRes.ok) setSuppliers((await sRes.json()).filter((s: { isActive?: boolean }) => s.isActive !== false))
-    if (lRes.ok) setLocations((await lRes.json()).filter((l: StockLocation) => l.isActive !== false))
-    if (eRes.ok) setEmployees(await eRes.json())
-    if (rRes.ok) setReimburseAccounts(await rRes.json())
-    if (tripsRes.ok) setTrips(await tripsRes.json())
-    setLoading(false)
+    // Each source fills in on its own — the PO list no longer waits on the six lookup lists,
+    // and one failed request can't leave the skeleton spinning forever.
+    const get = (url: string, apply: (data: any) => void) =>
+      fetch(url).then(async r => { if (r.ok) apply(await r.json()) }).catch(err => console.error(url, err))
+    const ordersDone = get('/api/purchasing/orders', setOrders).finally(() => setLoading(false))
+    await Promise.all([
+      ordersDone,
+      get('/api/purchasing/items?lite=1', d => setPurchaseItems(d.filter((i: PurchaseItem) => i.isActive))),
+      get('/api/purchasing/suppliers', d => setSuppliers(d.filter((s: { isActive?: boolean }) => s.isActive !== false))),
+      get('/api/purchasing/locations', d => setLocations(d.filter((l: StockLocation) => l.isActive !== false))),
+      get('/api/purchasing/employees', setEmployees),
+      get('/api/purchasing/reimburse-accounts', setReimburseAccounts),
+      get('/api/purchasing/trips', setTrips),
+    ])
   }, [])
 
   useEffect(() => { load() }, [load])

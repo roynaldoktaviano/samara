@@ -11,15 +11,19 @@ const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
 // Request, but item/pricing management itself (POST below) stays Purchasing-only.
 const READ_ALLOWED = [...ALLOWED, 'WAREHOUSE', 'CREW', 'BOAT_CAPTAIN', 'CRUISE_DIRECTOR']
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const role = (session?.user as { role?: string })?.role ?? ''
   if (!session?.user?.id || !roleMatches(role, READ_ALLOWED)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
+  // ?lite=1 drops imageKey — many older items still hold inline base64 photos (~4 MB total),
+  // and pickers like the PO form never show the thumbnail.
+  const lite = req.nextUrl.searchParams.get('lite') === '1'
 
   const [items, lots] = await Promise.all([
     db.purchaseItem.findMany({
       orderBy: [{ type: 'asc' }, { category: 'asc' }, { name: 'asc' }],
+      ...(lite && { omit: { imageKey: true } }),
       include: {
         currentLocation: { select: { id: true, name: true } },
         migratedInventoryItem: { select: { id: true, itemNumber: true } },
