@@ -6,7 +6,7 @@ if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 const SAMARA_ERP_BASE   = 'https://erp.samarayachting.com/api/webhooks';
 const SAMARA_ERP_TENANT = 'samara';
 const SAMARA_TOUCH_KEYS = array('utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid');
-const SAMARA_ERP_VERSION = '2026.12.09';
+const SAMARA_ERP_VERSION = '2026.12.09.1';
 
 // ── 1. Browser: page-view beacon (to this site) + first-touch cookies — no secret here ──
 add_action('wp_footer', function () {
@@ -446,11 +446,40 @@ add_action('wp_footer', function () {
         }
         return { fields: fields, labels: labels };
       }
+      // A CF7 form CF7's own script never set up (form.wpcf7 missing) — e.g. the copy Elementor shows
+      // in a popup (Otium "otium-lm-card" 5514, Dec 2026) — is posted by the browser as a plain page
+      // reload: no reCAPTCHA token, no messages, CF7 refuses it and the guest sees nothing. Set such
+      // forms up when a popup opens / a form is added, and at the latest on submit.
+      function cf7Ready(f) {
+        if (f.wpcf7 || !window.wpcf7 || typeof window.wpcf7.init !== 'function') return !!f.wpcf7;
+        try {
+          window.wpcf7.init(f);
+          var w = f.closest('.wpcf7');
+          if (w) w.classList.replace('no-js', 'js');
+        } catch (err) { return false; }
+        return !!f.wpcf7;
+      }
+      function setupAll(root) {
+        (root || document).querySelectorAll('.wpcf7 > form').forEach(function (f) {
+          // Elementor's hidden popup templates are set up when shown, not before.
+          if (f.closest('[data-elementor-type="popup"]') && !f.closest('.elementor-popup-modal')) return;
+          cf7Ready(f);
+        });
+      }
+      if (window.jQuery) window.jQuery(document).on('elementor/popup/show', function () { setTimeout(setupAll, 60); });
+      document.addEventListener('elementor/popup/show', function () { setTimeout(setupAll, 60); });
       // Capture phase on document: runs before CF7 / Elementor read the form, so the hidden capture
       // id is part of what they post.
       document.addEventListener('submit', function (e) {
         var f = e.target, k = kindOf(f);
         if (!k) return;
+        if (k === 'cf7' && !f.wpcf7 && typeof f.requestSubmit === 'function' && cf7Ready(f)) {
+          // CF7 is now listening: stop this plain post and submit again, so CF7 sends it (AJAX,
+          // reCAPTCHA, messages) and the site's own checks (phone, dates) run on it as usual.
+          e.preventDefault(); e.stopPropagation();
+          setTimeout(function () { f.requestSubmit(); }, 0);
+          return;
+        }
         try {
           var id = newId();
           f.setAttribute('data-samara-capture-id', id);
