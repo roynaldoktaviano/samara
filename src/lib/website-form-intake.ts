@@ -13,6 +13,10 @@ import { cleanValue, trackingFromPayload, withoutDeniedMetaCookies } from '@/lib
 import { fillEmptyOnly, findContactByIdentity, isPlaceholderName, normalizeEmail, toE164 } from '@/lib/contact-identity'
 import { finalizeInquiry } from '@/lib/contact-attribution'
 import { recordVisitorPaidViews } from '@/lib/page-view-attribution'
+import { formKindOf, marketingConsentOf, type FormKind } from '@/lib/lead-tags'
+import { parseSubscriberBrand, upsertSubscriber } from '@/lib/subscribers'
+import { processLeadMagnet } from '@/lib/lead-magnet'
+import { emitTenantEvent } from '@/lib/realtime-bus'
 
 // One website enquiry form submission → Guest / Lead + Inquiry + deal (deal maker), shared by:
 //  - the CF7 webhook (/api/webhooks/cf7) — the normal server-side copy the WordPress plugin sends
@@ -24,6 +28,8 @@ import { recordVisitorPaidViews } from '@/lib/page-view-attribution'
 export type WebsiteFormResult =
   | { ok: true; ownerType: 'customer' | 'lead'; ownerId: string; duplicate: boolean }
   | { ok: true; skipped: 'ignored_form'; formId: string }
+  // Newsletter / lead-magnet sign-up → Marketing › Subscribers, not a lead (src/lib/lead-tags.ts)
+  | { ok: true; skipped: 'newsletter' | 'lead_magnet'; formId: string; subscriberId: string | null }
   | { ok: false; reason: 'insufficient_contact_data' }
 
 // First non-blank of the given keys. The site's JS sends the literal "undefined" for hidden
@@ -80,6 +86,8 @@ const DEFAULT_IGNORED_CF7_FORMS = 'samaraliveaboard.com:90693'
 export async function isIgnoredForm(db: PrismaClient, data: Record<string, unknown>): Promise<string | null> {
   const formId = pickField(data, 'form_id', '_wpcf7')
   if (!formId) return null
+  // Newsletter forms are no longer dropped: they become subscribers (Roy, 9 Dec 2026).
+  if (await formKindOf(db, data) === 'NEWSLETTER') return null
   const formHost = (() => { try { return new URL(formPageUrl(data)).hostname.replace(/^www\./, '') } catch { return '' } })()
   const row = await db.systemSetting.findUnique({ where: { key: 'cf7_ignored_form_ids' } }).catch(() => null)
   const ignored = new Set((row?.textValue ?? DEFAULT_IGNORED_CF7_FORMS).toLowerCase().split(/[\s,]+/).filter(Boolean).map(e => e.replace(/^www\./, '')))
@@ -95,10 +103,15 @@ export async function ingestWebsiteForm(
     requestIp?: string | null
     /** Set when the website never accepted this submit and the ERP saves it from the browser copy. */
     rescued?: { clientStatus: string | null }
+    /** The submit reached only Freshsales and is handed over from there (src/lib/freshsales-form-handoff.ts). */
+    relay?: 'freshsales'
   } = {},
 ): Promise<WebsiteFormResult> {
   const ignoredFormId = await isIgnoredForm(db, data)
   if (ignoredFormId) return { ok: true, skipped: 'ignored_form', formId: ignoredFormId }
+  // Form Lead / Lead Magnet / Newsletter (src/lib/lead-tags.ts)
+  const kind: FormKind = await formKindOf(db, data)
+  const consent = kind === 'NEWSLETTER' ? { given: true, text: 'Newsletter sign-up form' } : marketingConsentOf(data)
 
   // ── Extract fields ────────────────────────────────────────────────────────
   // 'field_*' aliases are the Samara "Request Quote" CF7 form's actual tag names; 'name' etc. are
@@ -128,7 +141,7 @@ export async function ingestWebsiteForm(
   // A rescued submit says so in the enquiry text, so sales know the guest may have seen an error.
   const rescueNote = opts.rescued
     ? `[Saved by the ERP: the website did not accept this form${opts.rescued.clientStatus ? ` (${opts.rescued.clientStatus})` : ''} — the guest may have seen an error message.]`
-    : ''
+    : opts.relay === 'freshsales' ? '[Received via Freshsales — this form did not reach the ERP directly.]' : ''
   const message = [formMessage, rescueNote].filter(Boolean).join('\n\n')
   // Charter-form extras (handover §2 "Trip details"): src/lib/form-trip-details.ts
   const destinationText = pickField(data, 'field_Destination', 'destination')
@@ -184,6 +197,9 @@ export async function ingestWebsiteForm(
   // An ISO-2 country code the page itself sends (Otium 5514 "country": "US") is used like the IP guess.
   const ipCountry = nationalityFromIso2(pickField(data, 'country')) || countryFromIp(pickField(data, 'visitor_ip') || opts.requestIp || '')
 
+  if (kind === 'NEWSLETTER' || kind === 'LEAD_MAGNET') {
+    return ingestSubscriber(db, tenant, data, kind, { email, firstName, name: [firstName, lastName].filter(Boolean).join(' '), url, website, tripType, leadMagnet })
+  }
   if (!firstName && !email && !phone) return { ok: false, reason: 'insufficient_contact_data' }
 
   const fullName = [firstName, lastName].filter(Boolean).join(' ') || email || phone
@@ -209,6 +225,10 @@ export async function ingestWebsiteForm(
   const brand: WhatsappBrand = clampTenantBrand(tenant.slug,
     /siloina/.test(brandField) ? 'SILOINA' : /otium/.test(brandField) ? 'OTIUM' : /mischief/.test(brandField) ? 'MISCHIEF' : /samara/.test(brandField) ? 'SAMARA'
       : brandForInquiry(website, tripType, tenantDefaultBrand(tenant.slug)))
+
+  const leadTag = 'FORM_LEAD'
+  // Subscriber brand can be one the WhatsApp brands don't have (Flores Runaway)
+  const subscriberBrand = parseSubscriberBrand(brandField) ?? parseSubscriberBrand(website) ?? brand
 
   // Set when this submission created a brand-new Lead → "New lead" notice after commit.
   let newLeadId: string | null = null
@@ -247,6 +267,9 @@ export async function ingestWebsiteForm(
       if (Object.keys(fill).length || Object.keys(rename).length) {
         await tx.lead.update({ where: { id: match.id }, data: { ...fill, ...rename } })
       }
+      // First tag sticks (an existing lead keeps how it first came in). Marketing status: a ticked
+      // updates box subscribes (upsertSubscriber below); without it an existing lead is left as it was.
+      await tx.lead.updateMany({ where: { id: match.id, leadTag: null }, data: { leadTag } })
       ownerId = match.id
     } else {
       ownerType = 'lead'
@@ -259,11 +282,24 @@ export async function ingestWebsiteForm(
           phone:       phone     || null,
           nationality: ipCountry || null,
           ...tripExtras,
+          leadTag,
+          // A form lead never agreed to marketing mail unless it ticked the box (Roy, 9 Dec 2026)
+          marketingStatus: consent.given ? 'SUBSCRIBED' : 'UNSUBSCRIBED',
+          marketingStatusAt: new Date(),
         },
         select: { id: true },
       })
       ownerId = created.id
       newLeadId = created.id
+    }
+
+    // Ticked the updates / newsletter box → also a subscriber (source = this form's kind)
+    if (consent.given && email) {
+      await upsertSubscriber(tx, {
+        email, name: fullName !== email ? fullName : null, brand: subscriberBrand,
+        source: 'FORM', consentText: consent.text,
+        website: website || null, pageUrl: url || null, formId: pickField(data, 'form_id', '_wpcf7') || null,
+      })
     }
 
     // Same submission already recorded moments ago → don't store a second copy.
@@ -348,13 +384,13 @@ export async function ingestWebsiteForm(
   // "New lead" notice don't wait on each other's push round-trips.
   await Promise.all([
     flushDealPushes(db, pushes, { tenantId: tenant.id }),
-    newLeadId ? notifyNewLead(db, newLeadId, { via: opts.rescued ? 'Website form (saved by the ERP)' : 'Website form', tenantId: tenant.id }) : null,
+    newLeadId ? notifyNewLead(db, newLeadId, { via: opts.rescued ? 'Website form (saved by the ERP)' : opts.relay === 'freshsales' ? 'Website form (via Freshsales)' : 'Website form', tenantId: tenant.id }) : null,
   ])
 
   logActivity({
     userId: '', userName: 'Website CF7', userRole: 'SYSTEM',
     action: 'CREATE', entity: ownerType === 'customer' ? 'Customer' : 'Lead', entityId: ownerId,
-    detail: `Website inquiry${opts.rescued ? ' (saved from the browser)' : ''}: ${fullName}${formMessage ? ` · ${formMessage}` : ''}`,
+    detail: `Website inquiry${opts.rescued ? ' (saved from the browser)' : opts.relay === 'freshsales' ? ' (via Freshsales)' : ''}: ${fullName}${formMessage ? ` · ${formMessage}` : ''}`,
   }, db).catch(() => {})
 
   // Attach this visitor's page-view history (recorded anonymously up to now via
@@ -370,4 +406,56 @@ export async function ingestWebsiteForm(
   }
 
   return { ok: true, ownerType, ownerId, duplicate: false }
+}
+
+/**
+ * Newsletter / lead-magnet sign-up → Marketing › Subscribers (src/lib/subscribers.ts). Not a lead:
+ * no owner, deal, enquiry or notice (Roy, 9 Dec 2026). Brand: the form's hidden "brand" field, else
+ * the site. Optional hidden "subscribe_date" (ISO) is honoured when it isn't in the future.
+ * Newsletter = consent by signing up; lead magnet = consent only with the updates box ticked (else
+ * kept, never mailed) — and its PDF email goes out as the brand (src/lib/lead-magnet.ts).
+ */
+async function ingestSubscriber(
+  db: PrismaClient,
+  tenant: { id: string; slug: string },
+  data: Record<string, unknown>,
+  kind: 'NEWSLETTER' | 'LEAD_MAGNET',
+  p: { email: string; firstName: string; name: string; url: string; website: string; tripType: string; leadMagnet: string },
+): Promise<WebsiteFormResult> {
+  const formId = pickField(data, 'form_id', '_wpcf7')
+  if (!p.email) return { ok: false, reason: 'insufficient_contact_data' }
+  const brandField = pickField(data, 'brand', 'erp_brand', 'site_brand')
+  // WhatsApp-style brand (picks the lead-magnet design) — same rule as an enquiry
+  const waBrand: WhatsappBrand = clampTenantBrand(tenant.slug, (() => {
+    const b = brandField.toLowerCase()
+    return /siloina/.test(b) ? 'SILOINA' : /otium/.test(b) ? 'OTIUM' : /mischief/.test(b) ? 'MISCHIEF' : /samara/.test(b) ? 'SAMARA'
+      : brandForInquiry(p.website, p.tripType, tenantDefaultBrand(tenant.slug))
+  })())
+  // Subscriber brand may be one the WhatsApp brands don't have (Flores Runaway)
+  const brand = parseSubscriberBrand(brandField) ?? parseSubscriberBrand(p.website) ?? waBrand
+  const rawDate = parseDate(pickField(data, 'subscribe_date', 'subscribed_at'))
+  const subscribedAt = rawDate && rawDate.getTime() <= Date.now() ? rawDate : null
+  const box = marketingConsentOf(data)
+  const consent = kind === 'NEWSLETTER' || box.given
+  const res = await upsertSubscriber(db, {
+    email: p.email, name: p.name || null, brand, source: kind === 'NEWSLETTER' ? 'NEWSLETTER' : 'LEAD_MAGNET', subscribedAt,
+    consent,
+    consentText: box.text ?? (kind === 'NEWSLETTER' ? 'Newsletter sign-up form' : null),
+    website: p.website || null, pageUrl: p.url || null, formId: formId || null,
+    rawPayload: formPayloadToJsonSafe(data),
+  })
+  emitTenantEvent(tenant.id, 'leads')
+  if (kind === 'LEAD_MAGNET') {
+    // In the background: the website shouldn't wait on the mail server (long-running pm2 server).
+    void processLeadMagnet(db, {
+      tenantId: tenant.id, subscriberId: res?.id ?? null, email: p.email, firstName: p.firstName || null,
+      fullName: p.name || p.email, brand: waBrand, pageUrl: p.url, leadMagnetValue: p.leadMagnet,
+    })
+  }
+  logActivity({
+    userId: '', userName: 'Website CF7', userRole: 'SYSTEM',
+    action: 'CREATE', entity: 'NewsletterSubscriber', entityId: res?.id ?? '',
+    detail: `${kind === 'NEWSLETTER' ? 'Newsletter sign-up' : `Lead magnet${p.leadMagnet ? ` (${p.leadMagnet})` : ''}`}${res?.created === false ? ' (already a subscriber)' : ''}: ${p.email} · ${brand}`,
+  }, db).catch(() => {})
+  return { ok: true, skipped: kind === 'NEWSLETTER' ? 'newsletter' : 'lead_magnet', formId: formId || kind.toLowerCase(), subscriberId: res?.id ?? null }
 }

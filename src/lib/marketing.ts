@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { renderBlocksToHtml, injectUnsubscribeUrl, injectPreviewText, type EmailBlock } from '@/lib/email-builder'
 import { sendBulkEmail } from '@/lib/resend-mailer'
 import { leadWebsiteWhere } from '@/lib/lead-website'
+import { subscriberWhere, unsubscribedEmailList, type SubscriberCategory } from '@/lib/subscribers'
 
 export interface CustomerConditions {
   yachtIds?: string[] // guest has at least one booking on ANY of these yachts (OR)
@@ -14,6 +15,8 @@ export interface AudienceSourceFilter {
   conditions?: CustomerConditions // customers only — rule-based membership, independent of the per-person picker
   websites?: string[] // leads only — lead has at least one inquiry submitted from ANY of these sites (Inquiry.website)
   excludeIds?: string[] // individually unchecked in the per-person picker
+  subscriberBrands?: string[] // subscribers only — any of these brands (SubscriberBrand)
+  subscriberCategory?: SubscriberCategory // subscribers only — rolling New (< 6 months) / Old
 }
 
 export interface AudienceSources {
@@ -21,6 +24,8 @@ export interface AudienceSources {
   leads?: AudienceSourceFilter | boolean
   agents?: AudienceSourceFilter | boolean
   agentLeads?: AudienceSourceFilter | boolean
+  /** Marketing › Subscribers (newsletter / opted-in form leads), subscribed + not junk only. */
+  subscribers?: AudienceSourceFilter | boolean
   internal?: AudienceSourceFilter | boolean
   /** Internal staff narrowed to Sales/Marketing (incl. combined roles) + Admin. */
   internalSalesMarketing?: AudienceSourceFilter | boolean
@@ -41,7 +46,7 @@ export const INTERNAL_SALES_MARKETING_ROLES = ['SALES', 'MARKETING', 'SALES_MARK
 export interface AudienceMember {
   email: string
   name: string | null
-  sourceType: 'CUSTOMER' | 'LEAD' | 'AGENT' | 'AGENT_LEAD_CONTACT' | 'INTERNAL' | 'MANUAL'
+  sourceType: 'CUSTOMER' | 'LEAD' | 'AGENT' | 'AGENT_LEAD_CONTACT' | 'INTERNAL' | 'MANUAL' | 'SUBSCRIBER'
   sourceId: string | null
 }
 
@@ -200,6 +205,7 @@ export async function resolveAudience(db: PrismaClient, sources: AudienceSources
   const leadFilter = asFilter(sources.leads)
   if (leadFilter) {
     const excluded = excludeSet(leadFilter.excludeIds)
+    // A lead that never agreed to marketing mail (form lead without the updates box) is left out.
     const where: Record<string, unknown> = { deletedAt: null, email: { not: null, contains: '@' } }
     if (leadFilter.search) {
       where.OR = [
@@ -207,11 +213,31 @@ export async function resolveAudience(db: PrismaClient, sources: AudienceSources
         { email: { contains: leadFilter.search, mode: 'insensitive' } },
       ]
     }
-    if (leadFilter.websites?.length) where.AND = [leadWebsiteWhere(leadFilter.websites)]
+    where.AND = [
+      { OR: [{ marketingStatus: null }, { marketingStatus: { not: 'UNSUBSCRIBED' } }] },
+      ...(leadFilter.websites?.length ? [leadWebsiteWhere(leadFilter.websites)] : []),
+    ]
     const leads = await db.lead.findMany({ where, select: { id: true, name: true, email: true } })
     for (const l of leads) {
       if (l.email && !excluded.has(l.id) && !byEmail.has(l.email.toLowerCase())) {
         byEmail.set(l.email.toLowerCase(), { email: l.email, name: l.name, sourceType: 'LEAD', sourceId: l.id })
+      }
+    }
+  }
+
+  const subscriberFilter = asFilter(sources.subscribers)
+  if (subscriberFilter) {
+    const excluded = excludeSet(subscriberFilter.excludeIds)
+    const unsub = await unsubscribedEmailList(db)
+    const brands = subscriberFilter.subscriberBrands ?? []
+    const base = subscriberWhere({ category: subscriberFilter.subscriberCategory ?? null, search: subscriberFilter.search ?? null, status: 'SUBSCRIBED' }, unsub)
+    const subs = await db.newsletterSubscriber.findMany({
+      where: brands.length ? { AND: [base, { brand: { in: brands } }] } : base,
+      select: { id: true, name: true, email: true },
+    })
+    for (const sub of subs) {
+      if (!excluded.has(sub.id) && !byEmail.has(sub.email.toLowerCase())) {
+        byEmail.set(sub.email.toLowerCase(), { email: sub.email, name: sub.name, sourceType: 'SUBSCRIBER', sourceId: sub.id })
       }
     }
   }

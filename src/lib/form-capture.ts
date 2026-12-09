@@ -33,6 +33,9 @@ const SAME_PERSON_WINDOW_MS = 60 * 60_000
 // More captures than this from one IP in an hour = a script, not a guest.
 const MAX_PER_IP_PER_HOUR = 15
 
+// First plugin version whose CF7 capture is only sent when CF7 itself sends the form.
+const CF7_SENDS_ONLY_REAL_SUBMITS = '2026.12.09.2'
+
 const HONEYPOT_RE = /(^|_)(hp|honeypot|field_hp|website_url_hp)$/i
 
 function website(pageUrl: string): string | null {
@@ -133,8 +136,16 @@ export async function processFormCaptures(db: PrismaClient, tenant: { id: string
       db.formCapture.updateMany({ where: { id: c.id, processedAt: null, serverAt: null }, data: { processedAt: new Date(), outcome, leadId: owner.leadId ?? null, customerId: owner.customerId ?? null } })
     try {
       const data = (c.payload ?? {}) as Record<string, unknown>
-      const { email, phone } = formContact(data)
-      if (!c.hasContact || (!email && !phone)) { await done('skipped:no_contact'); run.skipped++; continue }
+      const { email, phone, phoneE164 } = formContact(data)
+      // A typed "123" is no way to reach anyone: a real email or a phone that makes a valid number.
+      if (!c.hasContact || (!email && !phoneE164)) { await done('skipped:no_contact'); run.skipped++; continue }
+      // Plugin 2026.12.09.1 sent the copy of every CF7 submit attempt, also ones the site's own
+      // script stopped before CF7 (Otium card: bad phone, empty name) — CF7 never answered those
+      // (no clientStatus), so they are not a refused form but an unfinished one. From .2 on the copy
+      // of a CF7 form is only sent when CF7 really sends it.
+      if (c.formKind === 'cf7' && !c.clientStatus && pickField(data, 'samara_erp_plugin') < CF7_SENDS_ONLY_REAL_SUBMITS) {
+        await done('skipped:no_cf7_answer'); run.skipped++; continue
+      }
       if (Object.entries(data).some(([k, v]) => HONEYPOT_RE.test(k) && typeof v === 'string' && v.trim())) { await done('skipped:honeypot'); run.skipped++; continue }
       if (await isIgnoredForm(db, data)) { await done('skipped:ignored_form'); run.skipped++; continue }
       if (c.visitorIp) {
@@ -151,7 +162,7 @@ export async function processFormCaptures(db: PrismaClient, tenant: { id: string
         await db.formCapture.update({ where: { id: c.id }, data: { outcome: `skipped:${r.reason}` } })
         run.skipped++
       } else if ('skipped' in r) {
-        await db.formCapture.update({ where: { id: c.id }, data: { outcome: 'skipped:ignored_form' } })
+        await db.formCapture.update({ where: { id: c.id }, data: { outcome: r.skipped === 'ignored_form' ? 'skipped:ignored_form' : r.skipped } })
         run.skipped++
       } else {
         await db.formCapture.update({ where: { id: c.id }, data: { outcome: 'rescued', ...(r.ownerType === 'customer' ? { customerId: r.ownerId } : { leadId: r.ownerId }) } })
@@ -206,7 +217,8 @@ export async function captureDaySummary(db: PrismaClient, from: Date, to: Date):
   const [{ n }] = await db.$queryRawUnsafe<{ n: number }[]>(`
     SELECT count(*)::int n FROM "Inquiry" i
      WHERE i.source = 'CF7' AND i."createdAt" >= $1 AND i."createdAt" < $2
-       AND coalesce(i."rawPayload"->>'samara_capture_id', '') = ''`, from, to)
+       AND coalesce(i."rawPayload"->>'samara_capture_id', '') = ''
+       AND coalesce(i."rawPayload"->>'erp_via', '') <> 'freshsales'`, from, to)
   s.serverWithoutCapture = n
   return s
 }

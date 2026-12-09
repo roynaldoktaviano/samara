@@ -52,7 +52,8 @@ export async function findFormLeaks(db: PrismaClient, from: Date, to: Date): Pro
       FROM "Inquiry" i
       LEFT JOIN "Lead" l ON l.id = i."leadId"
       LEFT JOIN "Customer" c ON c.id = i."customerId"
-     WHERE i.source = 'CF7' AND i."createdAt" >= $1`, new Date(+from - 24 * 60 * 60 * 1000))
+     WHERE i.source = 'CF7' AND i."createdAt" >= $1
+       AND coalesce(i."rawPayload"->>'erp_via', '') <> 'freshsales'`, new Date(+from - 24 * 60 * 60 * 1000))
   const emails = new Set(inquiries.map(i => normEmail(i.email)).filter(Boolean))
   const phones = new Set(inquiries.map(i => normPhone(i.phone)).filter(Boolean))
 

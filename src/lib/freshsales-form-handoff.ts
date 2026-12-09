@@ -1,0 +1,199 @@
+import type { PrismaClient } from '@prisma/client'
+import { AGENT_PIPELINE, OLD_PIPELINE, normEmail, normPhone } from '@/lib/freshsales-erp-sync'
+import { looksLikeTest } from '@/lib/deal-quality'
+import { ingestWebsiteForm } from '@/lib/website-form-intake'
+import { normalizeEmail, toE164 } from '@/lib/contact-identity'
+
+// Freshsales → ERP form hand-off (Roy, 9 Dec 2026: "freshsales udah ga ada salesowner, jadi oper aja
+// dari freshsales ke erp nanti salesownernya ditentukan erp").
+//
+// A website / landing-page form that reached Freshsales but not the ERP webhook (refused by CF7, a CF7
+// form in an Elementor popup, an old plugin …) is replayed into the ERP's own form intake
+// (src/lib/website-form-intake.ts) exactly as if the webhook had received it: Lead (or the existing
+// Guest / Lead), an Inquiry with the form's answers and ad touch, and the ERP deal maker — which picks
+// the owner by the ERP's rules (the contact's active owner, else Leads Distribution round-robin), opens
+// or joins the deal, and notifies. Freshsales owners are ignored (it no longer assigns any).
+//
+// Two kinds of Freshsales event in the window:
+//  - a NEW contact made by a form (Trip Type / Referer / Form Source filled), with or without a deal
+//    (the Otium lead-magnet form makes no deal);
+//  - a form-made DEAL (deal maker fields: cf_trip_type_form / cf_request_form / utm …) on a contact
+//    that existed before — a returning person enquiring again.
+// Skipped when the ERP already has an enquiry or deal for that person within ±60 min of the event
+// (the webhook did get it, or the old create-only sync already copied it), for test names, and when
+// already handed off (Inquiry.rawPayload.fs_event). Runs before the create-only reconcile, so that one
+// then sees these people as known and leaves them alone.
+
+type Json = Record<string, unknown>
+type Log = (m: string) => void
+
+const HOUR_MS = 60 * 60_000
+const SAME_EVENT_MS = 60 * 60_000
+// A deal created within this long after its contact belongs to that contact's first submit.
+const NEW_CONTACT_DEAL_MS = 30 * 60_000
+const TEST_EMAIL_RE = /^abots\+|@example\.|^test@/i
+const CONTACT_FORM_KEYS = ['cf_trip_type', 'cf_referer_field', 'cf_form_source', 'cf_art_der_reise', 'cf_anfrage']
+const DEAL_FORM_KEYS = ['cf_trip_type_form', 'cf_request_form', 'cf_lead_source_channel', 'cf_utm_source', 'cf_utm_medium', 'cf_utm_campaign', 'cf_gcl_id']
+
+const s = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
+const first = (...v: unknown[]) => v.map(s).find(Boolean) ?? ''
+const has = (o: Json, keys: string[]) => keys.some(k => s(o[k]))
+const http = (...v: unknown[]) => v.map(s).find(x => /^https?:\/\//i.test(x)) ?? ''
+// Click ids from Freshsales are sometimes junk the page put there ("otium") — only real-looking ones.
+const clickId = (v: unknown) => { const x = s(v); return x.length >= 12 && /\d/.test(x) ? x : '' }
+
+/** The CF7-webhook-shaped payload of one Freshsales form submit: deal custom fields first, then the contact's. */
+function formPayload(c: { id: string; name: string | null; email: string | null; phone: string | null; raw: unknown }, deal: { id: string; customFields: unknown } | null, eventKey: string): Json {
+  const raw = (c.raw ?? {}) as Json
+  const cf = (raw.custom_field ?? {}) as Json
+  const dcf = (deal?.customFields ?? {}) as Json
+  const tripType = first(dcf.cf_trip_type_form, cf.cf_trip_type, cf.cf_art_der_reise)
+  const campaign = first(dcf.cf_utm_campaign, cf.cf_utm_campaign)
+  const pageUrl = http(dcf.cf_landing_url, cf.cf_referer_field, cf.cf_telefon_wa_lead_field, dcf.cf_website)
+  // Brand when the trip type / page / campaign names it (Otium lead-magnet form: trip type "lead_magnet",
+  // campaign "01.11 Otium Raja TOFU Campaign"); else the intake decides from the trip type and site.
+  const brandText = [tripType, pageUrl, campaign, s(cf.cf_referer_field)].join(' ')
+  const brand = /siloina/i.test(brandText) ? 'siloina' : /otium/i.test(brandText) ? 'otium' : /mischief|#MC\b|\(MC\)/i.test(brandText) ? 'mischief' : ''
+  const nights = first(dcf.cf_number_of_nights, cf.cf_duration)
+  return {
+    'first-name': first(raw.first_name, cf.cf_vorname) || (!raw.last_name ? s(c.name) : ''),
+    'last-name': first(raw.last_name, cf.cf_nachname),
+    email: first(c.email, raw.email, cf.cf_e_mail_adresse),
+    phone: first(dcf.cf_phonewa_form, cf.cf_whatsapp_number, raw.mobile_number, c.phone, raw.work_number, cf.cf_mobile_number_backup, cf.cf_telefon_wa_lead_field && !/^https?:/i.test(s(cf.cf_telefon_wa_lead_field)) ? cf.cf_telefon_wa_lead_field : ''),
+    'trip-type': tripType,
+    'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date),
+    'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date),
+    guests: first(dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste),
+    duration: /^\d+$/.test(nights) ? `${nights} nights` : nights,
+    message: first(dcf.cf_request_form, cf.cf_details_and_special_requests, cf.cf_anfrage, cf.cf_comments),
+    'page-url': pageUrl,
+    brand,
+    utm_source: first(dcf.cf_utm_source, cf.cf_utm_source, cf.cf_form_source),
+    utm_medium: first(dcf.cf_utm_medium, cf.cf_utm_medium),
+    utm_campaign: campaign,
+    utm_term: first(dcf.cf_utm_term, cf.cf_utm_term),
+    utm_content: first(dcf.cf_utm_content, cf.cf_utm_content),
+    gclid: clickId(first(dcf.cf_gcl_id, cf.cf_gclid)),
+    gbraid: clickId(first(dcf.cf_gbraid, cf.cf_gbraid)),
+    wbraid: clickId(first(dcf.cf_wbraid, cf.cf_wbraid)),
+    fbclid: clickId(cf.cf_fbclid),
+    _fbp: first(dcf.cf_meta_fbp),
+    user_agent: first(dcf.cf_browser_user_agent),
+    ad_consent: first(cf.cf_ad_consent),
+    consent_region: first(cf.cf_consent_region),
+    // Hand-off bookkeeping (kept in Inquiry.rawPayload): idempotency key + where it came from.
+    fs_event: eventKey,
+    fs_contact_id: c.id,
+    ...(deal ? { fs_deal_id: deal.id } : {}),
+    erp_via: 'freshsales',
+  }
+}
+
+/** Does the ERP already hold an enquiry / deal of this person around the event (the webhook got it)? */
+async function erpHadIt(db: PrismaClient, email: string, phone: string, fsLeadId: string | null, at: Date): Promise<boolean> {
+  const e = normEmail(email)
+  const p164 = toE164(phone)
+  // Freshsales often holds the number without its country code ("3055869889") — last 10 digits, as the sync matches.
+  const p10 = normPhone(phone)
+  const [leads, custs] = await Promise.all([
+    db.$queryRawUnsafe<{ id: string }[]>(`
+      SELECT id FROM "Lead"
+       WHERE id = $1 OR ($2::text IS NOT NULL AND lower(email) = $2) OR ($3::text IS NOT NULL AND "phoneE164" = $3)
+          OR ($4::text IS NOT NULL AND right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = $4)`,
+      fsLeadId ?? '', e, p164, p10),
+    db.$queryRawUnsafe<{ id: string }[]>(`
+      SELECT id FROM "Customer"
+       WHERE "deletedAt" IS NULL AND (($1::text IS NOT NULL AND lower(email) = $1) OR ($2::text IS NOT NULL AND "phoneE164" = $2)
+          OR ($3::text IS NOT NULL AND right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = $3))`,
+      e, p164, p10),
+  ])
+  const leadIds = leads.map(l => l.id), custIds = custs.map(c => c.id)
+  if (!leadIds.length && !custIds.length) return false
+  const from = new Date(+at - SAME_EVENT_MS), to = new Date(+at + SAME_EVENT_MS)
+  const person = [...(leadIds.length ? [{ leadId: { in: leadIds } }] : []), ...(custIds.length ? [{ customerId: { in: custIds } }] : [])]
+  const [inq, deal] = await Promise.all([
+    db.inquiry.count({ where: { OR: person, createdAt: { gte: from, lte: to }, NOT: { source: 'freshsales' } } }),
+    db.deal.count({ where: { OR: person, createdAt: { gte: from, lte: to } } }),
+  ])
+  return inq + deal > 0
+}
+
+export type HandoffResult = { handedOff: number; alreadyInErp: number; done: number; skipped: number; failed: number }
+
+export async function handOffFreshsalesForms(
+  db: PrismaClient,
+  tenant: { id: string; slug: string },
+  opts: { sinceMs?: number; apply?: boolean; log?: Log } = {},
+): Promise<HandoffResult> {
+  const log = opts.log ?? console.log
+  const apply = opts.apply !== false
+  const since = new Date(Date.now() - (opts.sinceMs ?? 24 * HOUR_MS))
+  const r: HandoffResult = { handedOff: 0, alreadyInErp: 0, done: 0, skipped: 0, failed: 0 }
+
+  const [pipelines, newContacts, newDeals] = await Promise.all([
+    db.freshsalesLookup.findMany({ where: { kind: 'DEAL_PIPELINE' }, select: { fsId: true, name: true } }),
+    db.freshsalesContact.findMany({ where: { isDeleted: false, fsCreatedAt: { gte: since } }, select: { id: true, name: true, email: true, phone: true, raw: true, fsCreatedAt: true, leadId: true } }),
+    db.freshsalesDeal.findMany({ where: { isDeleted: false, fsCreatedAt: { gte: since } }, select: { id: true, name: true, customFields: true, contactFsIds: true, pipelineFsId: true, fsCreatedAt: true } }),
+  ])
+  const pipelineName = new Map(pipelines.map(p => [p.fsId, p.name]))
+  const guestDeals = newDeals.filter(d => {
+    const name = pipelineName.get(d.pipelineFsId ?? '') ?? ''
+    return name !== AGENT_PIPELINE && !OLD_PIPELINE.test(name)
+  })
+
+  type Ev = { key: string; at: Date; contactId: string; deal: (typeof guestDeals)[number] | null }
+  const events: Ev[] = []
+  const newContactIds = new Set<string>()
+  for (const c of newContacts) {
+    const cf = (((c.raw ?? {}) as Json).custom_field ?? {}) as Json
+    if (!has(cf, CONTACT_FORM_KEYS)) continue
+    newContactIds.add(c.id)
+    const deal = guestDeals.find(d => d.contactFsIds.includes(c.id) && Math.abs(+(d.fsCreatedAt ?? 0) - +c.fsCreatedAt!) <= NEW_CONTACT_DEAL_MS) ?? null
+    events.push({ key: `contact:${c.id}`, at: c.fsCreatedAt!, contactId: c.id, deal })
+  }
+  for (const d of guestDeals) {
+    const holder = d.contactFsIds[0]
+    if (!holder || newContactIds.has(holder) || !has((d.customFields ?? {}) as Json, DEAL_FORM_KEYS)) continue
+    events.push({ key: `deal:${d.id}`, at: d.fsCreatedAt!, contactId: holder, deal: d })
+  }
+  if (!events.length) return r
+
+  const contacts = new Map((await db.freshsalesContact.findMany({ where: { id: { in: [...new Set(events.map(e => e.contactId))] } }, select: { id: true, name: true, email: true, phone: true, raw: true, leadId: true } })).map(c => [c.id, c]))
+  const done = new Set((await db.$queryRawUnsafe<{ k: string }[]>(
+    `SELECT "rawPayload"->>'fs_event' k FROM "Inquiry" WHERE "rawPayload"->>'fs_event' = ANY($1::text[])`, events.map(e => e.key))).map(x => x.k))
+
+  for (const ev of events.sort((a, b) => +a.at - +b.at)) {
+    if (done.has(ev.key)) { r.done++; continue }
+    const c = contacts.get(ev.contactId)
+    if (!c) { r.skipped++; continue }
+    const data = formPayload(c, ev.deal, ev.key)
+    const email = normalizeEmail(s(data.email)) ?? ''
+    const phone = s(data.phone)
+    const name = [s(data['first-name']), s(data['last-name'])].filter(Boolean).join(' ') || c.name
+    if ((!email && !phone) || looksLikeTest(name, c.name, email) || TEST_EMAIL_RE.test(email)) { r.skipped++; continue }
+    // phinisi.com (yacht build / buy / sell — not a charter enquiry, form source "pfform01") stays out
+    // until it is decided where those leads go.
+    const ccf = (((c.raw ?? {}) as Json).custom_field ?? {}) as Json
+    if (/phinisi/i.test(s(ccf.cf_referer_field)) || /^pfform/i.test(s(ccf.cf_form_source))) { r.skipped++; continue }
+    if (await erpHadIt(db, email, phone, c.leadId, ev.at)) { r.alreadyInErp++; continue }
+    if (!apply) { r.handedOff++; log(`[fs-handoff] would hand off ${ev.key} ${name} <${email || phone}> ${s(data['trip-type'])}`); continue }
+    try {
+      const res = await ingestWebsiteForm(db, tenant, data, { relay: 'freshsales' })
+      if (!res.ok || 'skipped' in res) { r.skipped++; continue }
+      r.handedOff++
+      // Link the Freshsales contact to the ERP lead it became (history panel, later syncs).
+      if (res.ownerType === 'lead') {
+        await db.lead.updateMany({ where: { id: res.ownerId, freshsalesContactId: null }, data: { freshsalesContactId: c.id } }).catch(() => {})
+        await db.freshsalesContact.updateMany({ where: { id: c.id, leadId: null }, data: { leadId: res.ownerId } }).catch(() => {})
+      } else {
+        await db.freshsalesContact.updateMany({ where: { id: c.id, customerId: null }, data: { customerId: res.ownerId } }).catch(() => {})
+      }
+      log(`[fs-handoff] ${ev.key} ${name} → ${res.ownerType} ${res.ownerId}${res.duplicate ? ' (duplicate)' : ''}`)
+    } catch (err) {
+      r.failed++
+      log(`[fs-handoff] ${ev.key} failed: ${String((err as Error)?.message ?? err).slice(0, 300)}`)
+    }
+  }
+  if (r.handedOff || r.failed) log(`[fs-handoff] ${JSON.stringify(r)}`)
+  return r
+}

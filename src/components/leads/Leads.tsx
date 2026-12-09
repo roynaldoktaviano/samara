@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal } from 'lucide-react'
+import { Tag, UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal } from 'lucide-react'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
@@ -29,6 +29,7 @@ import { InquiryAttributionDialog, WaMatchBadge, hasAttribution, hasWaBadge, typ
 import { LEAD_ORIGINS, LEAD_ORIGIN_LABEL, LEAD_ORIGIN_COLOR, INQUIRY_FORM_LABEL, classifyLeadOrigin, formPageLabel, type LeadOrigin } from '@/lib/lead-origin'
 import FreshsalesImportModal from '@/components/shared/FreshsalesImportModal'
 import { LEAD_ENTRY_SOURCES, LEAD_ENTRY_SOURCE_LABEL, type LeadEntrySource } from '@/lib/lead-entry-source'
+import { LEAD_TAGS, LEAD_TAG_LABEL, type LeadTag } from '@/lib/lead-tags'
 import { LEAD_STAGES, LEAD_STAGE_LABEL, LEAD_STAGE_COLOR, type LeadStage } from '@/lib/lead-pipeline'
 import { toast } from 'sonner'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
@@ -71,10 +72,21 @@ interface Lead {
   instagramConversations?: ChatThreadSummary[]
   // Where the lead first came in from (src/lib/lead-entry-source.ts).
   entrySource?: LeadEntrySource | null
+  // Website enquiry-form lead (src/lib/lead-tags.ts)
+  leadTag?: LeadTag | null
   // Detail only (GET /api/leads/[id]): deal name (src/lib/deal-name.ts) + the guest it became.
   dealName?: string
   guestId?: string | null
   bookingId?: string | null
+}
+
+// Form Lead tag — small pill under the name.
+const LEAD_TAG_CLASS: Record<LeadTag, string> = {
+  FORM_LEAD: 'bg-info/10 text-info',
+}
+function LeadTagPill({ tag }: { tag?: LeadTag | null }) {
+  if (!tag || !LEAD_TAG_CLASS[tag]) return null
+  return <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${LEAD_TAG_CLASS[tag]}`}>{LEAD_TAG_LABEL[tag]}</span>
 }
 
 // Entry source shown as one small coloured icon in front of the contact details (label on hover).
@@ -229,6 +241,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [sources, setSources] = useState<string[]>([])
   const [originFilter, setOriginFilter] = useState<LeadOrigin | 'all'>('all')
   const [stageFilter, setStageFilter] = useState<LeadStage | 'all'>('all')
+  const [tagFilter, setTagFilter] = useState<LeadTag | 'NONE' | 'all'>('all')
   const [channel, setChannel] = useState<LeadChannel>('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -318,6 +331,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
         if (originFilter !== 'all' && channel !== 'INSTANT_FORM') params.set('origin', originFilter)
       }
       if (stageFilter !== 'all') params.set('stage', stageFilter)
+      if (tagFilter !== 'all') params.set('tag', tagFilter)
       if (channel !== 'all') params.set('channel', channel)
       if (channel === 'INSTANT_FORM') {
         if (dateFrom) params.set('dateFrom', dateFrom)
@@ -334,7 +348,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
     } finally {
       setLoading(false)
     }
-  }, [search, websiteFilter, sourceFilter, originFilter, stageFilter, sortDir, channel, dateFrom, dateTo, campaignFilter, yachtFilter, brandFilter])
+  }, [search, websiteFilter, sourceFilter, originFilter, stageFilter, tagFilter, sortDir, channel, dateFrom, dateTo, campaignFilter, yachtFilter, brandFilter])
 
   useEffect(() => { setPage(1); fetchLeads(1) }, [fetchLeads])
 
@@ -727,6 +741,18 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
               </SelectContent>
             </Select>
 
+            <Select value={tagFilter} onValueChange={v => setTagFilter(v as typeof tagFilter)}>
+              <SelectTrigger aria-label="Filter by lead tag" className={`md:w-[150px] ${tagFilter !== 'all' ? 'border-primary text-primary font-medium' : ''}`}>
+                <Tag className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Tags</SelectItem>
+                {LEAD_TAGS.map(t => <SelectItem key={t} value={t}>{LEAD_TAG_LABEL[t]}</SelectItem>)}
+                <SelectItem value="NONE">No tag</SelectItem>
+              </SelectContent>
+            </Select>
+
             {channel === 'INSTANT_FORM' ? <>
               <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className={`md:w-[150px] ${dateFrom ? 'border-primary text-primary font-medium' : ''}`} title="Lead date from" aria-label="Lead date from" />
               <span className="max-md:hidden text-muted-foreground text-xs">–</span>
@@ -869,7 +895,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-semibold text-[15px] leading-snug truncate">{l.name}</p>
+                        <p className="font-semibold text-[15px] leading-snug truncate">{l.name} <LeadTagPill tag={l.leadTag} /></p>
                         <Badge className={`${LEAD_STAGE_COLOR[l.stage]} border-transparent shrink-0 text-[10px]`}>{LEAD_STAGE_LABEL[l.stage]}</Badge>
                       </div>
                       <div className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
@@ -1012,7 +1038,10 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 shrink-0">
                           <UserPlus className="h-4 w-4" />
                         </div>
-                        <p className="font-medium text-sm">{l.name}</p>
+                        <div className="min-w-0">
+                          <p className="font-medium text-sm">{l.name}</p>
+                          <LeadTagPill tag={l.leadTag} />
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell>

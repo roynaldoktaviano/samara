@@ -544,6 +544,14 @@ model Lead {
   // Channel picked by hand by sales (any LEAD_ENTRY_SOURCES key, e.g. PHONE / AGENT_OTA) —
   // beats the automatic classification above, which then just copies it into entrySource.
   entrySourceManual String?
+  // Website lead tag (src/lib/lead-tags.ts): FORM_LEAD = enquiry / quote form. Null = older leads and
+  // chat-born leads. Newsletter and lead-magnet sign-ups are not leads (NewsletterSubscriber).
+  leadTag           String?
+  // Marketing email consent: SUBSCRIBED | UNSUBSCRIBED. A form lead never agreed to marketing mail
+  // → UNSUBSCRIBED unless it ticked the updates/newsletter box (Roy, 9 Dec 2026). Null = not recorded
+  // (older leads — left as they were). Campaign audiences skip UNSUBSCRIBED (src/lib/marketing.ts).
+  marketingStatus   String?
+  marketingStatusAt DateTime?
 
   inquiries              Inquiry[]
   // Pipeline deals of this person (src/lib/deal-maker.ts). The stage / trip type / amount /
@@ -558,9 +566,11 @@ model Lead {
   assignmentLogs         LeadAssignmentLog[]
   freshsalesContacts     FreshsalesContact[]
   freshchatConversations FreshchatConversation[]
+  leadMagnetSends        LeadMagnetSend[]
 
   @@index([deletedAt])
   @@index([name])
+  @@index([leadTag])
   @@index([email])
   @@index([createdAt])
   @@index([stage])
@@ -1868,6 +1878,8 @@ enum RecipientSourceType {
   MANUAL
   // Internal staff (the User table) — e.g. an all-hands announcement campaign.
   INTERNAL
+  // Marketing › Subscribers (newsletter sign-ups, NewsletterSubscriber)
+  SUBSCRIBER
 }
 
 enum RecipientStatus {
@@ -6298,4 +6310,120 @@ model SheetSyncRow {
 
   @@index([runId])
   @@index([orderId])
+}
+
+// ── Newsletter + Lead Magnet (Roy, 9 Dec 2026) ─────────────────────────────────────────────────
+// Email subscribers (Marketing › Subscribers): newsletter and lead-magnet sign-ups — NOT leads (no
+// owner, no deal, no notice; a lead magnet without the updates box ticked is kept with consent =
+// false, so never mailed) — plus enquiry-form leads that ticked the updates box. One row per address;
+// brand comes from the site / form (hidden "brand" field wins). Category New / Old is rolling:
+// subscribedAt < 6 months ago = New (src/lib/subscribers.ts), never stored. Usable as a campaign
+// audience source and exported as CSV (email sequences, Customer Match / Meta audiences).
+model NewsletterSubscriber {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  // SAMARA | MISCHIEF | OTIUM | SILOINA | FLORES_RUNAWAY … (text: not every brand is a WhatsApp brand)
+  brand          String?
+  // NEWSLETTER (sign-up form) | LEAD_MAGNET | FORM (enquiry form with the updates box) | IMPORT | MANUAL
+  source         String    @default("NEWSLETTER")
+  subscribedAt   DateTime  @default(now())
+  consent        Boolean   @default(true)
+  // What they agreed to, as the form sent it (checkbox label / value)
+  consentText    String?
+  website        String?
+  pageUrl        String?
+  formId         String?
+  // SUBSCRIBED | UNSUBSCRIBED (also unsubscribed when the address is in EmailUnsubscribe)
+  status         String    @default("SUBSCRIBED")
+  unsubscribedAt DateTime?
+  // Test / disposable / role / malformed address (src/lib/subscribers.ts junkReason) — kept, never exported
+  isJunk         Boolean   @default(false)
+  junkReason     String?
+  rawPayload     Json?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status])
+  @@index([brand])
+  @@index([subscribedAt])
+}
+
+// One email design per brand for the lead-magnet auto email (Marketing › Lead Magnet).
+// {{variables}} are filled per send — LEAD_MAGNET_VARIABLES in src/lib/lead-magnet-template.ts.
+// Sent as the brand (no sales owner — Roy, 9 Dec 2026): senderEmail must be on a domain verified
+// in Resend; empty = the tenant's shared Chat › Email From. Replies go to replyTo, else the shared
+// Reply-To, so they land in Chat › Email as an unassigned thread.
+model LeadMagnetTemplate {
+  id             String        @id @default(cuid())
+  brand          WhatsappBrand @unique
+  enabled        Boolean       @default(false)
+  subject        String
+  html           String
+  senderName     String?
+  senderTitle    String?
+  senderEmail    String?
+  senderPhone    String?
+  replyTo        String?
+  heroImageUrl   String?
+  websiteUrl     String?
+  instagramUrl   String?
+  whatsappUrl    String?
+  companyAddress String?
+  updatedById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+}
+
+// One destination of a brand: which form pages it covers (urlMatch) and the PDF it sends.
+// subject / html / heroImageUrl override the brand template when set.
+model LeadMagnetDestination {
+  id            String        @id @default(cuid())
+  brand         WhatsappBrand
+  name          String
+  // Comma / newline separated bits of the form page URL (or the form's lead_magnet value), e.g. "/komodo"
+  urlMatch      String
+  destinationId String?
+  pdfUrl        String?
+  pdfTitle      String?
+  pdfSizeBytes  Int?
+  pdfPages      Int?
+  heroImageUrl  String?
+  subject       String?
+  html          String?
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([brand])
+}
+
+// Every lead-magnet auto email (sent / failed / skipped). Lead magnets are subscribers, not leads
+// (Roy, 9 Dec 2026) — leadId / customerId / ownerId / dealId stay empty on new rows.
+model LeadMagnetSend {
+  id                String        @id @default(cuid())
+  subscriberId      String?
+  leadId            String?
+  lead              Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customerId        String?
+  email             String
+  name              String?
+  brand             WhatsappBrand
+  destinationRuleId String?
+  destinationName   String?
+  pageUrl           String?
+  ownerId           String?
+  conversationId    String?
+  // SENT | FAILED | SKIPPED
+  status            String
+  error             String?
+  sentAt            DateTime?
+  repliedAt         DateTime?
+  dealId            String?
+  createdAt         DateTime      @default(now())
+
+  @@index([email])
+  @@index([leadId])
+  @@index([status])
+  @@index([createdAt])
 }

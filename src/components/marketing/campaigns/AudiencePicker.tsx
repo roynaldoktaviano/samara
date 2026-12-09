@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Loader2, Search } from 'lucide-react'
 
-export type AudienceSourceKey = 'customers' | 'leads' | 'agents' | 'agentLeads' | 'internal' | 'internalSalesMarketing'
+export type AudienceSourceKey = 'customers' | 'leads' | 'subscribers' | 'agents' | 'agentLeads' | 'internal' | 'internalSalesMarketing'
 
 interface Member { id: string; name: string | null; email: string | null }
 interface Yacht { id: string; name: string }
@@ -19,7 +19,7 @@ const PAGE_SIZE = 100
  * from an otherwise-broad source (e.g. "everyone except these two").
  */
 export default function AudiencePicker({
-  source, label, hint, enabled, onToggle, search, onSearchChange, excludeIds, onExcludeIdsChange, yachtId, onYachtChange, yachts, websites, hideList,
+  source, label, hint, enabled, onToggle, search, onSearchChange, excludeIds, onExcludeIdsChange, yachtId, onYachtChange, yachts, websites, hideList, extraParams,
 }: {
   source: AudienceSourceKey
   label: string
@@ -39,6 +39,8 @@ export default function AudiencePicker({
    * already fully determined by rule-based conditions (see GuestConditions), so picking
    * individuals would be both redundant and impractical against a list of hundreds. */
   hideList?: boolean
+  /** Extra query params for the member list (subscribers: brands, category). */
+  extraParams?: Record<string, string>
 }) {
   const [members, setMembers] = useState<Member[]>([])
   const [total, setTotal] = useState(0)
@@ -47,6 +49,7 @@ export default function AudiencePicker({
 
   // Joined so the fetch only re-runs when the selection actually changes, not on every new array identity.
   const websitesKey = websites?.join(',') ?? ''
+  const extraKey = extraParams ? new URLSearchParams(extraParams).toString() : ''
 
   const fetchMembers = useCallback(() => {
     setLoading(true)
@@ -54,6 +57,7 @@ export default function AudiencePicker({
     if (search) params.set('search', search)
     if (yachtId) params.set('yachtId', yachtId)
     if (websitesKey) params.set('websites', websitesKey)
+    for (const [k, v] of new URLSearchParams(extraKey)) params.set(k, v)
     fetch(`/api/marketing/audience-members?${params}`)
       .then(async r => {
         if (!r.ok) return
@@ -61,7 +65,7 @@ export default function AudiencePicker({
         setTotal(Number(r.headers.get('X-Total-Count')) || 0)
       })
       .finally(() => setLoading(false))
-  }, [source, search, yachtId, websitesKey])
+  }, [source, search, yachtId, websitesKey, extraKey])
 
   useEffect(() => {
     if (!enabled || hideList) return

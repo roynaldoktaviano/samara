@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Loader2, ChevronDown, ChevronRight, CalendarX2 } from 'lucide-react'
 import AudiencePicker from '@/components/marketing/campaigns/AudiencePicker'
+import { SUBSCRIBER_BRANDS, SUBSCRIBER_BRAND_LABEL } from '@/lib/subscribers'
 
 // Shared between the campaign builder's Audience step and the standalone Audiences
 // (saved segments) page — both edit the exact same "sources" shape that
@@ -21,6 +22,8 @@ export interface AudienceState {
   customers: AudienceSourceState & { yachtId: string; yachtIds: string[]; minSpend: string }
   // websites: lead qualifies if any of its inquiries came from ANY selected site (Inquiry.website).
   leads: AudienceSourceState & { websites: string[] }
+  // Marketing › Subscribers: any of these brands (none = all) + rolling New (< 6 months) / Old.
+  subscribers: AudienceSourceState & { brands: string[]; category: '' | 'NEW' | 'OLD' }
   agents: AudienceSourceState
   agentLeads: AudienceSourceState
   internal: AudienceSourceState
@@ -41,6 +44,7 @@ const emptySource = (): AudienceSourceState => ({ enabled: false, search: '', ex
 export const emptyAudience = (): AudienceState => ({
   customers: { ...emptySource(), enabled: true, yachtId: '', yachtIds: [], minSpend: '' },
   leads: { ...emptySource(), websites: [] },
+  subscribers: { ...emptySource(), brands: [], category: '' },
   agents: emptySource(),
   agentLeads: emptySource(),
   internal: emptySource(),
@@ -82,6 +86,10 @@ export function buildAudienceSources(a: AudienceState) {
   return {
     ...(a.customers.enabled && { customers: buildCustomersFilter(a.customers) }),
     ...(a.leads.enabled && { leads: toFilter(a.leads, a.leads.websites.length > 0 ? { websites: a.leads.websites } : undefined) }),
+    ...(a.subscribers.enabled && { subscribers: toFilter(a.subscribers, {
+      ...(a.subscribers.brands.length > 0 && { subscriberBrands: a.subscribers.brands }),
+      ...(a.subscribers.category && { subscriberCategory: a.subscribers.category }),
+    }) }),
     ...(a.agents.enabled && { agents: toFilter(a.agents) }),
     ...(a.agentLeads.enabled && { agentLeads: toFilter(a.agentLeads) }),
     ...(a.internal.enabled && { internal: toFilter(a.internal) }),
@@ -106,6 +114,11 @@ export function audienceStateFromSources(sources: any): AudienceState {
       minSpend: sources?.customers?.conditions?.minSpend != null ? String(sources.customers.conditions.minSpend) : '',
     },
     leads: { ...fill(sources?.leads), websites: sources?.leads?.websites ?? [] },
+    subscribers: {
+      ...fill(sources?.subscribers),
+      brands: sources?.subscribers?.subscriberBrands ?? [],
+      category: sources?.subscribers?.subscriberCategory === 'NEW' || sources?.subscribers?.subscriberCategory === 'OLD' ? sources.subscribers.subscriberCategory : '',
+    },
     agents: fill(sources?.agents),
     agentLeads: fill(sources?.agentLeads),
     internal: fill(sources?.internal),
@@ -235,6 +248,39 @@ function LeadConditions({ audience, setAudience }: {
           ? 'No website selected — all leads are included.'
           : 'Matches leads with an inquiry from any one of the selected websites. Anonymous = leads whose inquiries have no website recorded (mostly Freshsales imports).'}
       </p>
+    </div>
+  )
+}
+
+function SubscriberConditions({ audience, setAudience }: {
+  audience: AudienceState
+  setAudience: (updater: (a: AudienceState) => AudienceState) => void
+}) {
+  const sel = audience.subscribers
+  const toggleBrand = (b: string) => setAudience(a => ({
+    ...a,
+    subscribers: { ...a.subscribers, brands: a.subscribers.brands.includes(b) ? a.subscribers.brands.filter(x => x !== b) : [...a.subscribers.brands, b] },
+  }))
+  const chip = (active: boolean) => `text-xs px-2.5 py-1 rounded-full border transition-colors ${active ? 'bg-primary text-primary-foreground border-primary' : 'bg-card text-muted-foreground hover:border-primary/60'}`
+  return (
+    <div className="ml-6 border rounded-lg p-3 space-y-2 bg-muted/20">
+      <div className="space-y-1.5">
+        <Label className="text-xs">Brand (optional)</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {SUBSCRIBER_BRANDS.map(b => (
+            <button key={b} type="button" onClick={() => toggleBrand(b)} className={chip(sel.brands.includes(b))}>{SUBSCRIBER_BRAND_LABEL[b]}</button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <Label className="text-xs">Subscriber age</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {([['', 'All'], ['NEW', 'New (< 6 months)'], ['OLD', 'Old (6 months +)']] as const).map(([v, label]) => (
+            <button key={v || 'all'} type="button" onClick={() => setAudience(a => ({ ...a, subscribers: { ...a.subscribers, category: v } }))} className={chip(sel.category === v)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <p className="text-[11px] text-muted-foreground">Subscribed, non-junk subscribers only. New / Old is worked out on the day the campaign is sent.</p>
     </div>
   )
 }
@@ -380,6 +426,16 @@ export function AudienceSourceFields({ audience, setAudience, yachts }: {
           websites={audience.leads.websites}
         />
         {audience.leads.enabled && <LeadConditions audience={audience} setAudience={setAudience} />}
+      </div>
+      <div className="space-y-2">
+        <AudiencePicker
+          source="subscribers" label="Subscribers" hint="Marketing › Subscribers — newsletter sign-ups and leads that ticked the updates box"
+          enabled={audience.subscribers.enabled} onToggle={v => setAudience(a => ({ ...a, subscribers: { ...a.subscribers, enabled: v } }))}
+          search={audience.subscribers.search} onSearchChange={v => setAudience(a => ({ ...a, subscribers: { ...a.subscribers, search: v } }))}
+          excludeIds={audience.subscribers.excludeIds} onExcludeIdsChange={ids => setAudience(a => ({ ...a, subscribers: { ...a.subscribers, excludeIds: ids } }))}
+          extraParams={{ ...(audience.subscribers.brands.length > 0 && { brands: audience.subscribers.brands.join(',') }), ...(audience.subscribers.category && { category: audience.subscribers.category }) }}
+        />
+        {audience.subscribers.enabled && <SubscriberConditions audience={audience} setAudience={setAudience} />}
       </div>
       <AudiencePicker
         source="agents" label="Agent"

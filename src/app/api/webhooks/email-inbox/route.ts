@@ -9,6 +9,7 @@ import { sendPushToUser } from '@/lib/push'
 import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
 import { adminUserIds } from '@/lib/chat-notice'
+import { onLeadMagnetReply } from '@/lib/lead-magnet'
 
 // Resend Inbound webhook (event: email.received). Point the Resend webhook at:
 //   https://<app-domain>/api/webhooks/email-inbox?tenant=<slug>
@@ -214,6 +215,9 @@ export async function POST(request: NextRequest) {
       }
     })().catch(e => console.error('[email-inbox webhook] background attachments failed', emailId, e))
   }
+
+  // A reply to a lead-magnet PDF email → "Replied" in Marketing › Lead Magnet (src/lib/lead-magnet.ts)
+  if (!spam) await onLeadMagnetReply(db, fromEmail).catch(e => console.error('[email-inbox webhook] lead magnet reply failed', e))
 
   // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts)
   const pipelineLeadId = await findOpenLeadIdByEmail(db, fromEmail).catch(() => null)

@@ -6,7 +6,7 @@ if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 const SAMARA_ERP_BASE   = 'https://erp.samarayachting.com/api/webhooks';
 const SAMARA_ERP_TENANT = 'samara';
 const SAMARA_TOUCH_KEYS = array('utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid');
-const SAMARA_ERP_VERSION = '2026.12.09.1';
+const SAMARA_ERP_VERSION = '2026.12.09.2';
 
 // ── 1. Browser: page-view beacon (to this site) + first-touch cookies — no secret here ──
 add_action('wp_footer', function () {
@@ -486,18 +486,38 @@ add_action('wp_footer', function () {
           var h = f.querySelector('input[name="samara_capture_id"]');
           if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'samara_capture_id'; f.appendChild(h); }
           h.value = id;
+          // A CF7 form CF7's script runs: the copy goes out when CF7 really sends the form
+          // (wpcf7beforesubmit below), not here — this listener runs before the site's own checks
+          // (the Otium card's phone / name check), and a submit they stop never reaches CF7, so its
+          // copy would come back as a "rescued" lead of half-typed fields (2026.12.09.2).
+          if (k === 'cf7' && f.wpcf7) { f.setAttribute('data-samara-capture-pending', '1'); return; }
+          f.removeAttribute('data-samara-capture-pending');
           var c = collect(f);
           send({ kind: 'capture', capture_id: id, form_kind: k, page_url: location.href, fields: c.fields, labels: c.labels });
         } catch (err) {}
       }, true);
+      function formOf(e) {
+        return e.target && (e.target.tagName === 'FORM' ? e.target : (e.target.querySelector && e.target.querySelector('form')));
+      }
+      // The capture of a CF7 submit, sent once CF7 sends the form (at the latest with its answer).
+      function flushCapture(f) {
+        if (!f || !f.getAttribute || f.getAttribute('data-samara-capture-pending') !== '1') return;
+        f.removeAttribute('data-samara-capture-pending');
+        try {
+          var c = collect(f);
+          send({ kind: 'capture', capture_id: f.getAttribute('data-samara-capture-id'), form_kind: 'cf7', page_url: location.href, fields: c.fields, labels: c.labels });
+        } catch (err) {}
+      }
+      document.addEventListener('wpcf7beforesubmit', function (e) { flushCapture(formOf(e)); }, false);
       function status(f, s) {
         var id = f && f.getAttribute && f.getAttribute('data-samara-capture-id');
         if (id && s) send({ kind: 'status', capture_id: id, status: String(s).slice(0, 40) });
       }
       // CF7 answers: mail_sent / validation_failed / spam / mail_failed / aborted …
       document.addEventListener('wpcf7submit', function (e) {
-        var f = e.target && (e.target.tagName === 'FORM' ? e.target : (e.target.querySelector && e.target.querySelector('form')));
+        var f = formOf(e);
         var d = e.detail || {};
+        flushCapture(f);
         status(f, d.status || (d.apiResponse && d.apiResponse.status));
       }, false);
       // Elementor Pro answers (jQuery events on the form).

@@ -178,7 +178,7 @@ export async function startNodeInstrumentation() {
         if (complete === null) return
         if (complete) return skip('archive complete')
         const { getTenantSecret } = await import('@/lib/tenant-secrets')
-        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true } })
+        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true, slug: true } })
         const apiKey = (tenant && await getTenantSecret(tenant.id, 'freshsalesApiKey')) || process.env.FRESHSALES_API_KEY
         const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
         if (!apiKey || !domain) return skip(`no Freshsales credentials (tenant ${tenant ? 'found' : 'not matched to DATABASE_URL'})`)
@@ -222,13 +222,13 @@ export async function startNodeInstrumentation() {
         const { FreshsalesClient } = await import('@/lib/freshsales-archive')
         const { runFreshsalesErpSync } = await import('@/lib/freshsales-erp-sync')
         const { getTenantSecret } = await import('@/lib/tenant-secrets')
-        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true } })
+        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true, slug: true } })
         const apiKey = (tenant && await getTenantSecret(tenant.id, 'freshsalesApiKey')) || process.env.FRESHSALES_API_KEY
         const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
         if (!apiKey || !domain) return
         const log = (m: string) => console.log(`[freshsales-erp-sync] ${m.trim()}`)
         const fsClient = new FreshsalesClient(domain, apiKey, log)
-        await runFreshsalesErpSync(db, fsClient, `server-${process.pid}`, log, { createOnly, tenantId: tenant?.id ?? null })
+        await runFreshsalesErpSync(db, fsClient, `server-${process.pid}`, log, { createOnly, tenantId: tenant?.id ?? null, tenantSlug: tenant?.slug })
         // Read-only Freshchat chat history (WhatsApp / IG / Messenger / web) — new + recently active
         // conversations; needs FRESHCHAT_API_TOKEN + FRESHCHAT_API_URL in the server env.
         if (process.env.FRESHCHAT_MIRROR !== 'off') {

@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
     const dateTo   = searchParams.get('dateTo')
     const campaign = searchParams.get('campaign')
     const yacht    = searchParams.get('yacht')
+    // Form Lead tag (src/lib/lead-tags.ts); NONE = untagged (older / chat leads)
+    const tagParam = searchParams.get('tag')
     const limit  = Math.min(parseInt(searchParams.get('limit') ?? '500') || 500, 2000)
     const page   = Math.max(1, parseInt(searchParams.get('page') ?? '1') || 1)
     const sort   = searchParams.get('sort') === 'asc' ? 'asc' : 'desc'
@@ -49,6 +51,8 @@ export async function GET(request: NextRequest) {
 
     const where: Record<string, unknown> = { deletedAt: null, ...leadOwnerScope((session.user as { role?: string }).role, session.user.id) }
     if (stage) where.stage = stage
+    if (tagParam === 'FORM_LEAD') where.leadTag = tagParam
+    else if (tagParam === 'NONE') where.leadTag = null
     // One lead by id (the "New lead" notice deep link) — still inside the owner scope above.
     const idParam = searchParams.get('id')
     if (idParam) where.id = idParam
@@ -144,7 +148,8 @@ export async function GET(request: NextRequest) {
     const unsubscribedSet = new Set(unsubscribed.map(u => u.email.toLowerCase()))
     const result = leads.map(l => ({
       ...l,
-      isSubscribed: l.email ? !unsubscribedSet.has(l.email.toLowerCase()) : null,
+      // Unsubscribed by link, or a form lead that never agreed to marketing mail (Lead.marketingStatus)
+      isSubscribed: l.email ? !unsubscribedSet.has(l.email.toLowerCase()) && l.marketingStatus !== 'UNSUBSCRIBED' : null,
     }))
 
     // Body stays a plain array for existing callers; the true count (which

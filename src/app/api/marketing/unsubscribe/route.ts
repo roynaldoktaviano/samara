@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { resolveTenantByLookup } from '@/lib/resolve-tenant'
+import { markEmailUnsubscribed } from '@/lib/subscribers'
 
 // Public, unauthenticated — reached from a link in a sent email, so there's no
 // staff session and no tenant context. Same lookup-by-token pattern as guest-form.
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest) {
       update: {},
       create: { email: record.email, campaignId: record.campaignId },
     })
+    await markEmailUnsubscribed(tenantDb, record.email).catch(() => {})
     return NextResponse.json({ ok: true, email: record.email })
   }
 
@@ -70,6 +72,7 @@ export async function POST(req: NextRequest) {
       update: {},
       create: { email: record.email },
     })
+    await markEmailUnsubscribed(tenantDb, record.email).catch(() => {})
     return NextResponse.json({ ok: true, email: record.email })
   }
 

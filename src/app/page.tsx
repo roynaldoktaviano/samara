@@ -128,6 +128,8 @@ import CampaignsPage from '@/components/marketing/campaigns/CampaignsPage'
 import TemplatesPage from '@/components/marketing/templates/TemplatesPage'
 import EmailFontsPage from '@/components/marketing/fonts/EmailFontsPage'
 import AudiencesPage from '@/components/marketing/audiences/AudiencesPage'
+import SubscribersPage from '@/components/marketing/subscribers/SubscribersPage'
+import LeadMagnetPage from '@/components/marketing/lead-magnet/LeadMagnetPage'
 import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
@@ -1150,6 +1152,8 @@ export default function Home() {
       case 'marketing-calendar': return <MarketingComingSoon title="Content Calendar" desc="See every campaign, email send, and scheduled post in one calendar." icon={Calendar} />
       case 'marketing-automations': return <AutomationsPage />
       case 'marketing-audiences': return <AudiencesPage />
+      case 'marketing-subscribers': return <SubscribersPage />
+      case 'marketing-lead-magnet': return <LeadMagnetPage />
       case 'marketing-content-studio': return <ContentStudioPage />
       case 'marketing-templates': return <TemplatesPage />
       case 'marketing-fonts': return <EmailFontsPage />

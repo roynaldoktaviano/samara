@@ -789,10 +789,15 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
     // form-made contacts (Trip Type / Referer filled) created in the last day — never old history,
     // and not old-number Freshchat chats, which sales finish in Freshchat during the run-out.
     const dayAgo = Date.now() - DAY_MS
+    // Since 9 Dec form contacts normally arrive through the form hand-off above; what is left here is
+    // anyone else Freshsales made in the last day (a form the hand-off skipped, a deal / email contact)
+    // — the ERP owns them too: round-robin when Freshsales has no owner, and a "New lead" notice.
+    // Chat-only Freshchat contacts keep their chat holder and are not announced.
     const recovered = [...createdContacts].filter(id => {
       const c = contacts.find(x => x.id === id)
       const cf = (contactRawById.get(id)?.custom_field ?? {}) as Json
-      return !!c?.fsCreatedAt && +c.fsCreatedAt >= dayAgo && !!(cf.cf_trip_type || cf.cf_referer_field)
+      const chatOnly = !(c?.email) && !cf.cf_trip_type && !cf.cf_referer_field && !mainDeal(id)
+      return !!c?.fsCreatedAt && +c.fsCreatedAt >= dayAgo && !chatOnly
     })
     if (recovered.length) {
       const fresh = await retryDb(db, () => db.lead.findMany({ where: { freshsalesContactId: { in: recovered }, deletedAt: null }, select: { id: true, freshsalesContactId: true, ownerId: true } }))
@@ -1034,7 +1039,7 @@ const LEASE = 'erpSyncLease'
 const LEASE_STALE_MS = 30 * 60_000
 
 /** delta pull + reconcile under a lease, so the server and a manual script never overlap. */
-export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log, opts: { createOnly?: boolean; tenantId?: string | null } = {}) {
+export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClient, owner: string, log: Log = console.log, opts: { createOnly?: boolean; tenantId?: string | null; tenantSlug?: string } = {}) {
   assertFreshsalesConnected()
   await db.freshsalesSyncState.upsert({ where: { entity: LEASE }, create: { entity: LEASE, status: 'IDLE' }, update: {} })
   const got = await db.freshsalesSyncState.updateMany({
@@ -1044,6 +1049,14 @@ export async function runFreshsalesErpSync(db: PrismaClient, fs: FreshsalesClien
   if (got.count !== 1) return 'locked' as const
   try {
     await pullFreshsalesDelta(db, fs, log)
+    // Create-only (Freshsales no longer assigns owners, Roy 9 Dec 2026): forms that reached only
+    // Freshsales go through the ERP's own form intake first — owner, deal and notice by ERP rules
+    // (src/lib/freshsales-form-handoff.ts). The reconcile below then sees those people as known.
+    if (opts.createOnly && opts.tenantId) {
+      const { handOffFreshsalesForms } = await import('@/lib/freshsales-form-handoff')
+      await handOffFreshsalesForms(db, { id: opts.tenantId, slug: opts.tenantSlug ?? 'samara' }, { log })
+        .catch(e => log(`[fs-handoff] failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`))
+    }
     const r = await reconcileFreshsalesToErp(db, { apply: true, createOnly: opts.createOnly, log, tenantId: opts.tenantId })
     await db.freshsalesSyncState.update({ where: { entity: LEASE }, data: { status: 'DONE', finishedAt: new Date(), cursor: { owner, counts: r.counts } } })
     return r

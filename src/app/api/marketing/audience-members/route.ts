@@ -4,11 +4,12 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { leadWebsiteWhere } from '@/lib/lead-website'
 import { INTERNAL_SALES_MARKETING_ROLES } from '@/lib/marketing'
+import { subscriberWhere, unsubscribedEmailList } from '@/lib/subscribers'
 
 import { roleMatches } from '@/lib/role-utils'
 
 const ALLOWED = ['ADMIN', 'MARKETING', 'SUPER_ADMIN']
-const SOURCES = ['customers', 'leads', 'agents', 'agentLeads', 'internal', 'internalSalesMarketing'] as const
+const SOURCES = ['customers', 'leads', 'subscribers', 'agents', 'agentLeads', 'internal', 'internalSalesMarketing'] as const
 type Source = (typeof SOURCES)[number]
 
 /**
@@ -56,11 +57,25 @@ export async function GET(req: NextRequest) {
     const where = {
       deletedAt: null, email: { not: null, contains: '@' },
       ...searchOr(['name', 'email']),
-      ...(websites.length > 0 && { AND: [leadWebsiteWhere(websites)] }),
+      // A form lead that never agreed to marketing mail isn't in the audience (src/lib/marketing.ts)
+      AND: [
+        { OR: [{ marketingStatus: null }, { marketingStatus: { not: 'UNSUBSCRIBED' } }] },
+        ...(websites.length > 0 ? [leadWebsiteWhere(websites)] : []),
+      ],
     }
     ;[members, total] = await Promise.all([
       db.lead.findMany({ where, select: { id: true, name: true, email: true }, orderBy: { name: 'asc' }, skip, take: limit }),
       db.lead.count({ where }),
+    ])
+  } else if (source === 'subscribers') {
+    // subscribed + not junk; ?brands=OTIUM,SAMARA &category=NEW|OLD (rolling, src/lib/subscribers.ts)
+    const brands = (searchParams.get('brands') ?? '').split(',').map(b => b.trim()).filter(Boolean)
+    const cat = searchParams.get('category')
+    const base = subscriberWhere({ status: 'SUBSCRIBED', search, category: cat === 'NEW' || cat === 'OLD' ? cat : null }, await unsubscribedEmailList(db))
+    const where = brands.length ? { AND: [base, { brand: { in: brands } }] } : base
+    ;[members, total] = await Promise.all([
+      db.newsletterSubscriber.findMany({ where, select: { id: true, name: true, email: true }, orderBy: { email: 'asc' }, skip, take: limit }),
+      db.newsletterSubscriber.count({ where }),
     ])
   } else if (source === 'agents') {
     const where = { email: { not: null, contains: '@' }, ...searchOr(['name', 'email']) }
