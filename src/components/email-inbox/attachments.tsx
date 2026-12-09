@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { toast } from 'sonner'
 import { Paperclip, X, Loader2, Image as ImageIcon, FileText, Film } from 'lucide-react'
 import { uploadToR2 } from '@/lib/r2-client'
@@ -22,36 +22,56 @@ export function AttachmentIcon({ name }: { name: string }) {
   return <span className="h-4 w-4 rounded-sm flex items-center justify-center bg-[#d93025] text-white shrink-0"><FileTypeIcon name={name} className="h-2.5 w-2.5" /></span>
 }
 const MAX_FILE_BYTES = 20 * 1024 * 1024 // matches /api/email-inbox/upload
-const MAX_TOTAL_BYTES = 35 * 1024 * 1024 // Resend rejects emails over ~40MB once encoded
+/**
+ * Resend rejects emails over 40MB *after* base64 (≈ +37%) → ~28MB of raw files. Past this the
+ * server sends the largest files as download links instead (MAX_ATTACHMENT_TOTAL_BYTES in
+ * src/lib/email-inbox.ts — keep in sync), so going over warns rather than blocks.
+ */
+const MAX_ATTACH_TOTAL_BYTES = 28_000_000
+
+/** Toast after sending when the server turned some attachments into download links. */
+export function notifyLinkedFiles(linkedFiles?: string[] | null) {
+  if (!linkedFiles?.length) return
+  toast.info(`Email was over 28MB — sent as download links instead of attachments: ${linkedFiles.join(', ')}`, { duration: 8000 })
+}
 
 /** Uploads any number of files to R2 in parallel; keeps their public URLs in order of completion. */
 export function useAttachmentUploads(pathPrefix: string, initial: string[] = []) {
   const [urls, setUrls] = useState<string[]>(initial)
   const [uploading, setUploading] = useState(0)
-  const totalBytes = useRef(0)
+  // Size per uploaded URL, so removing a file frees its share (restored drafts' sizes are unknown — the server re-checks).
+  const sizes = useRef(new Map<string, number>())
+  const urlsRef = useRef(urls)
+  useEffect(() => { urlsRef.current = urls }, [urls])
+  const pendingBytes = useRef(0)
 
   async function upload(files: File[]) {
     const accepted = files.filter(f => {
       if (f.size > MAX_FILE_BYTES) { toast.error(`${f.name} is over 20MB — share it as a link instead`); return false }
-      if (totalBytes.current + f.size > MAX_TOTAL_BYTES) { toast.error(`${f.name} would make this email larger than 35MB`); return false }
-      totalBytes.current += f.size
       return true
     })
     if (!accepted.length) return
+    const current = urlsRef.current.reduce((n, u) => n + (sizes.current.get(u) ?? 0), 0) + pendingBytes.current
+    const adding = accepted.reduce((n, f) => n + f.size, 0)
+    if (current <= MAX_ATTACH_TOTAL_BYTES && current + adding > MAX_ATTACH_TOTAL_BYTES) {
+      toast.warning('Attachments are now over 28MB — the largest files will be sent as download links instead of attachments', { duration: 8000 })
+    }
+    pendingBytes.current += adding
     setUploading(n => n + accepted.length)
     await Promise.all(accepted.map(async f => {
       try {
         const { url } = await uploadToR2('/api/email-inbox/upload', `${pathPrefix}/${Date.now()}-${f.name}`, f)
+        sizes.current.set(url, f.size)
         setUrls(prev => [...prev, url])
       } catch {
-        totalBytes.current -= f.size
         toast.error(`Failed to upload ${f.name}`)
       } finally {
+        pendingBytes.current -= f.size
         setUploading(n => n - 1)
       }
     }))
   }
-  function reset(next: string[] = []) { setUrls(next); totalBytes.current = 0 }
+  function reset(next: string[] = []) { setUrls(next); sizes.current.clear() }
 
   return { urls, setUrls, uploading, upload, reset }
 }

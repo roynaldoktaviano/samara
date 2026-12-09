@@ -29,6 +29,8 @@ export interface SendEmailReplyResult {
   via?: 'smtp' | 'resend'
   /** Set when the rep's Zoho mailbox failed and Resend delivered it instead. */
   smtpError?: string
+  /** File names sent as download links instead of attachments (email would exceed the size cap). */
+  linkedFiles?: string[]
 }
 
 export interface EmailSender {
@@ -147,6 +149,50 @@ function filenameFromUrl(url: string): string {
   } catch { return 'attachment' }
 }
 
+/**
+ * Raw attachment budget per email. Resend rejects anything over 40MB *after* base64 encoding
+ * (≈ +37%), so ~29MB of files is the real ceiling — 28MB leaves room for the HTML body.
+ * Keep in sync with MAX_ATTACH_TOTAL_BYTES in src/components/email-inbox/attachments.tsx.
+ */
+export const MAX_ATTACHMENT_TOTAL_BYTES = 28_000_000
+
+/** Content-Length of a public file URL via HEAD; null when the server doesn't say. */
+async function remoteFileSize(url: string): Promise<number | null> {
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(8000) })
+    const len = Number(res.headers.get('content-length'))
+    return res.ok && Number.isFinite(len) && len > 0 ? len : null
+  } catch { return null }
+}
+
+/**
+ * Splits attachments so the attached ones stay under MAX_ATTACHMENT_TOTAL_BYTES: the largest
+ * files move to `linked` (sent as download links in the body) until the rest fit.
+ */
+async function splitAttachmentsBySize(urls: string[]): Promise<{ attached: string[]; linked: string[] }> {
+  if (!urls.length) return { attached: [], linked: [] }
+  const sized = await Promise.all(urls.map(async url => ({ url, size: await remoteFileSize(url) ?? 0 })))
+  let total = sized.reduce((n, f) => n + f.size, 0)
+  const linked = new Set<string>()
+  for (const f of [...sized].sort((a, b) => b.size - a.size)) {
+    if (total <= MAX_ATTACHMENT_TOTAL_BYTES) break
+    linked.add(f.url)
+    total -= f.size
+  }
+  return { attached: urls.filter(u => !linked.has(u)), linked: urls.filter(u => linked.has(u)) }
+}
+
+function downloadLinksHtml(urls: string[]): string {
+  if (!urls.length) return ''
+  const items = urls.map(u => `<li style="margin:0 0 4px 0;"><a href="${escapeHtml(u)}" style="color:#1a73e8;text-decoration:underline;">${escapeHtml(filenameFromUrl(u))}</a></li>`).join('')
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;margin:16px 0 0 0;padding:12px 16px;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa;">`
+    + `<p style="margin:0 0 6px 0;font-weight:bold;">Download attachments</p><ul style="margin:0;padding:0 0 0 18px;">${items}</ul></div>`
+}
+
+function downloadLinksText(urls: string[]): string {
+  return urls.length ? `\n\nDownload attachments:\n${urls.map(u => `- ${filenameFromUrl(u)}: ${u}`).join('\n')}` : ''
+}
+
 export async function sendEmailInboxReply(
   tenantId: string, to: string, subject: string, body: string, opts: SendEmailReplyOptions = {},
 ): Promise<SendEmailReplyResult> {
@@ -162,9 +208,13 @@ export async function sendEmailInboxReply(
   const sigCtx = { email: parseAddress(from).email ?? '', company: parseAddress(sharedFrom).name }
   const sigHtml = renderEmailSignatureHtml(opts.signature ?? null, sigCtx)
   const sigText = renderEmailSignatureText(opts.signature ?? null, sigCtx)
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${sigHtml}`
-  const text = sigText ? `${body}\n\n${sigText}` : body
-  const attachments = opts.attachmentUrls?.map(path => ({ path, filename: filenameFromUrl(path) }))
+  // Too big to attach everything → the largest files go out as download links instead.
+  const { attached, linked } = await splitAttachmentsBySize(opts.attachmentUrls ?? [])
+  const linkedFiles = linked.length ? linked.map(filenameFromUrl) : undefined
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${downloadLinksHtml(linked)}${sigHtml}`
+  const bodyText = body + downloadLinksText(linked)
+  const text = sigText ? `${bodyText}\n\n${sigText}` : bodyText
+  const attachments = attached.map(path => ({ path, filename: filenameFromUrl(path) }))
   const cc = opts.cc?.length ? opts.cc : undefined
   const bcc = opts.bcc?.length ? opts.bcc : undefined
 
@@ -174,7 +224,7 @@ export async function sendEmailInboxReply(
   if (opts.smtp && from !== sharedFrom) {
     try {
       const messageId = await sendViaSmtp(opts.smtp, { from, to, cc, bcc, subject, html, text, replyTo, inReplyTo: opts.inReplyTo, attachmentUrls: attachments })
-      return { ok: true, providerMessageId: messageId, signatureHtml: sigHtml || undefined, via: 'smtp' }
+      return { ok: true, providerMessageId: messageId, signatureHtml: sigHtml || undefined, via: 'smtp', linkedFiles }
     } catch (e) {
       smtpError = describeSmtpError(e)
       console.warn('[email-inbox] Zoho SMTP send failed, falling back to Resend:', smtpError)
@@ -190,12 +240,12 @@ export async function sendEmailInboxReply(
       ...(bcc ? { bcc } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(opts.inReplyTo ? { headers: { 'In-Reply-To': opts.inReplyTo, References: opts.inReplyTo } } : {}),
-      ...(attachments?.length ? { attachments } : {}),
+      ...(attachments.length ? { attachments } : {}),
       html,
       text,
     })
     if (error || !data) return { ok: false, error: [smtpError && `Zoho: ${smtpError}`, `Resend: ${error?.message ?? 'Send failed'}`].filter(Boolean).join(' · ') }
-    return { ok: true, providerMessageId: data.id, signatureHtml: sigHtml || undefined, via: 'resend', smtpError }
+    return { ok: true, providerMessageId: data.id, signatureHtml: sigHtml || undefined, via: 'resend', smtpError, linkedFiles }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Failed to reach Resend' }
   }

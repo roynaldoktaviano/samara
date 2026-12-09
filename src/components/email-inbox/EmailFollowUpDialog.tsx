@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Paperclip, Send } from 'lucide-react'
 import EmailComposer, { SignaturePreview, type ComposerValue } from '@/components/email-inbox/EmailComposer'
-import { useAttachmentUploads, PendingAttachments, DropOverlay } from '@/components/email-inbox/attachments'
+import { useAttachmentUploads, PendingAttachments, DropOverlay, notifyLinkedFiles } from '@/components/email-inbox/attachments'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -71,6 +71,7 @@ export default function EmailFollowUpDialog({ recipient, title = 'Follow up by E
       if (data.providerError) toast.error(`Saved, but email failed to send: ${data.providerError}`)
       else toast.success('Email sent')
       if (data.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
+      notifyLinkedFiles(data.linkedFiles)
       onSent(data.conversationId)
     } finally { setSending(false) }
   }

@@ -93,5 +93,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // Delivered, but via Resend because the rep's Zoho mailbox failed — tell them so they fix it.
   const smtpWarning = result.ok && 'smtpError' in result ? result.smtpError : undefined
-  return NextResponse.json({ message: updated, providerError: result.ok ? undefined : result.error, smtpWarning })
+  const linkedFiles = result.ok && 'linkedFiles' in result ? result.linkedFiles : undefined
+  return NextResponse.json({ message: updated, providerError: result.ok ? undefined : result.error, smtpWarning, linkedFiles })
 }

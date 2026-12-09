@@ -18,7 +18,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { isHttpUrl } from '@/lib/url-safety'
 import { formatDate } from '@/lib/format'
 import EmailComposer, { SignaturePreview, EMAIL_BODY_CLASSES, type ComposerValue } from './EmailComposer'
-import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments, DropOverlay } from './attachments'
+import { fileNameFromUrl, FileTypeIcon, useAttachmentUploads, PendingAttachments, DropOverlay, notifyLinkedFiles } from './attachments'
 import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLeadSection'
 import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { useConfirm } from '@/components/ui/confirm-dialog'
@@ -443,6 +443,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
       if (data?.providerError) toast.error(`Failed to send: ${data.providerError}`)
       else setReplyOpen(false)
       if (data?.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
+      notifyLinkedFiles(data?.linkedFiles)
       await Promise.all([loadConversations(), loadDrafts()])
     } finally { setSending(false) }
   }
@@ -1205,6 +1206,7 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
       if (data.providerError) toast.error(`Saved, but email failed to send: ${data.providerError}`)
       else toast.success('Email sent')
       if (data.smtpWarning) toast.warning(`Sent via backup server — your Zoho mailbox failed: ${data.smtpWarning}`)
+      notifyLinkedFiles(data.linkedFiles)
       onClose()
       onSent(data.conversationId)
     } finally { setSending(false) }
