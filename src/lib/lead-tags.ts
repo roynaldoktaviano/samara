@@ -23,8 +23,10 @@ export const LEAD_TAG_LABEL: Record<LeadTag, string> = { FORM_LEAD: 'Form Lead' 
 export const NEWSLETTER_FORM_IDS_KEY = 'newsletter_form_ids'
 export const LEAD_MAGNET_FORM_IDS_KEY = 'lead_magnet_form_ids'
 // The samaraliveaboard.com newsletter form (handover §2) — was ignored, now becomes a subscriber.
-// otiumyacht.com's footer Elementor "Newsletter" form (Roy, 10 Dec 2026: its sign-ups were landing as leads).
-export const DEFAULT_NEWSLETTER_FORM_IDS = 'samaraliveaboard.com:90693, otiumyacht.com:elementor:83bce15'
+// Elementor sign-up forms (Roy, 10 Dec 2026 — Otium's were landing as leads): otiumyacht.com footer
+// "Newsletter", samaraliveaboard.com "Newsletter" (#sl_newsletter_top), mischiefvoyage.com footer
+// "Footer Form" ("For News & Promos": name + email only).
+export const DEFAULT_NEWSLETTER_FORM_IDS = 'samaraliveaboard.com:90693, otiumyacht.com:elementor:83bce15, samaraliveaboard.com:elementor:9327016, mischiefvoyage.com:elementor:eaf0fab'
 // An Elementor form's own name (the plugin sends it as form_name) that marks a sign-up form.
 const NEWSLETTER_FORM_NAME_RE = /\b(newsletter|subscribe|subscription|sign[\s-]?up)\b/i
 

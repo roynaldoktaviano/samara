@@ -72,7 +72,9 @@ export function formPageUrl(data: Record<string, unknown>): string {
 
 /** Email / phone of a submission, normalised as everywhere else (src/lib/contact-identity.ts). */
 export function formContact(data: Record<string, unknown>): { email: string; phoneE164: string | null; phone: string } {
-  const email = normalizeEmail(pickField(data, 'field_Email', 'email', 'your-email', 'Email', 'e-mail')) ?? ''
+  // Fallback: any field whose key says email (Elementor custom ids, e.g. Samara's newsletter "field_nl_en_email")
+  const email = normalizeEmail(pickField(data, 'field_Email', 'email', 'your-email', 'Email', 'e-mail')
+    || pickField(data, ...Object.keys(data).filter(k => /e-?mail/i.test(k) && /@/.test(String(data[k] ?? ''))))) ?? ''
   // phone_e164 = the number the Otium lead-magnet form (5514, "otium-lm-card") already normalised in
   // the browser; whatsapp = what the guest typed there.
   const rawPhone = pickField(data, 'phone_e164', 'field_PhoneWA', 'phone', 'phone-wa', 'phone_wa', 'your-phone', 'Phone', 'whatsapp', 'tel')
@@ -119,6 +121,11 @@ export async function ingestWebsiteForm(
   let firstName = pickField(data, 'field_FirstName', 'first-name', 'first_name', 'firstName', 'your-first-name')
   let lastName  = pickField(data, 'field_LastName',  'last-name',  'last_name',  'lastName',  'your-last-name')
   const singleName = pickField(data, 'your-name', 'full_name', 'full-name', 'fullname', 'name', 'field_Name')
+  // Elementor custom ids ending in FirstName / LastName (Samara's newsletter "field_nl_en_FirstName")
+  if (!firstName && !lastName && !singleName) {
+    firstName = pickField(data, ...Object.keys(data).filter(k => /first_?name$/i.test(k)))
+    lastName  = pickField(data, ...Object.keys(data).filter(k => /last_?name$/i.test(k)))
+  }
   if (!firstName && !lastName && singleName) {
     const parts = singleName.split(/\s+/)
     firstName = parts[0]
