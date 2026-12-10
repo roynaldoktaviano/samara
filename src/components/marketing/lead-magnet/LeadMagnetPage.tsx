@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { AttributionView, DetailRows, DetailSection, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
@@ -145,22 +145,22 @@ function SentLog() {
             </div>
           )}
       </CardContent>
-      <SendDetailSheet send={open} onClose={() => setOpen(null)} />
+      <SendDetailDialog send={open} onClose={() => setOpen(null)} />
     </Card>
   )
 }
 
-function SendDetailSheet({ send, onClose }: { send: SendRow | null; onClose: () => void }) {
+function SendDetailDialog({ send, onClose }: { send: SendRow | null; onClose: () => void }) {
   return (
-    <Sheet open={!!send} onOpenChange={v => { if (!v) onClose() }}>
-      <SheetContent className="w-[95vw] sm:w-[520px] sm:max-w-none overflow-y-auto">
+    <Dialog open={!!send} onOpenChange={v => { if (!v) onClose() }}>
+      <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto p-0 gap-0">
         {send && (
           <>
-            <SheetHeader>
-              <SheetTitle>{send.name || send.email}</SheetTitle>
-              <SheetDescription>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</SheetDescription>
-            </SheetHeader>
-            <div className="space-y-6 px-4 pb-6">
+            <DialogHeader className="border-b px-6 py-5 pr-12">
+              <DialogTitle>{send.name || send.email}</DialogTitle>
+              <DialogDescription>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-8 px-6 py-6 md:grid-cols-2">
               <DetailSection title="Email">
                 <div className="flex flex-wrap items-center gap-2">
                   {send.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : send.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
@@ -189,7 +189,7 @@ function SendDetailSheet({ send, onClose }: { send: SendRow | null; onClose: () 
             </div>
           </>
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

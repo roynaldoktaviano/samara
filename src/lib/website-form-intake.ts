@@ -373,13 +373,13 @@ export async function ingestWebsiteForm(
     const dm = !(await isDealMakerOn(tx, 'WEBSITE_FORM')) ? { pushes: [] as PushNotice[] } : await runDealMaker(tx, {
       ...(ownerType === 'customer' ? { customerId: ownerId } : { leadId: ownerId }),
       brand,
-      tripType: tripTypeFromText(tripType),
+      tripType: tripTypeFromText(tripType, brand),
       channel: 'WEBSITE_FORM',
       enquiry: true,
       inquiryId: inquiry.id,
       summary: enquirySummary({ tripType, guestCount: guests, checkIn: checkInDate, checkOut: checkOutDate, destination: destinationText, duration: durationText, budget, message }),
       travelStartDate: checkInDate, travelEndDate: checkOutDate, guestCount: guests,
-      productInterest: inferDealYacht({ text: tripType, url: url || null, brand, tripType: tripTypeFromText(tripType) }),
+      productInterest: inferDealYacht({ text: tripType, url: url || null, brand, tripType: tripTypeFromText(tripType, brand) }),
     })
 
     // Normalised UTMs, acquisition brand, standard trip type + the ad attribution of this person's

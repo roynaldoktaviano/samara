@@ -325,7 +325,7 @@ async function ingestLead(db: PrismaClient, lead: MetaLead, tenantSlug: string, 
     // Deal rules (parity B) — same as the website form. The vessel picks the brand pipeline.
     const guests = isFinite(guestCount) ? guestCount : null
     const dealBrand = clampTenantBrand(tenantSlug, brandForInquiry(website, tripType, tenantDefaultBrand(tenantSlug)))
-    const dealTripType = tripTypeFromText(vessel || lead.formName || null)
+    const dealTripType = tripTypeFromText(vessel || lead.formName || null, dealBrand)
     // Switched off by an admin (src/lib/deal-maker-switch.ts) → lead + enquiry only, no automatic deal.
     const dm = !(await isDealMakerOn(tx, 'META_FORM')) ? { pushes: [] as PushNotice[] } : await runDealMaker(tx, {
       ...(ownerType === 'customer' ? { customerId: ownerId } : { leadId: ownerId }),

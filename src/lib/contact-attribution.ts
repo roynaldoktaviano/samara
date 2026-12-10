@@ -42,7 +42,7 @@ export async function finalizeInquiry(db: Db, inquiryId: string, opts: { brand?:
   const brand = opts.brand ?? await brandOfInquiry(db, i)
   if (brand && brand !== i.brand) { data.brand = brand; i.brand = brand }
   if (!i.tripTypeStd) {
-    const std = tripTypeFromText(i.tripType)
+    const std = tripTypeFromText(i.tripType, i.brand)
     if (std) { data.tripTypeStd = std; i.tripTypeStd = std }
   }
   if (Object.keys(data).length) await db.inquiry.update({ where: { id: i.id }, data })

@@ -61,11 +61,13 @@ const DISTRIBUTION_CHANNEL: Record<DealChannel, LeadDistributionChannel> = {
  * "Private Charter (#MC)", "Tailor-Made Voyage / …", "Family & Friends". Otium / Mischief are
  * charter yachts, except Otium "Signature" voyages (sold per cabin) = Open Trip (Jay, 20 Nov).
  * Unknown → null, which matches any open deal (sales set it before AC).
+ * Mischief sells no open trips: its site's itinerary picks ("6D5N / Central Raja Ampat") read like
+ * the open-trip schedule form, but on a Mischief enquiry they are charter itineraries.
  */
-export function tripTypeFromText(text: string | null | undefined): TripType | null {
+export function tripTypeFromText(text: string | null | undefined, brand?: WhatsappBrand | null): TripType | null {
   const t = (text ?? '').toLowerCase()
   if (!t.trim()) return null
-  if (/signature|open\s*trip|last\s*minute|shared|\b\d+\s*d\s*\d+\s*n\b|\b(ot|sv)\s*\/|^(ot|sv)\b/.test(t)) return 'OPEN_TRIP'
+  if (/signature|open\s*trip|last\s*minute|shared|\b\d+\s*d\s*\d+\s*n\b|\b(ot|sv)\s*\/|^(ot|sv)\b/.test(t)) return brand === 'MISCHIEF' ? 'PRIVATE_CHARTER' : 'OPEN_TRIP'
   if (/private|charter|tailor|family\s*&?\s*friends|\bpc\b|otium|mischief/.test(t)) return 'PRIVATE_CHARTER'
   return null
 }
