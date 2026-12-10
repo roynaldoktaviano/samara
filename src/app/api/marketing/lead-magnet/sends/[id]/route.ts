@@ -5,7 +5,7 @@ import { formAttribution, readFormAttribution } from '@/lib/form-attribution'
 import { journeyPageViews, visitorIdOf } from '@/lib/subscriber-journey'
 
 // Lead Magnet › one request's detail page: the send, its attribution (this request's own, else the
-// subscriber's first sign-up — trackingFrom says which) and the guest's website journey.
+// subscriber's first sign-up — trackingFrom says which) and the visit that ended in this request.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await marketingSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -26,7 +26,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const signup = !own && subscriber ? formAttribution(subscriber.rawPayload) : null
   // This request's browser first; the sign-up's too, since it's usually the same person browsing on.
   const visitorIds = [visitorIdOf(send.tracking), visitorIdOf(subscriber?.rawPayload)]
-  const pageViews = await journeyPageViews(db, { visitorIds, leadIds: leads.map(l => l.id) })
+  const pageViews = await journeyPageViews(db, { visitorIds, leadIds: leads.map(l => l.id), submittedAt: [send.createdAt] })
 
   return NextResponse.json({
     send: { ...send, tracking: own ?? signup, trackingFrom: own ? 'request' : signup ? 'signup' : null, subscriberId: send.subscriberId ?? subscriber?.id ?? null },

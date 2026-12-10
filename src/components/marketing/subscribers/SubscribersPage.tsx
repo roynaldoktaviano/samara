@@ -570,7 +570,7 @@ function SubscriberDetailPage({ id, onBack }: { id: string; onBack: () => void }
                 </DetailCard>
               </div>
               <div className="min-w-0">
-                <JourneyCard pageViews={data.pageViews} tracked={data.journeyTracked} highlightAt={sub.subscribedAt} />
+                <JourneyCard pageViews={data.pageViews} tracked={data.journeyTracked} />
               </div>
             </div>
 

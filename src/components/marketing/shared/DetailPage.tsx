@@ -74,19 +74,16 @@ export function DetailCard({ title, description, children }: { title: string; de
   )
 }
 
-/** Website journey card: every page this guest's browser(s) loaded on the brand sites, oldest first. */
-export function JourneyCard({ pageViews, tracked, highlightAt }: { pageViews: JourneyPageView[]; tracked: boolean; highlightAt?: string | null }) {
-  const before = highlightAt ? pageViews.filter(v => v.occurredAt <= highlightAt).length : null
+/** Website journey card: the visit(s) that ended in this guest's form, from arriving to submitting. */
+export function JourneyCard({ pageViews, tracked }: { pageViews: JourneyPageView[]; tracked: boolean }) {
   return (
     <DetailCard
       title={`Website journey${pageViews.length ? ` (${pageViews.length} page view${pageViews.length > 1 ? 's' : ''})` : ''}`}
-      description={before != null && pageViews.length
-        ? `${before} page view${before === 1 ? '' : 's'} before the request, ${pageViews.length - before} after. Matched by the site's visitor cookie.`
-        : 'Pages this guest loaded on the brand sites, matched by the site’s visitor cookie.'}
+      description="From arriving on the site to submitting the form — earlier and later visits are left out. Matched by the site’s visitor cookie."
     >
       {pageViews.length === 0
         ? <p className="text-xs text-muted-foreground">{tracked
-          ? 'No page views recorded for this visitor yet — the site’s page-view tracker may not be on this brand’s site.'
+          ? 'No page views recorded in the visit before the form — the site’s page-view tracker may not be on this brand’s site.'
           : 'The form sent no visitor id (sign-up from before the tracker, an import, or a manual add), so their browsing can’t be matched.'}</p>
         : <WebsiteJourney pageViews={pageViews} className="max-h-[70vh] border-0 p-0" />}
     </DetailCard>

@@ -212,7 +212,7 @@ function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
               </DetailCard>
             </div>
             <div className="min-w-0">
-              <JourneyCard pageViews={loaded.pageViews} tracked={loaded.journeyTracked} highlightAt={send.createdAt} />
+              <JourneyCard pageViews={loaded.pageViews} tracked={loaded.journeyTracked} />
             </div>
           </div>
         )}
