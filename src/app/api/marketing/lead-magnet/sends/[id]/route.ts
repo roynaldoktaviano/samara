@@ -5,7 +5,8 @@ import { formAttribution, readFormAttribution } from '@/lib/form-attribution'
 import { journeyPageViews, visitorIdOf } from '@/lib/subscriber-journey'
 
 // Lead Magnet › one request's detail page: the send, its attribution (this request's own, else the
-// subscriber's first sign-up — trackingFrom says which) and the visit that ended in this request.
+// subscriber's first sign-up — trackingFrom says which), the links clicked in the email and the visit
+// that ended in this request.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await marketingSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -15,11 +16,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!send) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const byEmail = { equals: send.email, mode: 'insensitive' as const }
-  const [subscriber, leads] = await Promise.all([
+  const [subscriber, leads, clicks] = await Promise.all([
     send.subscriberId
       ? db.newsletterSubscriber.findUnique({ where: { id: send.subscriberId }, select: { id: true, rawPayload: true } })
       : db.newsletterSubscriber.findFirst({ where: { email: byEmail }, select: { id: true, rawPayload: true } }),
     db.lead.findMany({ where: { email: byEmail }, select: { id: true }, take: 5 }),
+    db.leadMagnetClick.findMany({ where: { sendId: send.id }, orderBy: { clickedAt: 'desc' }, take: 100, select: { id: true, url: true, clickedAt: true } }),
   ])
 
   const own = readFormAttribution(send.tracking)
@@ -30,6 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   return NextResponse.json({
     send: { ...send, tracking: own ?? signup, trackingFrom: own ? 'request' : signup ? 'signup' : null, subscriberId: send.subscriberId ?? subscriber?.id ?? null },
+    clicks,
     pageViews,
     journeyTracked: visitorIds.some(Boolean) || leads.length > 0,
   })

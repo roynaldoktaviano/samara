@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { Download, Eye, MessageSquareReply } from 'lucide-react'
+import { Download, Eye, MessageSquareReply, MousePointerClick } from 'lucide-react'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { formatDate } from '@/lib/format'
 import type { FormAttribution } from '@/lib/form-attribution'
@@ -107,6 +107,10 @@ export interface SendEngagement {
   downloadedAt: string | null
   downloadCount: number
   repliedAt: string | null
+  /** Clicks on links in the email (not the View Document button — that's downloaded) */
+  clickedAt?: string | null
+  clickCount?: number
+  lastClickUrl?: string | null
 }
 
 /** Compact Opened / Downloaded / Replied badges for a sent row. */
@@ -120,6 +124,7 @@ export function EngagementBadges({ s }: { s: SendEngagement }) {
       {s.downloadedAt
         ? <StatusBadge tone="success" size="sm" title={`First downloaded ${formatDate(s.downloadedAt, 'datetime')} · ${s.downloadCount}×`}><Download />Downloaded{s.downloadCount > 1 ? ` ${s.downloadCount}×` : ''}</StatusBadge>
         : null}
+      {s.clickedAt && <StatusBadge tone="info" size="sm" title={`First clicked ${formatDate(s.clickedAt, 'datetime')}${s.lastClickUrl ? ` · last: ${s.lastClickUrl}` : ''}`}><MousePointerClick />Clicked{(s.clickCount ?? 0) > 1 ? ` ${s.clickCount}×` : ''}</StatusBadge>}
       {s.repliedAt && <StatusBadge tone="purple" size="sm"><MessageSquareReply />Replied</StatusBadge>}
     </div>
   )
@@ -134,6 +139,9 @@ export function EngagementRows({ s, pdfUrl, sentAt }: { s: SendEngagement & { la
       ['PDF downloaded', s.downloadedAt
         ? `${formatDate(s.downloadedAt, 'datetime')}${s.downloadCount > 1 ? ` · ${s.downloadCount} times, last ${formatDate(s.lastDownloadedAt ?? s.downloadedAt, 'datetime')}` : ''}`
         : s.status === 'SENT' ? <span className="text-muted-foreground">Not via the button (the attached PDF can’t be tracked)</span> : null],
+      ['Links clicked', s.clickedAt
+        ? <>{formatDate(s.clickedAt, 'datetime')}{(s.clickCount ?? 0) > 1 ? ` · ${s.clickCount} clicks` : ''}{s.lastClickUrl && <span className="block text-muted-foreground break-all">Last: {s.lastClickUrl}</span>}</>
+        : s.status === 'SENT' ? <span className="text-muted-foreground">None yet</span> : null],
       ['Replied', s.repliedAt ? formatDate(s.repliedAt, 'datetime') : s.status === 'SENT' ? <span className="text-muted-foreground">No</span> : null],
       ['PDF', <LinkValue key="pdf" href={pdfUrl} />],
     ]} />

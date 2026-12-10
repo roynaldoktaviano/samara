@@ -7,6 +7,7 @@ import { htmlToText } from '@/lib/resend-mailer'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import { DEFAULT_LEAD_MAGNET_SENDER, formatPdfPages, formatPdfSize, renderLeadMagnetHtml, renderLeadMagnetSubject, type LeadMagnetVars } from '@/lib/lead-magnet-template'
+import { addEmailTracking, appBaseUrl } from '@/lib/lead-magnet-tracking'
 
 // Lead magnet (Roy, 9 Dec 2026 — revised the same day): a guest asks for a PDF on a brand site →
 //   1. they become a subscriber tagged Lead Magnet (src/lib/subscribers.ts, source LEAD_MAGNET) —
@@ -19,7 +20,7 @@ import { DEFAULT_LEAD_MAGNET_SENDER, formatPdfPages, formatPdfSize, renderLeadMa
 //   3. a reply only marks the send "Replied" in the Sent log.
 // Tracking (10 Dec 2026): the PDF stays attached, and the "View Document" button ({{pdf_link}}) goes
 // through /api/public/lead-magnet/pdf/<send id>, which counts the download (attachment opens can't be
-// seen); Resend's email.opened webhook fills openedAt / openCount via resendId; the request's own
+// seen); the email's own open pixel and tracked links fill openedAt / clickedAt (src/lib/lead-magnet-tracking.ts); the request's own
 // UTMs / first touch / landing / device are kept in tracking (src/lib/form-attribution.ts).
 // If the email can't go out (no design / PDF for that page, send failed) the admins get a notice.
 
@@ -89,8 +90,7 @@ export function composeLeadMagnetEmail(p: { brand: WhatsappBrand; template: Temp
 
 /** The tracked "View Document" link of one send (src/app/api/public/lead-magnet/pdf/[id]). */
 export function leadMagnetPdfLink(sendId: string): string {
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://erp.samarayachting.com').replace(/\/$/, '')
-  return `${appUrl}/api/public/lead-magnet/pdf/${sendId}`
+  return `${appBaseUrl()}/api/public/lead-magnet/pdf/${sendId}`
 }
 
 /**
@@ -190,8 +190,10 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
 
     // The button links to the tracked redirect; the attachment stays the PDF itself.
     const { subject, html, text, vars } = composeLeadMagnetEmail({ brand: req.brand, template, rule: { ...rule, pdfUrl: leadMagnetPdfLink(sendId) }, guest: { firstName: req.firstName, fullName: req.fullName } })
+    // Own open pixel + tracked links (src/lib/lead-magnet-tracking.ts); the text part stays plain.
+    const trackedHtml = addEmailTracking(html, sendId, [leadMagnetPdfLink(sendId)])
     const result = await sendBrandEmail(req.tenantId, {
-      to: req.email, subject, html, text, senderName: vars.sender_name, senderEmail: brandSenderEmail(req.brand, template.senderEmail), replyTo: template.replyTo, attachmentUrl: rule.pdfUrl,
+      to: req.email, subject, html: trackedHtml, text, senderName: vars.sender_name, senderEmail: brandSenderEmail(req.brand, template.senderEmail), replyTo: template.replyTo, attachmentUrl: rule.pdfUrl,
     })
     if (!result.ok) return fallBack(`Send failed: ${result.error}`)
 

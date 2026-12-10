@@ -6430,6 +6430,12 @@ model LeadMagnetSend {
   downloadedAt      DateTime?
   lastDownloadedAt  DateTime?
   downloadCount     Int           @default(0)
+  // Links in the email go through /api/public/lead-magnet/click/<id> (not the View Document
+  // button — that's downloadedAt); each click is a LeadMagnetClick
+  clickedAt         DateTime?
+  clickCount        Int           @default(0)
+  lastClickUrl      String?
+  clicks            LeadMagnetClick[]
   // This request's own attribution from the form (UTMs, first touch, click ids, landing,
   // referrer, device) — src/lib/form-attribution.ts
   tracking          Json?
@@ -6440,4 +6446,17 @@ model LeadMagnetSend {
   @@index([leadId])
   @@index([status])
   @@index([createdAt])
+}
+
+// One click on a link in a lead-magnet email (Marketing › Lead Magnet detail page).
+model LeadMagnetClick {
+  id        String         @id @default(cuid())
+  sendId    String
+  send      LeadMagnetSend @relation(fields: [sendId], references: [id], onDelete: Cascade)
+  url       String
+  ipAddress String?
+  userAgent String?
+  clickedAt DateTime       @default(now())
+
+  @@index([sendId])
 }

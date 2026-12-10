@@ -24,6 +24,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       select: {
         id: true, brand: true, destinationName: true, pageUrl: true, status: true, error: true, sentAt: true, repliedAt: true, createdAt: true,
         openedAt: true, openCount: true, downloadedAt: true, lastDownloadedAt: true, downloadCount: true, pdfUrl: true, tracking: true, conversationId: true,
+        clickedAt: true, clickCount: true, lastClickUrl: true,
       },
     }),
     db.campaignRecipient.findMany({

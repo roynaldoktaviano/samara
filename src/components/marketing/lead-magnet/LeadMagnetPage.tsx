@@ -21,7 +21,7 @@ import type { FormAttribution } from '@/lib/form-attribution'
 // The email design, sender and destination PDFs are Marketing › Lead Magnet Template
 // (LeadMagnetTemplatePage.tsx). Server: src/lib/lead-magnet.ts.
 
-type Stats = { sent: number; replied: number; opened?: number; downloaded?: number; byStatus: Record<string, number> }
+type Stats = { sent: number; replied: number; opened?: number; downloaded?: number; clicked?: number; byStatus: Record<string, number> }
 
 interface SendRow {
   id: string
@@ -41,6 +41,9 @@ interface SendRow {
   downloadedAt: string | null
   lastDownloadedAt: string | null
   downloadCount: number
+  clickedAt: string | null
+  clickCount: number
+  lastClickUrl: string | null
   pdfUrl: string | null
   conversationId: string | null
   tracking: FormAttribution | null
@@ -72,6 +75,7 @@ export default function LeadMagnetPage() {
             <span><b className="text-foreground">{stats.sent.toLocaleString()}</b> sent</span>
             <span><b className="text-foreground">{(stats.opened ?? 0).toLocaleString()}</b> opened</span>
             <span><b className="text-foreground">{(stats.downloaded ?? 0).toLocaleString()}</b> downloaded</span>
+            <span><b className="text-foreground">{(stats.clicked ?? 0).toLocaleString()}</b> clicked</span>
             <span><b className="text-foreground">{stats.replied.toLocaleString()}</b> replied</span>
             {notSent ? <span className="text-warning"><b>{notSent.toLocaleString()}</b> not sent</span> : null}
           </div>
@@ -111,6 +115,7 @@ function SentLog({ onOpen }: { onOpen: (id: string) => void }) {
             <SelectItem value="SENT">Sent</SelectItem>
             <SelectItem value="OPENED">Opened</SelectItem>
             <SelectItem value="DOWNLOADED">Downloaded</SelectItem>
+            <SelectItem value="CLICKED">Clicked a link</SelectItem>
             <SelectItem value="REPLIED">Replied</SelectItem>
             <SelectItem value="FAILED">Failed</SelectItem>
             <SelectItem value="SKIPPED">Skipped</SelectItem>
@@ -156,12 +161,12 @@ function SentLog({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
-  const [data, setData] = useState<{ id: string; send: SendRow | null; pageViews: JourneyPageView[]; journeyTracked: boolean } | null>(null)
+  const [data, setData] = useState<{ id: string; send: SendRow | null; clicks: { id: string; url: string; clickedAt: string }[]; pageViews: JourneyPageView[]; journeyTracked: boolean } | null>(null)
   useEffect(() => {
     let alive = true
     fetch(`/api/marketing/lead-magnet/sends/${id}`)
       .then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(d => { if (alive) setData({ id, send: d?.send ?? null, pageViews: d?.pageViews ?? [], journeyTracked: !!d?.journeyTracked }) })
+      .then(d => { if (alive) setData({ id, send: d?.send ?? null, clicks: d?.clicks ?? [], pageViews: d?.pageViews ?? [], journeyTracked: !!d?.journeyTracked }) })
     return () => { alive = false }
   }, [id])
   const loaded = data?.id === id ? data : null
@@ -196,10 +201,24 @@ function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
                     ['Chat › Email', send.conversationId ? 'Filed as an unassigned email thread' : null],
                   ]} />
                   <EngagementRows s={send} pdfUrl={send.pdfUrl} sentAt={send.sentAt} />
+                  {loaded.clicks.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium">Link clicks ({loaded.clicks.length})</p>
+                      <ul className="divide-y rounded-md border text-xs">
+                        {loaded.clicks.map(c => (
+                          <li key={c.id} className="flex items-start justify-between gap-3 px-3 py-2">
+                            <LinkValue href={c.url} />
+                            <span className="shrink-0 text-[11px] text-muted-foreground">{formatDate(c.clickedAt, 'datetime')}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {send.status === 'SENT' && (
                     <p className="text-[11px] text-muted-foreground">
-                      “Opened” comes from Resend’s open pixel: Apple Mail can open it on its own, so it’s a signal, not proof.
-                      “Downloaded” counts clicks on the View Document button; the attached PDF can’t be tracked.
+                      “Opened” comes from a tracking pixel in the email: Apple Mail can load it on its own and some mail apps block images, so it’s a signal, not proof.
+                      “Downloaded” counts the View Document button; “Links clicked” counts the other links in the email. The attached PDF can’t be tracked.
+                      Emails sent before 10 Dec 2026, 16:00 have no pixel or tracked links.
                     </p>
                   )}
                 </div>

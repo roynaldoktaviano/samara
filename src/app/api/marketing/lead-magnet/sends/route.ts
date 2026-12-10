@@ -16,6 +16,7 @@ export async function GET(req: NextRequest) {
     : status === 'REPLIED' ? { repliedAt: { not: null } }
     : status === 'OPENED' ? { openedAt: { not: null } }
     : status === 'DOWNLOADED' ? { downloadedAt: { not: null } }
+    : status === 'CLICKED' ? { clickedAt: { not: null } }
     : {}
   const [rows, total] = await Promise.all([
     db.leadMagnetSend.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * 50, take: 50 }),

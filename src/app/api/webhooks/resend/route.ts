@@ -124,17 +124,9 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Lead-magnet PDF email (Marketing › Lead Magnet › Sent log). Only opens are counted here: a
-  // "View Document" click is counted by its own tracked redirect (/api/public/lead-magnet/pdf),
-  // which also sees clicks when Resend click tracking is off — counting both would double it.
-  if (!newsletterRecipient && event.type === 'email.opened') {
-    const lmSend = await db.leadMagnetSend.findFirst({ where: { resendId: emailId }, select: { id: true } })
-    if (lmSend) {
-      const now = new Date()
-      await db.leadMagnetSend.update({ where: { id: lmSend.id }, data: { openCount: { increment: 1 } } })
-      await db.leadMagnetSend.updateMany({ where: { id: lmSend.id, openedAt: null }, data: { openedAt: now } })
-    }
-  }
+  // Lead-magnet PDF emails aren't counted here: they carry their own open pixel and tracked links
+  // (src/lib/lead-magnet-tracking.ts), which work whatever the sender domain's Resend tracking
+  // setting is — counting Resend's opens too would double them.
 
   // Any other ERP email (Chat › Email follow-up, task/onboarding mail, receipts): a hard
   // bounce or spam complaint still takes that address off future marketing sends.
