@@ -73,7 +73,7 @@ function buildSteps(views: JourneyPageView[]): JourneyStep[] {
 }
 
 /** Vertical step timeline of the pages a lead/customer visited before enquiring. */
-export function WebsiteJourney({ pageViews }: { pageViews: JourneyPageView[] | null }) {
+export function WebsiteJourney({ pageViews, className }: { pageViews: JourneyPageView[] | null; className?: string }) {
   if (pageViews === null) return <p className="text-xs text-muted-foreground">Loading…</p>
   if (pageViews.length === 0) return <p className="text-xs text-muted-foreground">No page views recorded yet</p>
 
@@ -83,7 +83,7 @@ export function WebsiteJourney({ pageViews }: { pageViews: JourneyPageView[] | n
   const externalEntry = entryHost && entryHost !== siteHost ? entryHost : null
 
   return (
-    <div className="rounded-lg border bg-card p-2 max-h-96 overflow-y-auto">
+    <div className={cn('rounded-lg border bg-card p-2 max-h-96 overflow-y-auto', className)}>
       <ol className="relative">
         {steps.map((step, i) => {
           const isFirst = i === 0

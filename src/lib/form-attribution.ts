@@ -26,6 +26,9 @@ export interface FormAttribution {
   ipAddress: string | null
   userAgent: string | null
   adConsent: string | null
+  /** The site's samara_vid cookie: ties the request to the visitor's page views (website journey).
+   *  Missing on rows stored before 10 Dec 2026. */
+  visitorId?: string | null
 }
 
 const pick = (data: Record<string, unknown>, ...keys: string[]): string | null => {
@@ -96,6 +99,7 @@ export function formAttribution(raw: unknown): FormAttribution | null {
     ipAddress: pick(data, 'visitor_ip', 'ip', 'ip_address'),
     userAgent: pick(data, 'user_agent', 'visitor_user_agent', 'ua'),
     adConsent: pick(data, 'ad_consent'),
+    visitorId: pick(data, 'visitorId', 'visitor_id'),
   }
   return out
 }

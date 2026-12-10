@@ -6,16 +6,18 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
-import { AttributionView, DetailRows, DetailSection, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
+import { DetailCard, DetailPageHeader, JourneyCard, useDetailHistory } from '@/components/marketing/shared/DetailPage'
+import type { JourneyPageView } from '@/components/shared/WebsiteJourney'
+import { AttributionView, DetailRows, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import { formatDate } from '@/lib/format'
 import type { FormAttribution } from '@/lib/form-attribution'
 
 // Marketing › Lead Magnet (Roy, 9 Dec 2026; split on 10 Dec): every lead-magnet request — sent /
-// failed / skipped, opened / downloaded / replied, and where the guest came from (click a row).
+// failed / skipped, opened / downloaded / replied; click a row for its detail page (where the guest
+// came from + their website journey).
 // The email design, sender and destination PDFs are Marketing › Lead Magnet Template
 // (LeadMagnetTemplatePage.tsx). Server: src/lib/lead-magnet.ts.
 
@@ -48,6 +50,7 @@ interface SendRow {
 
 export default function LeadMagnetPage() {
   const [stats, setStats] = useState<Stats | null>(null)
+  const [openId, openSend, closeSend] = useDetailHistory('leadMagnetSend')
   useEffect(() => {
     let alive = true
     fetch('/api/marketing/lead-magnet').then(r => r.ok ? r.json() : null).catch(() => null)
@@ -56,7 +59,10 @@ export default function LeadMagnetPage() {
   }, [])
   const notSent = stats ? (stats.byStatus.FAILED ?? 0) + (stats.byStatus.SKIPPED ?? 0) : 0
   return (
-    <div className="space-y-5">
+    <>
+    {openId && <SendDetailPage id={openId} onBack={closeSend} />}
+    {/* The list stays mounted (hidden) under a detail page, so Back keeps its filter. */}
+    <div className={openId ? 'hidden' : 'space-y-5'}>
       <PageHeader
         eyebrow="MARKETING"
         title="Lead Magnet"
@@ -71,17 +77,17 @@ export default function LeadMagnetPage() {
           </div>
         )}
       />
-      <SentLog />
+      <SentLog onOpen={openSend} />
     </div>
+    </>
   )
 }
 
-function SentLog() {
+function SentLog({ onOpen }: { onOpen: (id: string) => void }) {
   const [rows, setRows] = useState<SendRow[]>([])
   const [total, setTotal] = useState(0)
   const [status, setStatus] = useState('all')
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
-  const [open, setOpen] = useState<SendRow | null>(null)
   const loading = loadedFor !== status
   useEffect(() => {
     let alive = true
@@ -122,7 +128,7 @@ function SentLog() {
                 </TableHeader>
                 <TableBody>
                   {rows.map(r => (
-                    <TableRow key={r.id} className="cursor-pointer" onClick={() => setOpen(r)}>
+                    <TableRow key={r.id} className="cursor-pointer" onClick={() => onOpen(r.id)}>
                       <TableCell className="text-xs whitespace-nowrap">{formatDate(r.createdAt, 'datetime')}</TableCell>
                       <TableCell className="text-sm"><p>{r.name || '—'}</p><p className="text-[11px] text-muted-foreground">{r.email}</p></TableCell>
                       <TableCell className="text-xs">
@@ -145,51 +151,71 @@ function SentLog() {
             </div>
           )}
       </CardContent>
-      <SendDetailDialog send={open} onClose={() => setOpen(null)} />
     </Card>
   )
 }
 
-function SendDetailDialog({ send, onClose }: { send: SendRow | null; onClose: () => void }) {
+function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
+  const [data, setData] = useState<{ id: string; send: SendRow | null; pageViews: JourneyPageView[]; journeyTracked: boolean } | null>(null)
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/marketing/lead-magnet/sends/${id}`)
+      .then(r => r.ok ? r.json() : null).catch(() => null)
+      .then(d => { if (alive) setData({ id, send: d?.send ?? null, pageViews: d?.pageViews ?? [], journeyTracked: !!d?.journeyTracked }) })
+    return () => { alive = false }
+  }, [id])
+  const loaded = data?.id === id ? data : null
+  const send = loaded?.send
+
   return (
-    <Dialog open={!!send} onOpenChange={v => { if (!v) onClose() }}>
-      <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto p-0 gap-0">
-        {send && (
+    <div className="space-y-5">
+      <DetailPageHeader
+        eyebrow="MARKETING › LEAD MAGNET"
+        backLabel="Back to Lead Magnet"
+        onBack={onBack}
+        title={send ? send.name || send.email : loaded ? 'Request not found' : 'Loading…'}
+        subtitle={send && <>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</>}
+        badges={send && (
           <>
-            <DialogHeader className="border-b px-6 py-5 pr-12">
-              <DialogTitle>{send.name || send.email}</DialogTitle>
-              <DialogDescription>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-8 px-6 py-6 md:grid-cols-2">
-              <DetailSection title="Email">
-                <div className="flex flex-wrap items-center gap-2">
-                  {send.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : send.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
-                  <EngagementBadges s={send} />
+            {send.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : send.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
+            <EngagementBadges s={send} />
+          </>
+        )}
+      />
+      {!loaded ? <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+        : !send ? <p className="text-sm text-muted-foreground">This request could not be loaded — it may have been removed.</p>
+        : (
+          <div className="grid gap-5 lg:grid-cols-2 items-start">
+            <div className="space-y-5 min-w-0">
+              <DetailCard title="Email">
+                <div className="space-y-3">
+                  {send.error && <p className="text-xs text-destructive">{send.error}</p>}
+                  <DetailRows rows={[
+                    ['Requested', formatDate(send.createdAt, 'datetime')],
+                    ['Form page', <LinkValue key="p" href={send.pageUrl} />],
+                    ['Chat › Email', send.conversationId ? 'Filed as an unassigned email thread' : null],
+                  ]} />
+                  <EngagementRows s={send} pdfUrl={send.pdfUrl} sentAt={send.sentAt} />
+                  {send.status === 'SENT' && (
+                    <p className="text-[11px] text-muted-foreground">
+                      “Opened” comes from Resend’s open pixel: Apple Mail can open it on its own, so it’s a signal, not proof.
+                      “Downloaded” counts clicks on the View Document button; the attached PDF can’t be tracked.
+                    </p>
+                  )}
                 </div>
-                {send.error && <p className="text-xs text-destructive">{send.error}</p>}
-                <DetailRows rows={[
-                  ['Requested', formatDate(send.createdAt, 'datetime')],
-                  ['Form page', <LinkValue key="p" href={send.pageUrl} />],
-                  ['Chat › Email', send.conversationId ? 'Filed as an unassigned email thread' : null],
-                ]} />
-                <EngagementRows s={send} pdfUrl={send.pdfUrl} sentAt={send.sentAt} />
-                {send.status === 'SENT' && (
-                  <p className="text-[11px] text-muted-foreground">
-                    “Opened” comes from Resend’s open pixel: Apple Mail can open it on its own, so it’s a signal, not proof.
-                    “Downloaded” counts clicks on the View Document button; the attached PDF can’t be tracked.
-                  </p>
-                )}
-              </DetailSection>
-              <DetailSection title="Attribution">
+              </DetailCard>
+              <DetailCard title="Attribution">
                 <AttributionView
                   a={send.tracking}
                   note={send.trackingFrom === 'signup' ? 'Requested before tracking was kept per request — shown from this guest’s first sign-up.' : undefined}
                 />
-              </DetailSection>
+              </DetailCard>
             </div>
-          </>
+            <div className="min-w-0">
+              <JourneyCard pageViews={loaded.pageViews} tracked={loaded.journeyTracked} highlightAt={send.createdAt} />
+            </div>
+          </div>
         )}
-      </DialogContent>
-    </Dialog>
+    </div>
   )
 }

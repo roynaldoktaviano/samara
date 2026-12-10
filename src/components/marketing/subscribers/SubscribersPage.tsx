@@ -14,8 +14,9 @@ import { Download, Loader2, MailCheck, MoreHorizontal, Plus, Search, Settings2, 
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatDate } from '@/lib/format'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { AttributionView, DetailRows, DetailSection, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
+import { DetailCard, DetailPageHeader, JourneyCard, useDetailHistory } from '@/components/marketing/shared/DetailPage'
+import type { JourneyPageView } from '@/components/shared/WebsiteJourney'
+import { AttributionView, DetailRows, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import type { FormAttribution } from '@/lib/form-attribution'
 import type { WhatsappBrand } from '@prisma/client'
@@ -83,8 +84,8 @@ export default function SubscribersPage() {
   const [junkCount, setJunkCount] = useState(0)
   const [page, setPage] = useState(1)
   const [reload, setReload] = useState(0)
-  const [detailId, setDetailId] = useState<string | null>(null)
-  const closeDetail = useCallback(() => setDetailId(null), [])
+  // Click a row → the subscriber's own page (not a side panel); Back returns to this list as it was.
+  const [detailId, setDetailId, closeDetail] = useDetailHistory('subscriber')
   const [brand, setBrand] = useState<string>('all')
   const [category, setCategory] = useState<'all' | 'NEW' | 'OLD'>('all')
   const [source, setSource] = useState<string>('all')
@@ -154,7 +155,10 @@ export default function SubscribersPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
-    <div className="space-y-5">
+    <>
+    {detailId && <SubscriberDetailPage id={detailId} onBack={closeDetail} />}
+    {/* The list stays mounted (hidden) under a detail page, so Back keeps filters and page. */}
+    <div className={detailId ? 'hidden' : 'space-y-5'}>
       <PageHeader
         eyebrow="MARKETING"
         title="Subscribers"
@@ -310,11 +314,11 @@ export default function SubscribersPage() {
         </CardContent>
       </Card>
 
-      <SubscriberDetailSheet id={detailId} onClose={closeDetail} />
       {addOpen && <AddDialog onOpenChange={setAddOpen} onDone={load} />}
       {importOpen && <ImportDialog onOpenChange={setImportOpen} onDone={load} />}
       <FormsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
+    </>
   )
 }
 
@@ -501,69 +505,77 @@ interface SubscriberDetail {
   campaigns: DetailMail[]
   newsletters: DetailMail[]
   leads: { id: string; name: string; createdAt: string }[]
+  pageViews: JourneyPageView[]
+  journeyTracked: boolean
 }
 
-function SubscriberDetailSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const [loaded, setLoaded] = useState<SubscriberDetail | null>(null)
+function SubscriberDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
+  const [loaded, setLoaded] = useState<{ id: string; data: SubscriberDetail | null } | null>(null)
   // Send ids are unique, so an expanded row of the previous subscriber never matches here.
   const [openSend, setOpenSend] = useState<string | null>(null)
-  const data = loaded && loaded.subscriber.id === id ? loaded : null
   useEffect(() => {
-    if (!id) return
     let alive = true
     fetch(`/api/marketing/subscribers/${id}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (!alive) return; if (d) setLoaded(d); else { toast.error('Could not load this subscriber'); onClose() } })
-      .catch(() => { if (alive) { toast.error('Could not load this subscriber'); onClose() } })
+      .then(r => r.ok ? r.json() : null).catch(() => null)
+      .then(d => { if (alive) setLoaded({ id, data: d }) })
     return () => { alive = false }
-  }, [id, onClose])
+  }, [id])
+  const ready = loaded?.id === id ? loaded : null
+  const data = ready?.data ?? null
 
   const sub = data?.subscriber
   const mails = data ? [...data.campaigns.map(c => ({ ...c, kind: 'Campaign' })), ...data.newsletters.map(n => ({ ...n, kind: 'Newsletter' }))]
     .sort((a, b) => +new Date(b.sentAt ?? b.createdAt) - +new Date(a.sentAt ?? a.createdAt)) : []
 
   return (
-    <Sheet open={!!id} onOpenChange={v => { if (!v) onClose() }}>
-      <SheetContent className="w-[95vw] sm:w-[560px] sm:max-w-none overflow-y-auto">
-        {!data || !sub ? (
+    <div className="space-y-5">
+      <DetailPageHeader
+        eyebrow="MARKETING › SUBSCRIBERS"
+        backLabel="Back to Subscribers"
+        onBack={onBack}
+        title={sub ? sub.name || sub.email : ready ? 'Subscriber not found' : 'Loading…'}
+        subtitle={sub?.email}
+        badges={data && sub && (
           <>
-            <SheetTitle className="sr-only">Subscriber</SheetTitle>
-            <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+            {sub.unsubscribed ? <StatusBadge tone="neutral">Unsubscribed</StatusBadge>
+              : !sub.consent ? <StatusBadge tone="neutral">No consent</StatusBadge>
+              : <StatusBadge tone="success">Subscribed</StatusBadge>}
+            {sub.category === 'NEW' ? <StatusBadge tone="success">New</StatusBadge> : <StatusBadge tone="neutral">Old</StatusBadge>}
+            {sub.isJunk && <StatusBadge tone="warning" title={sub.junkReason ?? ''}>Junk</StatusBadge>}
+            {data.leads.length > 0 && <StatusBadge tone="info" title={data.leads.map(l => l.name).join(', ')}>Also a lead</StatusBadge>}
           </>
-        ) : (
+        )}
+      />
+      {!ready ? <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+        : !data || !sub ? <p className="text-sm text-muted-foreground">This subscriber could not be loaded — they may have been deleted.</p>
+        : (
           <>
-            <SheetHeader>
-              <SheetTitle>{sub.name || sub.email}</SheetTitle>
-              <SheetDescription>{sub.email}</SheetDescription>
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {sub.unsubscribed ? <StatusBadge tone="neutral">Unsubscribed</StatusBadge>
-                  : !sub.consent ? <StatusBadge tone="neutral">No consent</StatusBadge>
-                  : <StatusBadge tone="success">Subscribed</StatusBadge>}
-                {sub.category === 'NEW' ? <StatusBadge tone="success">New</StatusBadge> : <StatusBadge tone="neutral">Old</StatusBadge>}
-                {sub.isJunk && <StatusBadge tone="warning" title={sub.junkReason ?? ''}>Junk</StatusBadge>}
-                {data.leads.length > 0 && <StatusBadge tone="info" title={data.leads.map(l => l.name).join(', ')}>Also a lead</StatusBadge>}
+            <div className="grid gap-5 lg:grid-cols-2 items-start">
+              <div className="space-y-5 min-w-0">
+                <DetailCard title="Subscriber">
+                  <DetailRows rows={[
+                    ['Brand', brandLabel(sub.brand)],
+                    ['Source', SUBSCRIBER_SOURCE_LABEL[sub.source as SubscriberSource] ?? sub.source],
+                    ['Subscribed', formatDate(sub.subscribedAt, 'datetime')],
+                    ['Consent', sub.consent ? (sub.consentText || 'Yes') : 'No — never mailed'],
+                    ['Unsubscribed', sub.unsubscribed ? [sub.unsubscribedAt && formatDate(sub.unsubscribedAt, 'datetime'), sub.unsubscribeReason].filter(Boolean).join(' · ') || 'Yes' : null],
+                    ['Website', sub.website],
+                    ['Form page', <LinkValue key="p" href={sub.pageUrl} />],
+                    ['Form ID', sub.formId],
+                    ['Lead', data.leads.length ? data.leads.map(l => `${l.name} (${formatDate(l.createdAt)})`).join(', ') : null],
+                  ]} />
+                </DetailCard>
+                <DetailCard title="Attribution" description="From the first form they signed up with.">
+                  <AttributionView a={data.attribution} />
+                </DetailCard>
               </div>
-            </SheetHeader>
-            <div className="space-y-6 px-4 pb-6">
-              <DetailSection title="Subscriber">
-                <DetailRows rows={[
-                  ['Brand', brandLabel(sub.brand)],
-                  ['Source', SUBSCRIBER_SOURCE_LABEL[sub.source as SubscriberSource] ?? sub.source],
-                  ['Subscribed', formatDate(sub.subscribedAt, 'datetime')],
-                  ['Consent', sub.consent ? (sub.consentText || 'Yes') : 'No — never mailed'],
-                  ['Unsubscribed', sub.unsubscribed ? [sub.unsubscribedAt && formatDate(sub.unsubscribedAt, 'datetime'), sub.unsubscribeReason].filter(Boolean).join(' · ') || 'Yes' : null],
-                  ['Website', sub.website],
-                  ['Form page', <LinkValue key="p" href={sub.pageUrl} />],
-                  ['Form ID', sub.formId],
-                  ['Lead', data.leads.length ? data.leads.map(l => `${l.name} (${formatDate(l.createdAt)})`).join(', ') : null],
-                ]} />
-              </DetailSection>
+              <div className="min-w-0">
+                <JourneyCard pageViews={data.pageViews} tracked={data.journeyTracked} highlightAt={sub.subscribedAt} />
+              </div>
+            </div>
 
-              <DetailSection title="Attribution" hint="From the first form they signed up with.">
-                <AttributionView a={data.attribution} />
-              </DetailSection>
-
-              <DetailSection title={`Lead magnet requests (${data.sends.length})`}>
+            <div className="grid gap-5 lg:grid-cols-2 items-start">
+              <DetailCard title={`Lead magnet requests (${data.sends.length})`}>
                 {data.sends.length === 0 ? <p className="text-xs text-muted-foreground">None</p> : (
                   <div className="divide-y rounded-md border">
                     {data.sends.map(s => (
@@ -592,9 +604,8 @@ function SubscriberDetailSheet({ id, onClose }: { id: string | null; onClose: ()
                     ))}
                   </div>
                 )}
-              </DetailSection>
-
-              <DetailSection title={`Marketing emails (${mails.length})`}>
+              </DetailCard>
+              <DetailCard title={`Marketing emails (${mails.length})`}>
                 {mails.length === 0 ? <p className="text-xs text-muted-foreground">None sent yet</p> : (
                   <div className="divide-y rounded-md border">
                     {mails.map(m => (
@@ -614,11 +625,10 @@ function SubscriberDetailSheet({ id, onClose }: { id: string | null; onClose: ()
                     ))}
                   </div>
                 )}
-              </DetailSection>
+              </DetailCard>
             </div>
           </>
         )}
-      </SheetContent>
-    </Sheet>
+    </div>
   )
 }

@@ -3,10 +3,12 @@ import { getDb } from '@/lib/get-db'
 import { marketingSession } from '@/lib/marketing-auth'
 import { markEmailUnsubscribed, parseSubscriberBrand, subscriberCategory, upsertSubscriber } from '@/lib/subscribers'
 import { formAttribution, readFormAttribution } from '@/lib/form-attribution'
+import { journeyPageViews, visitorIdOf } from '@/lib/subscriber-journey'
 
 // Subscriber detail panel (Marketing › Subscribers, click a row): the sign-up's attribution
 // (UTMs / first touch / landing / device off the first form payload), every lead-magnet request
-// with opened / downloaded / replied, and the campaigns / newsletters mailed to them.
+// with opened / downloaded / replied, the campaigns / newsletters mailed to them, and their website
+// journey (page views of every browser they signed up / requested from — src/lib/subscriber-journey.ts).
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await marketingSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -37,6 +39,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   ])
 
   const { rawPayload, ...rest } = sub
+  const visitorIds = [visitorIdOf(rawPayload), ...sends.map(s => visitorIdOf(s.tracking))]
+  const pageViews = await journeyPageViews(db, { visitorIds, leadIds: leads.map(l => l.id) })
   return NextResponse.json({
     subscriber: { ...rest, category: subscriberCategory(sub.subscribedAt), unsubscribed: sub.status === 'UNSUBSCRIBED' || !!unsub, unsubscribeReason: unsub?.reason ?? null },
     attribution: formAttribution(rawPayload),
@@ -44,6 +48,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     campaigns: campaigns.map(c => ({ ...c, name: c.campaign.name, subject: c.campaign.subject, campaign: undefined })),
     newsletters: newsletters.map(n => ({ ...n, subject: n.newsletter.subject, newsletter: undefined })),
     leads,
+    pageViews,
+    journeyTracked: visitorIds.some(Boolean) || leads.length > 0,
   })
 }
 
