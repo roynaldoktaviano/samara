@@ -180,8 +180,8 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
 
   try {
     const template = await db.leadMagnetTemplate.findUnique({ where: { brand: req.brand } })
-    if (!template) return fallBack(`no ${WHATSAPP_BRAND_LABELS[req.brand]} email design saved yet — set one up in Marketing › Lead Magnet`)
-    if (!template.enabled) return fallBack(`auto email is off for ${WHATSAPP_BRAND_LABELS[req.brand]} — switch "Auto email" on in Marketing › Lead Magnet and Save`)
+    if (!template) return fallBack(`no ${WHATSAPP_BRAND_LABELS[req.brand]} email design saved yet — set one up in Marketing › Lead Magnet Template`)
+    if (!template.enabled) return fallBack(`auto email is off for ${WHATSAPP_BRAND_LABELS[req.brand]} — switch "Auto email" on in Marketing › Lead Magnet Template and Save`)
     const rule = await matchLeadMagnetDestination(db, req.brand, req.pageUrl, req.leadMagnetValue)
     if (!rule) return fallBack('no destination matches the form page')
     ruleId = rule.id

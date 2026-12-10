@@ -12,7 +12,7 @@ import { countryFromIp, nationalityFromIso2 } from '@/lib/geo-country'
 import { cleanValue, trackingFromPayload, withoutDeniedMetaCookies } from '@/lib/inquiry-tracking'
 import { fillEmptyOnly, findContactByIdentity, isPlaceholderName, normalizeEmail, toE164 } from '@/lib/contact-identity'
 import { finalizeInquiry } from '@/lib/contact-attribution'
-import { recordVisitorPaidViews } from '@/lib/page-view-attribution'
+import { claimVisitorPageViews } from '@/lib/page-view-attribution'
 import { formKindOf, marketingConsentOf, type FormKind } from '@/lib/lead-tags'
 import { parseSubscriberBrand, upsertSubscriber } from '@/lib/subscribers'
 import { processLeadMagnet } from '@/lib/lead-magnet'
@@ -240,6 +240,8 @@ export async function ingestWebsiteForm(
 
   // Set when this submission created a brand-new Lead → "New lead" notice after commit.
   let newLeadId: string | null = null
+  // Before this submission's Inquiry exists — the page-view claim below looks for the browser's previous form.
+  const submittedAt = new Date()
   const { ownerType, ownerId, duplicate, pushes } = await db.$transaction(async (tx) => {
     await lockContact(tx, lockKeys)
     newLeadId = null
@@ -401,16 +403,14 @@ export async function ingestWebsiteForm(
     detail: `Website inquiry${opts.rescued ? ' (saved from the browser)' : opts.relay === 'freshsales' ? ' (via Freshsales)' : ''}: ${fullName}${formMessage ? ` · ${formMessage}` : ''}`,
   }, db).catch(() => {})
 
-  // Attach this visitor's page-view history (recorded anonymously up to now via
-  // /api/webhooks/pageview) to the Lead/Customer this submission just resolved to.
-  // Only claims rows still unowned — an existing owner (from a prior submission)
-  // is left alone.
+  // Attach this visitor's page-view history (recorded via /api/webhooks/pageview) to the
+  // Lead/Customer this submission just resolved to: unowned views, plus everything since this
+  // browser's previous form — a shared device's latest submitter gets the pages browsed since the
+  // last one (src/lib/page-view-attribution.ts). Ad landings among them → that person's deals.
   if (visitorId) {
     const owner = ownerType === 'customer' ? { customerId: ownerId } : { leadId: ownerId }
-    db.pageView.updateMany({ where: { visitorId, leadId: null, customerId: null }, data: owner })
-      // Ad landings among them (e.g. a gclid visit before / after the form) → last paid touch
-      .then(() => recordVisitorPaidViews(db, visitorId, owner))
-      .catch(() => {})
+    claimVisitorPageViews(db, visitorId, owner, submittedAt)
+      .catch(e => console.error('[form intake] claim page views', e))
   }
 
   return { ok: true, ownerType, ownerId, duplicate: false }

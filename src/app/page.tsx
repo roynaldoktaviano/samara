@@ -130,6 +130,7 @@ import EmailFontsPage from '@/components/marketing/fonts/EmailFontsPage'
 import AudiencesPage from '@/components/marketing/audiences/AudiencesPage'
 import SubscribersPage from '@/components/marketing/subscribers/SubscribersPage'
 import LeadMagnetPage from '@/components/marketing/lead-magnet/LeadMagnetPage'
+import LeadMagnetTemplatePage from '@/components/marketing/lead-magnet/LeadMagnetTemplatePage'
 import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
@@ -1154,6 +1155,7 @@ export default function Home() {
       case 'marketing-audiences': return <AudiencesPage />
       case 'marketing-subscribers': return <SubscribersPage />
       case 'marketing-lead-magnet': return <LeadMagnetPage />
+      case 'marketing-lead-magnet-template': return <LeadMagnetTemplatePage />
       case 'marketing-content-studio': return <ContentStudioPage />
       case 'marketing-templates': return <TemplatesPage />
       case 'marketing-fonts': return <EmailFontsPage />
