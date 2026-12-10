@@ -22,7 +22,7 @@ async function loadContext(id: string) {
   const pr = await db.purchaseRequest.findUnique({
     where: { id },
     select: {
-      id: true, prNumber: true, status: true, approverEmployeeId: true, approvedAt: true, rejectionReason: true,
+      id: true, prNumber: true, status: true, approverEmployeeId: true, approvedAt: true, rejectionReason: true, rejectedById: true,
       requestedById: true, requestedByEmployee: { select: { userId: true } },
       approverEmployee: { select: { userId: true } },
     },
@@ -41,7 +41,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if ('error' in ctx) return ctx.error
   if (!ctx.canView) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const replies = await ctx.db.purchaseRequestReply.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' }, select: REPLY_SELECT })
-  return NextResponse.json({ rejectionReason: ctx.pr.rejectionReason, canReply: isManagerRejected(ctx.pr) && (ctx.isRequester || ctx.isApprover), replies })
+  // viewerRole: which side's bubbles sit on the right for this viewer (null = read-along).
+  const viewerRole = ctx.isRequester ? 'REQUESTER' : ctx.isApprover ? 'APPROVER' : null
+  return NextResponse.json({ rejectionReason: ctx.pr.rejectionReason, canReply: isManagerRejected(ctx.pr) && (ctx.isRequester || ctx.isApprover), viewerRole, replies })
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -68,13 +70,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const preview = message ? (message.length > 120 ? `${message.slice(0, 117)}…` : message) : `${stored.urls.length} photo${stored.urls.length > 1 ? 's' : ''}`
   if (authorRole === 'REQUESTER') {
-    // PR_APPROVAL* types open My Approvals on click (src/app/page.tsx).
-    const managerUserId = pr.approverEmployee?.userId
-    if (managerUserId && managerUserId !== session.user.id) {
+    // PR_APPROVAL* types open My Approvals on click (src/app/page.tsx). The manager who
+    // actually rejected it hears too, should the PR's approver have changed since.
+    const recipients = [...new Set([pr.approverEmployee?.userId, pr.rejectedById].filter((u): u is string => !!u && u !== session.user.id))]
+    if (recipients.length) {
       const title = 'Reply on a rejected request'
       const text = `${reply.author.name ?? 'The requester'} replied on ${pr.prNumber}: ${preview}`
-      await db.notification.create({ data: { id: crypto.randomUUID(), userId: managerUserId, type: 'PR_APPROVAL_REPLY', title, body: text, requestId: id } }).catch(() => {})
-      sendPushToUsers(db, [managerUserId], { title, body: text }).catch(console.error)
+      await db.notification.createMany({ data: recipients.map(userId => ({ id: crypto.randomUUID(), userId, type: 'PR_APPROVAL_REPLY', title, body: text, requestId: id })) }).catch(() => {})
+      sendPushToUsers(db, recipients, { title, body: text }).catch(console.error)
     }
   } else {
     await notifyRequester(db, id, {

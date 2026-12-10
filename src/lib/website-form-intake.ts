@@ -1,4 +1,4 @@
-import type { PrismaClient, WhatsappBrand } from '@prisma/client'
+import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { notifyNewLead } from '@/lib/lead-notify'
 import { logActivity } from '@/lib/activity'
 import { brandForInquiry } from '@/lib/whatsapp-lead'
@@ -16,6 +16,7 @@ import { recordVisitorPaidViews } from '@/lib/page-view-attribution'
 import { formKindOf, marketingConsentOf, type FormKind } from '@/lib/lead-tags'
 import { parseSubscriberBrand, upsertSubscriber } from '@/lib/subscribers'
 import { processLeadMagnet } from '@/lib/lead-magnet'
+import { formAttribution } from '@/lib/form-attribution'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
 // One website enquiry form submission → Guest / Lead + Inquiry + deal (deal maker), shared by:
@@ -457,6 +458,7 @@ async function ingestSubscriber(
     void processLeadMagnet(db, {
       tenantId: tenant.id, subscriberId: res?.id ?? null, email: p.email, firstName: p.firstName || null,
       fullName: p.name || p.email, brand: waBrand, pageUrl: p.url, leadMagnetValue: p.leadMagnet,
+      tracking: (formAttribution(data) as unknown as Prisma.InputJsonValue) ?? null,
     })
   }
   logActivity({

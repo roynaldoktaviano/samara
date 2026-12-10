@@ -17,7 +17,11 @@ export async function GET() {
     db.leadMagnetSend.count({ where: { status: 'SENT' } }),
     db.leadMagnetSend.groupBy({ by: ['status'], _count: { _all: true } }),
   ])
-  const replied = await db.leadMagnetSend.count({ where: { repliedAt: { not: null } } })
+  const [replied, opened, downloaded] = await Promise.all([
+    db.leadMagnetSend.count({ where: { repliedAt: { not: null } } }),
+    db.leadMagnetSend.count({ where: { openedAt: { not: null } } }),
+    db.leadMagnetSend.count({ where: { downloadedAt: { not: null } } }),
+  ])
   return NextResponse.json({
     brands,
     templates: brands.map(brand => {
@@ -29,6 +33,6 @@ export async function GET() {
     }),
     destinations,
     defaultHtml: DEFAULT_LEAD_MAGNET_HTML,
-    stats: { sent, replied, byStatus: Object.fromEntries(stats.map(s => [s.status, s._count._all])) },
+    stats: { sent, replied, opened, downloaded, byStatus: Object.fromEntries(stats.map(s => [s.status, s._count._all])) },
   })
 }

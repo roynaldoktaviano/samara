@@ -11,6 +11,7 @@ import { PhotoSourceMenu, FilePreview } from '@/components/ui/file-preview'
 import { readUploadFile, isPdfDataUrl, downloadDataUrl, extFromDataUrl } from '@/lib/fileUpload'
 import { Timeline, type TimelineStep } from '@/components/purchasing/Timeline'
 import { PhotoLightbox } from '@/components/purchasing/PhotoLightbox'
+import { PrRejectionThread, type PrReply } from '@/components/purchasing/PrRejectionThread'
 import { buildPoTimelineSteps, type PoTimelineDetail } from '@/lib/purchasing/poTimelineSteps'
 import { currentLocationLabel } from '@/lib/purchasing/currentLocationLabel'
 import { renderLocationOptions } from '@/components/purchasing/LocationOptions'
@@ -391,6 +392,9 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
 
   // Follow-up / escalation log (mirrors OrdersPage.tsx's own PO follow-up log)
   const [prFollowUps, setPrFollowUps] = useState<FollowUp[]>([])
+  // Manager's rejection reason + requester ↔ manager replies (GET .../replies) — only for a
+  // REJECTED PR; null when not loaded or this viewer can't see the conversation.
+  const [rejectionThread, setRejectionThread] = useState<{ requestId: string; rejectionReason: string | null; canReply: boolean; viewerRole: 'REQUESTER' | 'APPROVER' | null; replies: PrReply[] } | null>(null)
   const [escalationTargets, setEscalationTargets] = useState<EscalationTarget[]>([])
   const [followUpModal, setFollowUpModal] = useState(false)
   const [followUpNote, setFollowUpNote] = useState('')
@@ -609,6 +613,13 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
       data = await res.json()
       setDetail(data)
       fetch(`/api/purchasing/requests/${id}/follow-ups`).then(r => r.ok ? r.json() : null).then(d => { if (d) setPrFollowUps(d.followUps ?? []) })
+      if (data!.status === 'REJECTED') {
+        fetch(`/api/purchasing/requests/${id}/replies`).then(r => r.ok ? r.json() : null)
+          .then(d => setRejectionThread(d ? { requestId: id, rejectionReason: d.rejectionReason ?? null, canReply: !!d.canReply, viewerRole: d.viewerRole ?? null, replies: d.replies ?? [] } : null))
+          .catch(() => setRejectionThread(null))
+      } else {
+        setRejectionThread(null)
+      }
       // Full PO detail (payments, transit legs, receipts) isn't in the PR response —
       // fetched separately per linked PO, same endpoint OrdersPage.tsx itself uses, so
       // the PR Timeline can show each PO's journey exactly like the PO's own Timeline.
@@ -1864,6 +1875,21 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
               {detail.notes && <div><p className="text-xs text-muted-foreground">Notes</p><p>{detail.notes}</p></div>}
             </div>
           </div>
+          {detail.status === 'REJECTED' && rejectionThread?.requestId === detail.id && (
+            <div className="rounded-lg border p-5 space-y-3">
+              <h3 className="font-semibold text-sm">Rejection{rejectionThread.replies.length > 0 && <span className="text-muted-foreground font-normal"> · {rejectionThread.replies.length} {rejectionThread.replies.length === 1 ? 'reply' : 'replies'}</span>}</h3>
+              <PrRejectionThread
+                requestId={detail.id}
+                rejectionReason={rejectionThread.rejectionReason}
+                rejectedAt={detail.rejectedAt}
+                rejectedByName={detail.rejectedBy?.name ?? null}
+                replies={rejectionThread.replies}
+                viewer={rejectionThread.viewerRole ?? 'APPROVER'}
+                canReply={rejectionThread.canReply}
+                onPosted={reply => setRejectionThread(t => t && t.requestId === detail.id ? { ...t, replies: [...t.replies, reply] } : t)}
+              />
+            </div>
+          )}
           {(() => {
             // Same connected-dot visual language as the PO's own Order Timeline (green
             // check = done, hollow grey = not reached yet, red X = rejected/cancelled) —
@@ -1947,7 +1973,12 @@ export default function RequestsPage({ onOpenPo, onOpenTransfer, deepLinkId, onD
               }),
               ...(detail.rejectedAt ? [{
                 key: 'rejected', done: true, cancelled: true, label: 'Rejected',
-                date: formatDate(detail.rejectedAt, 'datetime'), sub: [detail.rejectedBy?.name ? `by ${detail.rejectedBy.name}` : null],
+                date: formatDate(detail.rejectedAt, 'datetime'),
+                sub: [
+                  detail.rejectedBy?.name ? `by ${detail.rejectedBy.name}` : null,
+                  rejectionThread?.requestId === detail.id && rejectionThread.rejectionReason ? `"${rejectionThread.rejectionReason}"` : null,
+                  rejectionThread?.requestId === detail.id && rejectionThread.replies.length ? `${rejectionThread.replies.length} ${rejectionThread.replies.length === 1 ? 'reply' : 'replies'}` : null,
+                ],
               }] : []),
               ...(detail.cancelledAt ? [{
                 key: 'cancelled', done: true, cancelled: true, label: 'Cancelled',

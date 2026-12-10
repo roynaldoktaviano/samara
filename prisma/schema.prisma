@@ -6420,9 +6420,23 @@ model LeadMagnetSend {
   sentAt            DateTime?
   repliedAt         DateTime?
   dealId            String?
+  // Resend email id → its opened webhook lands here (src/app/api/webhooks/resend)
+  resendId          String?
+  // The PDF this send pointed at: the "View Document" button goes through
+  // /api/public/lead-magnet/pdf/<id>, which counts the download and redirects here
+  pdfUrl            String?
+  openedAt          DateTime?
+  openCount         Int           @default(0)
+  downloadedAt      DateTime?
+  lastDownloadedAt  DateTime?
+  downloadCount     Int           @default(0)
+  // This request's own attribution from the form (UTMs, first touch, click ids, landing,
+  // referrer, device) — src/lib/form-attribution.ts
+  tracking          Json?
   createdAt         DateTime      @default(now())
 
   @@index([email])
+  @@index([resendId])
   @@index([leadId])
   @@index([status])
   @@index([createdAt])

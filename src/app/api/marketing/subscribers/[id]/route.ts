@@ -1,7 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/get-db'
 import { marketingSession } from '@/lib/marketing-auth'
-import { markEmailUnsubscribed, parseSubscriberBrand, upsertSubscriber } from '@/lib/subscribers'
+import { markEmailUnsubscribed, parseSubscriberBrand, subscriberCategory, upsertSubscriber } from '@/lib/subscribers'
+import { formAttribution, readFormAttribution } from '@/lib/form-attribution'
+
+// Subscriber detail panel (Marketing › Subscribers, click a row): the sign-up's attribution
+// (UTMs / first touch / landing / device off the first form payload), every lead-magnet request
+// with opened / downloaded / replied, and the campaigns / newsletters mailed to them.
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await marketingSession()
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const db = await getDb(session)
+  const { id } = await params
+  const sub = await db.newsletterSubscriber.findUnique({ where: { id } })
+  if (!sub) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const byEmail = { equals: sub.email, mode: 'insensitive' as const }
+
+  const [sends, campaigns, newsletters, leads, unsub] = await Promise.all([
+    db.leadMagnetSend.findMany({
+      where: { OR: [{ subscriberId: sub.id }, { email: byEmail }] }, orderBy: { createdAt: 'desc' }, take: 50,
+      select: {
+        id: true, brand: true, destinationName: true, pageUrl: true, status: true, error: true, sentAt: true, repliedAt: true, createdAt: true,
+        openedAt: true, openCount: true, downloadedAt: true, lastDownloadedAt: true, downloadCount: true, pdfUrl: true, tracking: true, conversationId: true,
+      },
+    }),
+    db.campaignRecipient.findMany({
+      where: { email: byEmail }, orderBy: { createdAt: 'desc' }, take: 50,
+      select: { id: true, status: true, sentAt: true, openedAt: true, openCount: true, clickedAt: true, clickCount: true, lastClickUrl: true, unsubscribedAt: true, createdAt: true, campaign: { select: { name: true, subject: true } } },
+    }),
+    db.newsletterRecipient.findMany({
+      where: { email: byEmail }, orderBy: { createdAt: 'desc' }, take: 50,
+      select: { id: true, status: true, openedAt: true, openCount: true, clickedAt: true, clickCount: true, lastClickUrl: true, createdAt: true, newsletter: { select: { subject: true } } },
+    }),
+    db.lead.findMany({ where: { email: byEmail }, select: { id: true, name: true, createdAt: true }, take: 5 }),
+    db.emailUnsubscribe.findFirst({ where: { email: byEmail }, select: { reason: true, createdAt: true } }),
+  ])
+
+  const { rawPayload, ...rest } = sub
+  return NextResponse.json({
+    subscriber: { ...rest, category: subscriberCategory(sub.subscribedAt), unsubscribed: sub.status === 'UNSUBSCRIBED' || !!unsub, unsubscribeReason: unsub?.reason ?? null },
+    attribution: formAttribution(rawPayload),
+    sends: sends.map(s => ({ ...s, tracking: readFormAttribution(s.tracking) })),
+    campaigns: campaigns.map(c => ({ ...c, name: c.campaign.name, subject: c.campaign.subject, campaign: undefined })),
+    newsletters: newsletters.map(n => ({ ...n, subject: n.newsletter.subject, newsletter: undefined })),
+    leads,
+  })
+}
 
 // Edit one subscriber: brand / name / junk flag, or (un)subscribe them.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

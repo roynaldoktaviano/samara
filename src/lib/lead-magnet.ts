@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
+import { randomUUID } from 'crypto'
 import { Resend } from 'resend'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { parseAddress } from '@/lib/email-inbox'
@@ -16,6 +17,10 @@ import { DEFAULT_LEAD_MAGNET_SENDER, formatPdfPages, formatPdfSize, renderLeadMa
 //      Chat › Email as an unassigned thread, so a reply lands next to it (admins see it, anyone
 //      can take it from there);
 //   3. a reply only marks the send "Replied" in the Sent log.
+// Tracking (10 Dec 2026): the PDF stays attached, and the "View Document" button ({{pdf_link}}) goes
+// through /api/public/lead-magnet/pdf/<send id>, which counts the download (attachment opens can't be
+// seen); Resend's email.opened webhook fills openedAt / openCount via resendId; the request's own
+// UTMs / first touch / landing / device are kept in tracking (src/lib/form-attribution.ts).
 // If the email can't go out (no design / PDF for that page, send failed) the admins get a notice.
 
 type Db = PrismaClient | Prisma.TransactionClient
@@ -82,6 +87,12 @@ export function composeLeadMagnetEmail(p: { brand: WhatsappBrand; template: Temp
   return { subject, html, text, vars }
 }
 
+/** The tracked "View Document" link of one send (src/app/api/public/lead-magnet/pdf/[id]). */
+export function leadMagnetPdfLink(sendId: string): string {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://erp.samarayachting.com').replace(/\/$/, '')
+  return `${appUrl}/api/public/lead-magnet/pdf/${sendId}`
+}
+
 /**
  * Sends a lead-magnet email as the brand: From = the template's sender (on a Resend-verified domain),
  * else the tenant's shared Chat › Email From; Reply-To = the template's, else the shared Reply-To
@@ -134,17 +145,22 @@ export interface LeadMagnetRequest {
   pageUrl: string
   /** The form's lead_magnet field (Otium card: the itinerary asked for). */
   leadMagnetValue: string
+  /** This request's attribution (formAttribution of the form payload) */
+  tracking?: Prisma.InputJsonValue | null
 }
 
 /** Step 2 above. Never throws; records a LeadMagnetSend row for every attempt (Lead Magnet › Sent log). */
 export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest): Promise<void> {
   let ruleId: string | null = null
   let destinationName: string | null = req.leadMagnetValue || null
+  // Known up front: the email's tracked PDF link carries it.
+  const sendId = randomUUID()
   const record = (status: 'SENT' | 'FAILED' | 'SKIPPED', extra: Partial<Prisma.LeadMagnetSendUncheckedCreateInput> = {}) =>
     db.leadMagnetSend.create({
       data: {
-        subscriberId: req.subscriberId, email: req.email, name: req.fullName, brand: req.brand,
-        destinationRuleId: ruleId, destinationName, pageUrl: req.pageUrl || null, status, ...extra,
+        id: sendId, subscriberId: req.subscriberId, email: req.email, name: req.fullName, brand: req.brand,
+        destinationRuleId: ruleId, destinationName, pageUrl: req.pageUrl || null, status,
+        tracking: req.tracking ?? undefined, ...extra,
       },
     }).catch(e => console.error('[lead-magnet] log failed', e))
   // Nobody owns the guest, so a PDF that didn't go out is the admins' to fix (and to send by hand).
@@ -172,7 +188,8 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
     destinationName = rule.name
     if (!rule.pdfUrl) return fallBack(`no PDF uploaded for ${rule.name}`)
 
-    const { subject, html, text, vars } = composeLeadMagnetEmail({ brand: req.brand, template, rule, guest: { firstName: req.firstName, fullName: req.fullName } })
+    // The button links to the tracked redirect; the attachment stays the PDF itself.
+    const { subject, html, text, vars } = composeLeadMagnetEmail({ brand: req.brand, template, rule: { ...rule, pdfUrl: leadMagnetPdfLink(sendId) }, guest: { firstName: req.firstName, fullName: req.fullName } })
     const result = await sendBrandEmail(req.tenantId, {
       to: req.email, subject, html, text, senderName: vars.sender_name, senderEmail: brandSenderEmail(req.brand, template.senderEmail), replyTo: template.replyTo, attachmentUrl: rule.pdfUrl,
     })
@@ -198,7 +215,7 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
     } catch (e) {
       console.error('[lead-magnet] filing in Chat › Email failed', req.email, e)
     }
-    await record('SENT', { conversationId, sentAt: new Date() })
+    await record('SENT', { conversationId, sentAt: new Date(), resendId: result.id, pdfUrl: rule.pdfUrl })
   } catch (e) {
     console.error('[lead-magnet] failed', req.email, e)
     await fallBack(`Send failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {})

@@ -17,6 +17,9 @@ import { toast } from 'sonner'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { FormsDialog } from '@/components/marketing/subscribers/SubscribersPage'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { AttributionView, DetailRows, DetailSection, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
+import type { FormAttribution } from '@/lib/form-attribution'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import { formatDate } from '@/lib/format'
 import { useFileDrop } from '@/hooks/useFileDrop'
@@ -74,6 +77,16 @@ interface SendRow {
   repliedAt: string | null
   dealId: string | null
   createdAt: string
+  openedAt: string | null
+  openCount: number
+  downloadedAt: string | null
+  lastDownloadedAt: string | null
+  downloadCount: number
+  pdfUrl: string | null
+  conversationId: string | null
+  tracking: FormAttribution | null
+  /** 'request' = this request's own form data; 'signup' = the subscriber's first sign-up (sends before 10 Dec 2026) */
+  trackingFrom: 'request' | 'signup' | null
 }
 
 async function uploadFile(file: File): Promise<string> {
@@ -120,7 +133,7 @@ export default function LeadMagnetPage() {
   const [templates, setTemplates] = useState<Template[]>([])
   const [destinations, setDestinations] = useState<Destination[]>([])
   const [defaultHtml, setDefaultHtml] = useState('')
-  const [stats, setStats] = useState<{ sent: number; replied: number; byStatus: Record<string, number> }>({ sent: 0, replied: 0, byStatus: {} })
+  const [stats, setStats] = useState<{ sent: number; replied: number; opened?: number; downloaded?: number; byStatus: Record<string, number> }>({ sent: 0, replied: 0, byStatus: {} })
   const [draft, setDraft] = useState<Template | null>(null)
   const [saving, setSaving] = useState(false)
   const [testDest, setTestDest] = useState<string>('sample')
@@ -218,6 +231,8 @@ export default function LeadMagnetPage() {
         action={
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span><b className="text-foreground">{stats.sent.toLocaleString()}</b> sent</span>
+            <span><b className="text-foreground">{(stats.opened ?? 0).toLocaleString()}</b> opened</span>
+            <span><b className="text-foreground">{(stats.downloaded ?? 0).toLocaleString()}</b> downloaded</span>
             <span><b className="text-foreground">{stats.replied.toLocaleString()}</b> replied</span>
             {(stats.byStatus.FAILED || stats.byStatus.SKIPPED) ? <span className="text-warning"><b>{((stats.byStatus.FAILED ?? 0) + (stats.byStatus.SKIPPED ?? 0)).toLocaleString()}</b> not sent</span> : null}
             <Button variant="outline" size="sm" onClick={() => setFormsOpen(true)}><Settings2 className="h-4 w-4 mr-1.5" />Forms</Button>
@@ -468,6 +483,7 @@ function SentLog() {
   const [total, setTotal] = useState(0)
   const [status, setStatus] = useState('all')
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const [open, setOpen] = useState<SendRow | null>(null)
   const loading = loadedFor !== status
   useEffect(() => {
     let alive = true
@@ -489,6 +505,8 @@ function SentLog() {
           <SelectContent>
             <SelectItem value="all">All ({total})</SelectItem>
             <SelectItem value="SENT">Sent</SelectItem>
+            <SelectItem value="OPENED">Opened</SelectItem>
+            <SelectItem value="DOWNLOADED">Downloaded</SelectItem>
             <SelectItem value="REPLIED">Replied</SelectItem>
             <SelectItem value="FAILED">Failed</SelectItem>
             <SelectItem value="SKIPPED">Skipped</SelectItem>
@@ -502,11 +520,11 @@ function SentLog() {
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow><TableHead>When</TableHead><TableHead>Guest</TableHead><TableHead>Brand / destination</TableHead><TableHead>Status</TableHead><TableHead>Replied</TableHead></TableRow>
+                  <TableRow><TableHead>When</TableHead><TableHead>Guest</TableHead><TableHead>Brand / destination</TableHead><TableHead>Status</TableHead><TableHead>Engagement</TableHead><TableHead>Source</TableHead></TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map(r => (
-                    <TableRow key={r.id}>
+                    <TableRow key={r.id} className="cursor-pointer" onClick={() => setOpen(r)}>
                       <TableCell className="text-xs whitespace-nowrap">{formatDate(r.createdAt, 'datetime')}</TableCell>
                       <TableCell className="text-sm"><p>{r.name || '—'}</p><p className="text-[11px] text-muted-foreground">{r.email}</p></TableCell>
                       <TableCell className="text-xs">
@@ -517,7 +535,11 @@ function SentLog() {
                         {r.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : r.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
                         {r.error && <p className="text-[11px] text-muted-foreground mt-0.5 max-w-[260px]">{r.error}</p>}
                       </TableCell>
-                      <TableCell className="text-xs whitespace-nowrap">{r.repliedAt ? formatDate(r.repliedAt, 'datetime') : '—'}</TableCell>
+                      <TableCell><EngagementBadges s={r} />{r.status !== 'SENT' && <span className="text-xs text-muted-foreground">—</span>}</TableCell>
+                      <TableCell className="text-xs">
+                        <p className="truncate max-w-[180px]" title={touchLabel(r.tracking) ?? ''}>{touchLabel(r.tracking) ?? <span className="text-muted-foreground">{r.tracking ? 'Direct' : '—'}</span>}</p>
+                        {r.tracking?.current.campaign && <p className="text-[11px] text-muted-foreground truncate max-w-[180px]" title={r.tracking.current.campaign}>{r.tracking.current.campaign}</p>}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -525,6 +547,51 @@ function SentLog() {
             </div>
           )}
       </CardContent>
+      <SendDetailSheet send={open} onClose={() => setOpen(null)} />
     </Card>
+  )
+}
+
+function SendDetailSheet({ send, onClose }: { send: SendRow | null; onClose: () => void }) {
+  return (
+    <Sheet open={!!send} onOpenChange={v => { if (!v) onClose() }}>
+      <SheetContent className="w-[95vw] sm:w-[520px] sm:max-w-none overflow-y-auto">
+        {send && (
+          <>
+            <SheetHeader>
+              <SheetTitle>{send.name || send.email}</SheetTitle>
+              <SheetDescription>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</SheetDescription>
+            </SheetHeader>
+            <div className="space-y-6 px-4 pb-6">
+              <DetailSection title="Email">
+                <div className="flex flex-wrap items-center gap-2">
+                  {send.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : send.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
+                  <EngagementBadges s={send} />
+                </div>
+                {send.error && <p className="text-xs text-destructive">{send.error}</p>}
+                <DetailRows rows={[
+                  ['Requested', formatDate(send.createdAt, 'datetime')],
+                  ['Form page', <LinkValue key="p" href={send.pageUrl} />],
+                  ['Chat › Email', send.conversationId ? 'Filed as an unassigned email thread' : null],
+                ]} />
+                <EngagementRows s={send} pdfUrl={send.pdfUrl} sentAt={send.sentAt} />
+                {send.status === 'SENT' && (
+                  <p className="text-[11px] text-muted-foreground">
+                    “Opened” comes from Resend’s open pixel: Apple Mail can open it on its own, so it’s a signal, not proof.
+                    “Downloaded” counts clicks on the View Document button; the attached PDF can’t be tracked.
+                  </p>
+                )}
+              </DetailSection>
+              <DetailSection title="Attribution">
+                <AttributionView
+                  a={send.tracking}
+                  note={send.trackingFrom === 'signup' ? 'Requested before tracking was kept per request — shown from this guest’s first sign-up.' : undefined}
+                />
+              </DetailSection>
+            </div>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
   )
 }

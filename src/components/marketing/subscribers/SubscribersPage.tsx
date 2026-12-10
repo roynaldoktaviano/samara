@@ -14,6 +14,11 @@ import { Download, Loader2, MailCheck, MoreHorizontal, Plus, Search, Settings2, 
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatDate } from '@/lib/format'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { AttributionView, DetailRows, DetailSection, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
+import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
+import type { FormAttribution } from '@/lib/form-attribution'
+import type { WhatsappBrand } from '@prisma/client'
 import { SUBSCRIBER_BRANDS, SUBSCRIBER_BRAND_LABEL, SUBSCRIBER_SOURCES, SUBSCRIBER_SOURCE_LABEL, type SubscriberBrand, type SubscriberSource } from '@/lib/subscribers'
 
 // Marketing › Subscribers (Roy + marketing brief, 9 Dec 2026): one list per brand, New (< 6 months)
@@ -78,6 +83,8 @@ export default function SubscribersPage() {
   const [junkCount, setJunkCount] = useState(0)
   const [page, setPage] = useState(1)
   const [reload, setReload] = useState(0)
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const closeDetail = useCallback(() => setDetailId(null), [])
   const [brand, setBrand] = useState<string>('all')
   const [category, setCategory] = useState<'all' | 'NEW' | 'OLD'>('all')
   const [source, setSource] = useState<string>('all')
@@ -252,7 +259,7 @@ export default function SubscribersPage() {
                 ) : rows.length === 0 ? (
                   <TableRow><TableCell colSpan={9} className="text-center py-10 text-sm text-muted-foreground">No subscribers match these filters</TableCell></TableRow>
                 ) : rows.map(r => (
-                  <TableRow key={r.id} className={r.isJunk || r.unsubscribed ? 'opacity-60' : ''}>
+                  <TableRow key={r.id} className={`cursor-pointer ${r.isJunk || r.unsubscribed ? 'opacity-60' : ''}`} onClick={() => setDetailId(r.id)}>
                     <TableCell className="font-medium text-sm">{r.email}</TableCell>
                     <TableCell className="text-sm">{r.name || <span className="text-muted-foreground">—</span>}</TableCell>
                     <TableCell className="text-sm whitespace-nowrap">{brandLabel(r.brand)}</TableCell>
@@ -273,7 +280,7 @@ export default function SubscribersPage() {
                         {r.isJunk && <StatusBadge tone="warning" size="sm" title={r.junkReason ?? ''}>Junk</StatusBadge>}
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell onClick={e => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
@@ -303,6 +310,7 @@ export default function SubscribersPage() {
         </CardContent>
       </Card>
 
+      <SubscriberDetailSheet id={detailId} onClose={closeDetail} />
       {addOpen && <AddDialog onOpenChange={setAddOpen} onDone={load} />}
       {importOpen && <ImportDialog onOpenChange={setImportOpen} onDone={load} />}
       <FormsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
@@ -451,5 +459,166 @@ export function FormsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ── Detail panel (click a row) ───────────────────────────────────────────────────────────────
+interface DetailSend {
+  id: string
+  brand: WhatsappBrand
+  destinationName: string | null
+  pageUrl: string | null
+  status: 'SENT' | 'FAILED' | 'SKIPPED'
+  error: string | null
+  sentAt: string | null
+  repliedAt: string | null
+  createdAt: string
+  openedAt: string | null
+  openCount: number
+  downloadedAt: string | null
+  lastDownloadedAt: string | null
+  downloadCount: number
+  pdfUrl: string | null
+  tracking: FormAttribution | null
+}
+interface DetailMail {
+  id: string
+  name?: string
+  subject: string
+  status: string
+  sentAt?: string | null
+  createdAt: string
+  openedAt: string | null
+  openCount: number
+  clickedAt: string | null
+  clickCount: number
+  lastClickUrl: string | null
+}
+interface SubscriberDetail {
+  subscriber: Row & { formId: string | null; unsubscribedAt: string | null; unsubscribeReason: string | null; createdAt: string }
+  attribution: FormAttribution | null
+  sends: DetailSend[]
+  campaigns: DetailMail[]
+  newsletters: DetailMail[]
+  leads: { id: string; name: string; createdAt: string }[]
+}
+
+function SubscriberDetailSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const [loaded, setLoaded] = useState<SubscriberDetail | null>(null)
+  // Send ids are unique, so an expanded row of the previous subscriber never matches here.
+  const [openSend, setOpenSend] = useState<string | null>(null)
+  const data = loaded && loaded.subscriber.id === id ? loaded : null
+  useEffect(() => {
+    if (!id) return
+    let alive = true
+    fetch(`/api/marketing/subscribers/${id}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (!alive) return; if (d) setLoaded(d); else { toast.error('Could not load this subscriber'); onClose() } })
+      .catch(() => { if (alive) { toast.error('Could not load this subscriber'); onClose() } })
+    return () => { alive = false }
+  }, [id, onClose])
+
+  const sub = data?.subscriber
+  const mails = data ? [...data.campaigns.map(c => ({ ...c, kind: 'Campaign' })), ...data.newsletters.map(n => ({ ...n, kind: 'Newsletter' }))]
+    .sort((a, b) => +new Date(b.sentAt ?? b.createdAt) - +new Date(a.sentAt ?? a.createdAt)) : []
+
+  return (
+    <Sheet open={!!id} onOpenChange={v => { if (!v) onClose() }}>
+      <SheetContent className="w-[95vw] sm:w-[560px] sm:max-w-none overflow-y-auto">
+        {!data || !sub ? (
+          <>
+            <SheetTitle className="sr-only">Subscriber</SheetTitle>
+            <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          </>
+        ) : (
+          <>
+            <SheetHeader>
+              <SheetTitle>{sub.name || sub.email}</SheetTitle>
+              <SheetDescription>{sub.email}</SheetDescription>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {sub.unsubscribed ? <StatusBadge tone="neutral">Unsubscribed</StatusBadge>
+                  : !sub.consent ? <StatusBadge tone="neutral">No consent</StatusBadge>
+                  : <StatusBadge tone="success">Subscribed</StatusBadge>}
+                {sub.category === 'NEW' ? <StatusBadge tone="success">New</StatusBadge> : <StatusBadge tone="neutral">Old</StatusBadge>}
+                {sub.isJunk && <StatusBadge tone="warning" title={sub.junkReason ?? ''}>Junk</StatusBadge>}
+                {data.leads.length > 0 && <StatusBadge tone="info" title={data.leads.map(l => l.name).join(', ')}>Also a lead</StatusBadge>}
+              </div>
+            </SheetHeader>
+            <div className="space-y-6 px-4 pb-6">
+              <DetailSection title="Subscriber">
+                <DetailRows rows={[
+                  ['Brand', brandLabel(sub.brand)],
+                  ['Source', SUBSCRIBER_SOURCE_LABEL[sub.source as SubscriberSource] ?? sub.source],
+                  ['Subscribed', formatDate(sub.subscribedAt, 'datetime')],
+                  ['Consent', sub.consent ? (sub.consentText || 'Yes') : 'No — never mailed'],
+                  ['Unsubscribed', sub.unsubscribed ? [sub.unsubscribedAt && formatDate(sub.unsubscribedAt, 'datetime'), sub.unsubscribeReason].filter(Boolean).join(' · ') || 'Yes' : null],
+                  ['Website', sub.website],
+                  ['Form page', <LinkValue key="p" href={sub.pageUrl} />],
+                  ['Form ID', sub.formId],
+                  ['Lead', data.leads.length ? data.leads.map(l => `${l.name} (${formatDate(l.createdAt)})`).join(', ') : null],
+                ]} />
+              </DetailSection>
+
+              <DetailSection title="Attribution" hint="From the first form they signed up with.">
+                <AttributionView a={data.attribution} />
+              </DetailSection>
+
+              <DetailSection title={`Lead magnet requests (${data.sends.length})`}>
+                {data.sends.length === 0 ? <p className="text-xs text-muted-foreground">None</p> : (
+                  <div className="divide-y rounded-md border">
+                    {data.sends.map(s => (
+                      <div key={s.id} className="p-3 space-y-2">
+                        <button type="button" className="w-full text-left space-y-1" onClick={() => setOpenSend(openSend === s.id ? null : s.id)}>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-medium">{WHATSAPP_BRAND_LABELS[s.brand]}{s.destinationName ? ` · ${s.destinationName}` : ''}</p>
+                            <span className="text-[11px] text-muted-foreground whitespace-nowrap">{formatDate(s.createdAt, 'datetime')}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {s.status === 'SENT' ? <StatusBadge tone="success" size="sm">Sent</StatusBadge> : s.status === 'FAILED' ? <StatusBadge tone="destructive" size="sm">Failed</StatusBadge> : <StatusBadge tone="warning" size="sm">Skipped</StatusBadge>}
+                            <EngagementBadges s={s} />
+                            {touchLabel(s.tracking) && <span className="text-[11px] text-muted-foreground ml-1">{touchLabel(s.tracking)}</span>}
+                          </div>
+                          {s.error && <p className="text-[11px] text-muted-foreground">{s.error}</p>}
+                        </button>
+                        {openSend === s.id && (
+                          <div className="space-y-4 pt-2 border-t">
+                            <EngagementRows s={s} pdfUrl={s.pdfUrl} sentAt={s.sentAt} />
+                            {s.tracking
+                              ? <AttributionView a={s.tracking} />
+                              : <p className="text-[11px] text-muted-foreground">No per-request tracking (requested before 10 Dec 2026) — see Attribution above.</p>}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </DetailSection>
+
+              <DetailSection title={`Marketing emails (${mails.length})`}>
+                {mails.length === 0 ? <p className="text-xs text-muted-foreground">None sent yet</p> : (
+                  <div className="divide-y rounded-md border">
+                    {mails.map(m => (
+                      <div key={`${m.kind}-${m.id}`} className="p-3 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-medium">{m.name || m.subject}</p>
+                          <span className="text-[11px] text-muted-foreground whitespace-nowrap">{formatDate(m.sentAt ?? m.createdAt, 'datetime')}</span>
+                        </div>
+                        {m.name && m.subject && <p className="text-[11px] text-muted-foreground">{m.subject}</p>}
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge tone="neutral" size="sm">{m.kind}</StatusBadge>
+                          <StatusBadge tone="neutral" size="sm">{m.status.replace(/_/g, ' ').toLowerCase()}</StatusBadge>
+                          {m.openedAt ? <StatusBadge tone="info" size="sm" title={formatDate(m.openedAt, 'datetime')}>Opened{m.openCount > 1 ? ` ${m.openCount}×` : ''}</StatusBadge> : <StatusBadge tone="neutral" size="sm">Not opened</StatusBadge>}
+                          {m.clickedAt && <StatusBadge tone="success" size="sm" title={m.lastClickUrl ?? ''}>Clicked{m.clickCount > 1 ? ` ${m.clickCount}×` : ''}</StatusBadge>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </DetailSection>
+            </div>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
   )
 }
