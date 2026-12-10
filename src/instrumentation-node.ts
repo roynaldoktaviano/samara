@@ -4,6 +4,7 @@
 // Edge Runtime's bundle graph — only dynamically imported from a
 // NEXT_RUNTIME === 'nodejs' branch.
 import { centralDb } from '@/lib/central-db'
+import { freshsalesDisconnected } from '@/lib/freshsales-cutover'
 import { db } from '@/lib/db'
 import { getTenantDb } from '@/lib/tenant-db'
 
@@ -163,8 +164,8 @@ export async function startNodeInstrumentation() {
   // the same DB must not crawl); FRESHSALES_ARCHIVE_SYNC=off disables it. runArchiveCrawl's
   // lease keeps it from running alongside the Mac script, and every tick resumes where the last
   // run stopped, so deploys/restarts just pause it.
-  // FRESHSALES_DISCONNECTED=1 (src/lib/freshsales-cutover.ts) switches this off along with every other Freshsales link.
-  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ARCHIVE_SYNC !== 'off' && process.env.FRESHSALES_DISCONNECTED !== '1') {
+  // Off while Freshsales is disconnected (the default since 10 Dec 2026, src/lib/freshsales-cutover.ts).
+  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ARCHIVE_SYNC !== 'off' && !freshsalesDisconnected()) {
     let crawling = false
     let lastSkip = ''
     // Logs why a tick did nothing, once per reason, so the server log shows it without spamming
@@ -201,7 +202,7 @@ export async function startNodeInstrumentation() {
   // Freshsales and put Lead stage/owner/value + Guest owner back in line with it — Freshsales is
   // the source of truth while sales still work there. Production only; FRESHSALES_ERP_SYNC=off
   // disables it. A lease keeps it from overlapping a manual `scripts/freshsales-erp-sync.ts delta`.
-  // FRESHSALES_DISCONNECTED=1 stops it for good at the cutover (only the Leads source refresh keeps running then).
+  // Off while Freshsales is disconnected (the default since 10 Dec 2026) — only the Leads source refresh keeps running then.
   // FRESHSALES_ERP_SYNC=create-only (Roy, 4 Dec 2026): the safety net only — people who are in
   // Freshsales but missing from the ERP (a website form the CF7 webhook lost) are added as a Lead +
   // their deals with the Freshsales owner; nothing already in the ERP is changed and the
@@ -209,7 +210,7 @@ export async function startNodeInstrumentation() {
   // 5 Dec 2026: "chatnya terputus") — sales still reply from Freshchat on the old Samara number and
   // Meta never echoes those replies to the ERP, so without the mirror the ERP thread only shows the
   // customer's side. The mirror only adds messages (deduped); FRESHCHAT_MIRROR=off skips it.
-  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off' && process.env.FRESHSALES_DISCONNECTED !== '1') {
+  if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_ERP_SYNC !== 'off' && !freshsalesDisconnected()) {
     const createOnly = process.env.FRESHSALES_ERP_SYNC === 'create-only'
     let syncing = false
     // Freshsales deal tasks → ERP (src/lib/freshsales-tasks.ts): hourly, on the open deals (about
@@ -273,7 +274,7 @@ export async function startNodeInstrumentation() {
     }
     setTimeout(syncTick, 4 * 60_000)
     setInterval(syncTick, 15 * 60_000)
-  } else if (process.env.NODE_ENV === 'production' && process.env.FRESHSALES_DISCONNECTED === '1') {
+  } else if (process.env.NODE_ENV === 'production' && freshsalesDisconnected()) {
     // Disconnected from Freshsales: the Leads source refresh (ERP-only) still runs on its own.
     const entrySourceTick = async () => {
       try {
@@ -370,7 +371,7 @@ export async function startNodeInstrumentation() {
   if (process.env.NODE_ENV === 'production' && process.env.FORM_LEAK_REPORT !== 'off') {
     scheduleDailyAtWita([[9, 0]], 'form-leak report', async () => {
       const { runFormLeakReport } = await import('@/lib/form-leak-report')
-      await runFormLeakReport(db, console.log, { freshsales: process.env.FRESHSALES_DISCONNECTED !== '1' && process.env.FRESHSALES_ERP_SYNC !== 'off' })
+      await runFormLeakReport(db, console.log, { freshsales: !freshsalesDisconnected() && process.env.FRESHSALES_ERP_SYNC !== 'off' })
     })
   }
 
