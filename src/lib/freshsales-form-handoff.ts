@@ -90,7 +90,8 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
     'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date),
     'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date),
     guests: first(dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste),
-    duration: /^\d+$/.test(nights) ? `${nights} nights` : nights,
+    // Freshsales' older form mapping put click ids in cf_duration ("0AAAAADCOH…") — only real durations.
+    duration: /^\d{1,2}$/.test(nights) ? `${nights} nights` : /\d+\s*(nights?|days?|D\s*\d+\s*N)/i.test(nights) && nights.length <= 40 ? nights : '',
     message: first(dcf.cf_request_form, cf.cf_details_and_special_requests, cf.cf_anfrage, cf.cf_comments),
     'page-url': pageUrl,
     brand,
