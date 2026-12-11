@@ -58,6 +58,36 @@ const PALETTE = [
 const INDENT_PX = 40
 const MAX_INDENT = 8
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+/** Image types that go inline in the body (what mail clients reliably show); other files stay attachments. */
+const INLINE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const isInlineImage = (f: File) => INLINE_IMAGE_TYPES.includes(f.type)
+
+async function uploadInlineImage(file: File): Promise<string> {
+  const safeName = file.name.replace(/[^\w.-]+/g, '_') || 'image'
+  const key = `email-inbox/inline/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`
+  const { url } = await uploadToR2('/api/email-inbox/upload', key, file)
+  return url
+}
+
+/** Uploads dropped/pasted images and puts them in the body at `at` (default: the cursor/selection). */
+async function insertImageFiles(editor: Editor, files: File[], at?: number) {
+  const ok = files.filter(f => {
+    if (f.size <= MAX_IMAGE_BYTES) return true
+    toast.error(`${f.name} is over 5MB`)
+    return false
+  })
+  if (!ok.length) return
+  const toastId = toast.loading(ok.length > 1 ? `Uploading ${ok.length} images…` : 'Uploading image…')
+  const results = await Promise.allSettled(ok.map(uploadInlineImage))
+  toast.dismiss(toastId)
+  const failed = results.filter(r => r.status === 'rejected').length
+  if (failed) toast.error(failed > 1 ? `${failed} images failed to upload` : 'Image upload failed')
+  const nodes = results.flatMap((r, i) => r.status === 'fulfilled' ? [{ type: 'image', attrs: { src: r.value, alt: ok[i].name } }] : [])
+  if (!nodes.length || editor.isDestroyed) return
+  const { from, to } = editor.state.selection
+  const target = at === undefined ? { from, to } : Math.min(at, editor.state.doc.content.size)
+  editor.chain().focus().insertContentAt(target, nodes).run()
+}
 
 /** Matches what sanitizeEmailHtml + the email wrapper render, so the editor is WYSIWYG. */
 export const EMAIL_BODY_CLASSES =
@@ -145,7 +175,7 @@ function sourceToValue(html: string): ComposerValue {
 
 // ── Composer ──────────────────────────────────────────────────────────────────
 
-export default function EmailComposer({ initialHtml = '', placeholder, onChange, onSubmit, disabled, minHeight = 120, maxHeight = '40vh', resetKey, autoFocus }: {
+export default function EmailComposer({ initialHtml = '', placeholder, onChange, onSubmit, disabled, minHeight = 120, maxHeight = '40vh', resetKey, autoFocus, onAttachFiles }: {
   initialHtml?: string
   placeholder?: string
   onChange: (value: ComposerValue) => void
@@ -158,7 +188,12 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
   /** Change this to clear the editor back to initialHtml (e.g. after sending). */
   resetKey?: string | number
   autoFocus?: boolean
+  /** Non-image files dropped together with images onto the body go here (the attachment list). */
+  onAttachFiles?: (files: File[]) => void
 }) {
+  const editorRef = useRef<Editor | null>(null)
+  const attachRef = useRef(onAttachFiles)
+  attachRef.current = onAttachFiles
   // HTML code view (the </> button) — null while editing normally
   const [source, setSource] = useState<string | null>(null)
 
@@ -184,12 +219,37 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
     autofocus: autoFocus ? 'end' : false,
     editorProps: {
       attributes: {
-        class: `${EMAIL_BODY_CLASSES} ${EDITOR_EXTRA_CLASSES} [font-family:Arial,Helvetica,sans-serif] [&_.selectedCell]:bg-info/10 px-4 py-3 focus:outline-none`,
+        class: `email-composer ${EMAIL_BODY_CLASSES} ${EDITOR_EXTRA_CLASSES} [font-family:Arial,Helvetica,sans-serif] [&_.selectedCell]:bg-info/10 px-4 py-3 focus:outline-none`,
         style: `min-height:${minHeight}px`,
       },
       handleKeyDown: (_view, event) => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { onSubmit?.(); return true }
         return false
+      },
+      // Images dropped onto the body go inline at the drop point (same as Image › Upload), not into
+      // the attachments. Returning true makes ProseMirror preventDefault, which tells the
+      // surrounding useFileDrop zone to leave this drop alone.
+      handleDrop: (view, event, _slice, moved) => {
+        const editor = editorRef.current
+        if (moved || !editor) return false
+        const files = Array.from(event.dataTransfer?.files ?? [])
+        const images = files.filter(isInlineImage)
+        if (!images.length) return false
+        const others = files.filter(f => !isInlineImage(f))
+        if (others.length) {
+          if (attachRef.current) attachRef.current(others)
+          else toast.error('Only images can be dropped into the message')
+        }
+        insertImageFiles(editor, images, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos)
+        return true
+      },
+      // Pasted images (screenshots, "Copy image") are uploaded inline too; rich text with images keeps ProseMirror's paste.
+      handlePaste: (_view, event) => {
+        const editor = editorRef.current
+        const images = Array.from(event.clipboardData?.files ?? []).filter(isInlineImage)
+        if (!editor || !images.length || event.clipboardData?.getData('text/plain').trim()) return false
+        insertImageFiles(editor, images)
+        return true
       },
       // Plain click keeps placing the cursor (so link text stays editable); Cmd/Ctrl+click opens it
       handleClick: (_view, _pos, event) => {
@@ -214,6 +274,7 @@ export default function EmailComposer({ initialHtml = '', placeholder, onChange,
   }, [resetKey, editor])
 
   useEffect(() => { editor?.setEditable(!disabled) }, [editor, disabled])
+  useEffect(() => { editorRef.current = editor }, [editor])
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -628,9 +689,7 @@ function ImageInsert({ onInsert }: { onInsert: (src: string, alt?: string) => vo
     if (file.size > MAX_IMAGE_BYTES) { toast.error('Image must be under 5MB'); return }
     setUploading(true)
     try {
-      const safeName = file.name.replace(/[^\w.-]+/g, '_')
-      const { url: src } = await uploadToR2('/api/email-inbox/upload', `email-inbox/inline/${Date.now()}-${safeName}`, file)
-      onInsert(src, file.name)
+      onInsert(await uploadInlineImage(file), file.name)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Image upload failed')
     } finally {

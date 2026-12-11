@@ -82,10 +82,14 @@ export function useFileDrop(onFiles: (files: File[]) => void, disabled = false) 
       if (dragCounter.current === 0) setIsDragging(false)
     },
     onDrop: (e: React.DragEvent) => {
+      // Already handled by something inside the zone (e.g. the email editor placing a dropped
+      // image inline) — just reset the overlay.
+      const handledInside = e.nativeEvent.defaultPrevented
       e.preventDefault()
       e.stopPropagation()
       dragCounter.current = 0
       setIsDragging(false)
+      if (handledInside) return
       if (!e.dataTransfer.files?.length && !e.dataTransfer.items?.length) return
       readAllFiles(e.dataTransfer).then(files => {
         if (files.length) onFiles(files)

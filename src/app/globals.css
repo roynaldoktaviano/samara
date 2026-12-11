@@ -293,3 +293,24 @@
     box-shadow: none;
   }
 }
+
+/* Chat › Email composer: Tiptap resizable images. Tiptap ships the handles unstyled (0×0),
+   so without this the image can't be resized. Handles show on hover / when the image is selected. */
+.email-composer [data-resize-container] { max-width: 100%; }
+.email-composer [data-resize-wrapper] { max-width: 100%; outline: 2px solid transparent; outline-offset: 1px; }
+.email-composer [data-resize-container] img { height: auto !important; max-width: 100%; }
+.email-composer [data-resize-container]:hover [data-resize-wrapper],
+.email-composer [data-resize-container].ProseMirror-selectednode [data-resize-wrapper],
+.email-composer [data-resize-container][data-resize-state="true"] [data-resize-wrapper] { outline-color: var(--info); }
+.email-composer [data-resize-handle] {
+  width: 12px; height: 12px; z-index: 10; border-radius: 3px;
+  background: #fff; border: 2px solid var(--info);
+  opacity: 0; transition: opacity 0.15s;
+}
+.email-composer [data-resize-container]:hover [data-resize-handle],
+.email-composer [data-resize-container].ProseMirror-selectednode [data-resize-handle],
+.email-composer [data-resize-container][data-resize-state="true"] [data-resize-handle] { opacity: 1; }
+.email-composer [data-resize-handle="top-left"] { transform: translate(-50%, -50%); cursor: nwse-resize; }
+.email-composer [data-resize-handle="top-right"] { transform: translate(50%, -50%); cursor: nesw-resize; }
+.email-composer [data-resize-handle="bottom-left"] { transform: translate(-50%, 50%); cursor: nesw-resize; }
+.email-composer [data-resize-handle="bottom-right"] { transform: translate(50%, 50%); cursor: nwse-resize; }

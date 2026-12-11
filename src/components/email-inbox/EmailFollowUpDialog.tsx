@@ -103,7 +103,7 @@ export default function EmailFollowUpDialog({ recipient, title = 'Follow up by E
             <label className="text-xs font-medium text-muted-foreground">Message</label>
             <div {...drop.dropProps} className="relative rounded-md border overflow-hidden bg-card">
               {drop.isDragging && <DropOverlay />}
-              <EmailComposer initialHtml={greeting} onChange={setBody} onSubmit={() => sendRef.current()} resetKey={key} minHeight={160} />
+              <EmailComposer initialHtml={greeting} onChange={setBody} onSubmit={() => sendRef.current()} resetKey={key} minHeight={160} onAttachFiles={files.upload} />
               <PendingAttachments urls={files.urls} uploading={files.uploading}
                 onRemove={i => files.setUrls(prev => prev.filter((_, j) => j !== i))} />
               <SignaturePreview />

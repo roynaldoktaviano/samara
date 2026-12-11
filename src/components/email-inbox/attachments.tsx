@@ -102,6 +102,7 @@ export function DropOverlay() {
         <Paperclip className="h-8 w-8 mx-auto mb-2" />
         <p className="text-sm font-medium">Drop files to attach</p>
         <p className="text-xs opacity-80">Images, PDF, video, documents — up to 20MB each</p>
+        <p className="text-xs opacity-80 mt-1">Drop images onto the message text to place them inline</p>
       </div>
     </div>
   )

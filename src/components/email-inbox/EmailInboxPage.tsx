@@ -853,6 +853,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
                           minHeight={320}
                           maxHeight={null}
                           autoFocus
+                          onAttachFiles={replyFiles.upload}
                         />
                         <PendingAttachments urls={pendingAttachments} uploading={replyFiles.uploading}
                           onRemove={idx => setPendingAttachments(prev => prev.filter((_, j) => j !== idx))} />
@@ -1235,7 +1236,7 @@ function ComposeForm({ initial, onClose, onSent, onDraftsChanged }: {
           )}
           <div className={row}><Label htmlFor="email-compose-name" className={label}>Name</Label><Input id="email-compose-name" className={input} value={name} onChange={e => setName(e.target.value)} placeholder="Recipient name (optional)" /></div>
           <div className={row}><Input aria-label="Subject" className={input} value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" /></div>
-          <EmailComposer placeholder="Write your message…" initialHtml={initial?.html ?? ''} onChange={onBodyChange} onSubmit={() => sendRef.current()} minHeight={260} maxHeight="50vh" />
+          <EmailComposer placeholder="Write your message…" initialHtml={initial?.html ?? ''} onChange={onBodyChange} onSubmit={() => sendRef.current()} minHeight={260} maxHeight="50vh" onAttachFiles={files.upload} />
           <PendingAttachments urls={attachments} uploading={files.uploading}
             onRemove={i => files.setUrls(prev => prev.filter((_, j) => j !== i))} />
           <SignaturePreview />
