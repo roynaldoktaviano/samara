@@ -3,6 +3,7 @@ import { AGENT_PIPELINE, OLD_PIPELINE, normEmail, normPhone } from '@/lib/freshs
 import { looksLikeTest } from '@/lib/deal-quality'
 import { ingestWebsiteForm } from '@/lib/website-form-intake'
 import { normalizeEmail, toE164 } from '@/lib/contact-identity'
+import { iso2FromCountry } from '@/lib/geo-country'
 
 // Freshsales → ERP form hand-off (Roy, 9 Dec 2026: "freshsales udah ga ada salesowner, jadi oper aja
 // dari freshsales ke erp nanti salesownernya ditentukan erp").
@@ -42,6 +43,27 @@ const http = (...v: unknown[]) => v.map(s).find(x => /^https?:\/\//i.test(x)) ??
 // Click ids from Freshsales are sometimes junk the page put there ("otium") — only real-looking ones.
 const clickId = (v: unknown) => { const x = s(v); return x.length >= 12 && /\d/.test(x) ? x : '' }
 
+const MISCHIEF_TRIP_RE = /^\d+\s*D\s*\d+\s*N\s*\//i
+
+// Freshsales keeps the number as typed ("2133082624", "0413482434"); with the contact's country it
+// becomes international, so the lead gets an E.164 phone like a webhook submit with a +code.
+const CALLING_CODE: Record<string, string> = {
+  US: '1', CA: '1', AU: '61', NZ: '64', GB: '44', IE: '353', DE: '49', AT: '43', CH: '41', FR: '33', IT: '39',
+  ES: '34', PT: '351', NL: '31', BE: '32', LU: '352', DK: '45', SE: '46', NO: '47', FI: '358', PL: '48',
+  CZ: '420', SG: '65', MY: '60', ID: '62', HK: '852', JP: '81', KR: '82', CN: '86', IN: '91', AE: '971',
+  IL: '972', ZA: '27', BR: '55', MX: '52',
+}
+function withCountryCode(phone: string, country: string): string {
+  if (!phone || /^\s*(\+|00)/.test(phone)) return phone
+  const code = CALLING_CODE[iso2FromCountry(country) ?? '']
+  if (!code) return phone
+  let digits = phone.replace(/\D/g, '')
+  if (digits.startsWith(code) && digits.length > (code === '1' ? 10 : 9)) return `+${digits}`
+  if (code !== '1' && code !== '39') digits = digits.replace(/^0/, '') // trunk 0 (AU 04…, UK 07…); Italy keeps it
+  if (code === '1' && digits.length !== 10) return phone
+  return /^\d{6,13}$/.test(digits) ? `+${code}${digits}` : phone
+}
+
 /** The CF7-webhook-shaped payload of one Freshsales form submit: deal custom fields first, then the contact's. */
 function formPayload(c: { id: string; name: string | null; email: string | null; phone: string | null; raw: unknown }, deal: { id: string; customFields: unknown } | null, eventKey: string): Json {
   const raw = (c.raw ?? {}) as Json
@@ -49,17 +71,21 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
   const dcf = (deal?.customFields ?? {}) as Json
   const tripType = first(dcf.cf_trip_type_form, cf.cf_trip_type, cf.cf_art_der_reise)
   const campaign = first(dcf.cf_utm_campaign, cf.cf_utm_campaign)
-  const pageUrl = http(dcf.cf_landing_url, cf.cf_referer_field, cf.cf_telefon_wa_lead_field, dcf.cf_website)
+  // cf_door_opener = the page the form sat on; cf_referer_field is often the page before it (google.com).
+  const pageUrl = http(dcf.cf_landing_url, cf.cf_door_opener, cf.cf_referer_field, cf.cf_telefon_wa_lead_field, dcf.cf_website)
   // Brand when the trip type / page / campaign names it (Otium lead-magnet form: trip type "lead_magnet",
   // campaign "01.11 Otium Raja TOFU Campaign"); else the intake decides from the trip type and site.
   const brandText = [tripType, pageUrl, campaign, s(cf.cf_referer_field)].join(' ')
-  const brand = /siloina/i.test(brandText) ? 'siloina' : /otium/i.test(brandText) ? 'otium' : /mischief|#MC\b|\(MC\)/i.test(brandText) ? 'mischief' : ''
+  // Mischief landing-page itineraries are named "6D5N / Central Raja Ampat" — no other site uses that shape.
+  const brand = /siloina/i.test(brandText) ? 'siloina' : /otium/i.test(brandText) ? 'otium'
+    : /mischief|#MC\b|\(MC\)/i.test(brandText) || MISCHIEF_TRIP_RE.test(tripType) ? 'mischief' : ''
   const nights = first(dcf.cf_number_of_nights, cf.cf_duration)
   return {
     'first-name': first(raw.first_name, cf.cf_vorname) || (!raw.last_name ? s(c.name) : ''),
     'last-name': first(raw.last_name, cf.cf_nachname),
     email: first(c.email, raw.email, cf.cf_e_mail_adresse),
-    phone: first(dcf.cf_phonewa_form, cf.cf_whatsapp_number, raw.mobile_number, c.phone, raw.work_number, cf.cf_mobile_number_backup, cf.cf_telefon_wa_lead_field && !/^https?:/i.test(s(cf.cf_telefon_wa_lead_field)) ? cf.cf_telefon_wa_lead_field : ''),
+    phone: withCountryCode(first(dcf.cf_phonewa_form, cf.cf_whatsapp_number, raw.mobile_number, c.phone, raw.work_number, cf.cf_mobile_number_backup, cf.cf_telefon_wa_lead_field && !/^https?:/i.test(s(cf.cf_telefon_wa_lead_field)) ? cf.cf_telefon_wa_lead_field : ''), s(raw.country)),
+    country_name: s(raw.country),
     'trip-type': tripType,
     'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date),
     'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date),
@@ -87,6 +113,22 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
     ...(deal ? { fs_deal_id: deal.id } : {}),
     erp_via: 'freshsales',
   }
+}
+
+/**
+ * A Meta ad form in Freshsales often keeps only the ad set id (utm_term) — no campaign, no page. The same
+ * ad set already brought webhook enquiries, so their campaign name and landing page fill the gaps.
+ */
+async function fillFromAdSet(db: PrismaClient, data: Json) {
+  const term = s(data.utm_term)
+  if (!/^\d{12,}$/.test(term) || (s(data.utm_campaign) && s(data['page-url']))) return
+  const prev = await db.inquiry.findFirst({
+    where: { utmTerm: term, utmCampaign: { not: null }, url: { not: null }, NOT: { rawPayload: { path: ['erp_via'], equals: 'freshsales' } } },
+    orderBy: { createdAt: 'desc' }, select: { utmCampaign: true, url: true },
+  })
+  if (!prev) return
+  if (!s(data.utm_campaign)) data.utm_campaign = prev.utmCampaign
+  if (!s(data['page-url'])) { try { const u = new URL(prev.url!); data['page-url'] = `${u.origin}${u.pathname}` } catch { /* keep blank */ } }
 }
 
 /** Does the ERP already hold an enquiry / deal of this person around the event (the webhook got it)? */
@@ -176,6 +218,7 @@ export async function handOffFreshsalesForms(
     const ccf = (((c.raw ?? {}) as Json).custom_field ?? {}) as Json
     if (/phinisi/i.test(s(ccf.cf_referer_field)) || /^pfform/i.test(s(ccf.cf_form_source))) { r.skipped++; continue }
     if (await erpHadIt(db, email, phone, c.leadId, ev.at)) { r.alreadyInErp++; continue }
+    await fillFromAdSet(db, data)
     if (!apply) { r.handedOff++; log(`[fs-handoff] would hand off ${ev.key} ${name} <${email || phone}> ${s(data['trip-type'])}`); continue }
     try {
       const res = await ingestWebsiteForm(db, tenant, data, { relay: 'freshsales' })

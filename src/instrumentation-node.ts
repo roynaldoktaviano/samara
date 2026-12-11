@@ -4,7 +4,7 @@
 // Edge Runtime's bundle graph — only dynamically imported from a
 // NEXT_RUNTIME === 'nodejs' branch.
 import { centralDb } from '@/lib/central-db'
-import { freshsalesDisconnected } from '@/lib/freshsales-cutover'
+import { freshchatMirrorEnabled, freshsalesDisconnected } from '@/lib/freshsales-cutover'
 import { db } from '@/lib/db'
 import { getTenantDb } from '@/lib/tenant-db'
 
@@ -239,7 +239,7 @@ export async function startNodeInstrumentation() {
             await runFreshchatSync(db, fc, { log })
             // …and copy new messages into the ERP's own WhatsApp / IG / Messenger threads
             const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
-            await mirrorFreshchatToErpChats(db, { apply: true, log })
+            await mirrorFreshchatToErpChats(db, { apply: true, log, tenantId: tenant?.id })
           } else log('freshchat: FRESHCHAT_API_TOKEN / FRESHCHAT_API_URL missing — chats not mirrored')
         }
         // Chats copied from Freshchat are held by their Freshchat assignee (ERP only — never written
@@ -287,6 +287,50 @@ export async function startNodeInstrumentation() {
     }
     setTimeout(entrySourceTick, 4 * 60_000)
     setInterval(entrySourceTick, 15 * 60_000)
+  }
+
+  // Freshchat chats → ERP while Freshsales is disconnected (Roy, 11 Dec 2026: Messenger from Mark
+  // Dwyer never arrived). Freshchat holds the brand Pages' Messenger / IG threads and Meta shows them
+  // to the ERP's app in no other way. Every 10 min: find new conversations (Freshsales contacts +
+  // timelines → archive only, src/lib/freshchat-discovery.ts), pull their messages, copy them into
+  // the ERP threads; new chats get a Lead + owner by the ERP's DM rules (freshchat-mirror.ts).
+  // Never creates Leads from Freshsales contacts. FRESHCHAT_MIRROR=off stops it. While Freshsales
+  // is connected the 15-min sync above does all of this instead.
+  if (process.env.NODE_ENV === 'production' && freshsalesDisconnected() && freshchatMirrorEnabled()) {
+    let mirroring = false
+    const freshchatTick = async () => {
+      if (mirroring) return
+      mirroring = true
+      try {
+        const log = (m: string) => console.log(`[freshchat-mirror] ${m.trim()}`)
+        const { freshchatFromEnv, runFreshchatSync } = await import('@/lib/freshchat-import')
+        const fc = freshchatFromEnv(log)
+        if (!fc) return log('FRESHCHAT_API_TOKEN / FRESHCHAT_API_URL missing — chats not mirrored')
+        const { getTenantSecret } = await import('@/lib/tenant-secrets')
+        const tenant = await centralDb.tenant.findFirst({ where: { databaseUrl: process.env.DATABASE_URL }, select: { id: true } })
+        const apiKey = (tenant && await getTenantSecret(tenant.id, 'freshsalesApiKey')) || process.env.FRESHSALES_API_KEY
+        const domain = (tenant && await getTenantSecret(tenant.id, 'freshsalesDomain')) || process.env.FRESHSALES_DOMAIN
+        if (apiKey && domain) {
+          const { FreshsalesClient } = await import('@/lib/freshsales-archive')
+          const { discoverFreshchatViaFreshsales } = await import('@/lib/freshchat-discovery')
+          await discoverFreshchatViaFreshsales(db, new FreshsalesClient(domain, apiKey, log), log)
+        } else log('no Freshsales credentials — new Freshchat conversations cannot be discovered')
+        await runFreshchatSync(db, fc, { log })
+        const { mirrorFreshchatToErpChats } = await import('@/lib/freshchat-mirror')
+        const counts = await mirrorFreshchatToErpChats(db, { apply: true, log, tenantId: tenant?.id })
+        if (Object.keys(counts).length) {
+          const { emitTenantEvent } = await import('@/lib/realtime-bus')
+          emitTenantEvent(tenant?.id, 'chat')
+          emitTenantEvent(tenant?.id, 'leads')
+        }
+      } catch (err) {
+        console.error('[freshchat-mirror] tick failed:', err)
+      } finally {
+        mirroring = false
+      }
+    }
+    setTimeout(freshchatTick, 3 * 60_000)
+    setInterval(freshchatTick, 10 * 60_000)
   }
 
   // Creates the next copy of weekly/monthly/yearly My Works tasks once their date arrives —

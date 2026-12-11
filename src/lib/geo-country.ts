@@ -62,6 +62,22 @@ export function nationalityFromIso2(code: string | null | undefined): string | n
   return /^[A-Z]{2}$/.test(c) ? ISO2_TO_NATIONALITY[c] ?? null : null
 }
 
+/** "United States" / "united states" / "US" → the stored nationality ("United States"); null when unknown. */
+export function nationalityFromCountry(value: string | null | undefined): string | null {
+  const v = (value ?? '').trim()
+  if (!v) return null
+  const iso = nationalityFromIso2(v)
+  if (iso) return iso
+  const lower = v.toLowerCase()
+  return Object.values(ISO2_TO_NATIONALITY).find(n => n.toLowerCase() === lower) ?? null
+}
+
+/** "United States" → "US" (inverse of nationalityFromIso2); null when unknown. */
+export function iso2FromCountry(value: string | null | undefined): string | null {
+  const n = nationalityFromCountry(value)
+  return n ? Object.entries(ISO2_TO_NATIONALITY).find(([, name]) => name === n)?.[0] ?? null : null
+}
+
 export function countryFromIp(ip: string | null): string | null {
   if (!ip) return null
   const geo = geoip.lookup(ip)

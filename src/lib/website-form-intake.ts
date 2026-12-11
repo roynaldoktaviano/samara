@@ -8,7 +8,7 @@ import { contactLockKeys, enquirySummary, flushDealPushes, lockContact, runDealM
 import { isDealMakerOn } from '@/lib/deal-maker-switch'
 import { inferDealYacht } from '@/lib/deal-product-interest'
 import { isHttpUrl } from '@/lib/url-safety'
-import { countryFromIp, nationalityFromIso2 } from '@/lib/geo-country'
+import { countryFromIp, nationalityFromCountry, nationalityFromIso2 } from '@/lib/geo-country'
 import { cleanValue, trackingFromPayload, withoutDeniedMetaCookies } from '@/lib/inquiry-tracking'
 import { fillEmptyOnly, findContactByIdentity, isPlaceholderName, normalizeEmail, toE164 } from '@/lib/contact-identity'
 import { finalizeInquiry } from '@/lib/contact-attribution'
@@ -146,11 +146,8 @@ export async function ingestWebsiteForm(
   const sideAnswers = ([['travel-dates', 'Travel dates'], ['consent-whatsapp', 'WhatsApp'], ['consent-updates', 'Updates']] as const)
     .map(([k, label]) => { const v = pickField(data, k); return v ? `${label}: ${v}` : '' }).filter(Boolean).join('\n')
   const formMessage = [pickField(data, 'field_Request',  'request',    'message',    'your-message', 'Request', 'Message'), sideAnswers].filter(Boolean).join('\n\n')
-  // A rescued submit says so in the enquiry text, so sales know the guest may have seen an error.
-  const rescueNote = opts.rescued
-    ? `[Saved by the ERP: the website did not accept this form${opts.rescued.clientStatus ? ` (${opts.rescued.clientStatus})` : ''} — the guest may have seen an error message.]`
-    : opts.relay === 'freshsales' ? '[Received via Freshsales — this form did not reach the ERP directly.]' : ''
-  const message = [formMessage, rescueNote].filter(Boolean).join('\n\n')
+  // Only the guest's own words — rescued / Freshsales-relayed submits are marked in rawPayload, not here.
+  const message = formMessage
   // Charter-form extras (handover §2 "Trip details"): src/lib/form-trip-details.ts
   const destinationText = pickField(data, 'field_Destination', 'destination')
   const nights          = pickField(data, 'nights')
@@ -203,7 +200,8 @@ export async function ingestWebsiteForm(
   // (A free-text "Country" a form asks for — phinisi.com — goes into the message instead: Lead.nationality
   // holds a nationality from a fixed list, not whatever the guest typed.)
   // An ISO-2 country code the page itself sends (Otium 5514 "country": "US") is used like the IP guess.
-  const ipCountry = nationalityFromIso2(pickField(data, 'country')) || countryFromIp(pickField(data, 'visitor_ip') || opts.requestIp || '')
+  // A country name from a list (Freshsales hand-off "country_name": "United States") counts the same.
+  const ipCountry = nationalityFromIso2(pickField(data, 'country')) || nationalityFromCountry(pickField(data, 'country_name')) || countryFromIp(pickField(data, 'visitor_ip') || opts.requestIp || '')
 
   if (kind === 'NEWSLETTER' || kind === 'LEAD_MAGNET') {
     return ingestSubscriber(db, tenant, data, kind, { email, firstName, name: [firstName, lastName].filter(Boolean).join(' '), url, website, tripType, leadMagnet })

@@ -41,6 +41,23 @@ export async function matchLeadMagnetDestination(db: Db, brand: WhatsappBrand, p
   return best?.rule ?? fallback
 }
 
+/**
+ * Sent log "Type" (Roy, 11 Dec 2026): DESTINATION = the PDF was picked by a destination's own URL bit
+ * (Komodo, Raja Ampat…); GENERAL = it fell to the brand's "*" fallback, or nothing matched at all.
+ * Worked out from the current rules (the form's lead_magnet value isn't kept, so a rule that matched
+ * only on it and also has "*" reads as General).
+ */
+export function leadMagnetScope(rule: { urlMatch: string } | null | undefined, pageUrl: string | null): 'DESTINATION' | 'GENERAL' {
+  if (!rule) return 'GENERAL'
+  const bits = rule.urlMatch.split(/[\n,]+/).map(b => b.trim().toLowerCase()).filter(Boolean)
+  const specific = bits.filter(b => b !== '*')
+  if (!specific.length) return 'GENERAL'
+  if (!bits.includes('*')) return 'DESTINATION'
+  const url = pageUrl ?? ''
+  const hay = `${safe(() => decodeURIComponent(new URL(url).pathname)) ?? url} ${url}`.toLowerCase()
+  return specific.some(b => hay.includes(b)) ? 'DESTINATION' : 'GENERAL'
+}
+
 function safe<T>(fn: () => T): T | null { try { return fn() } catch { return null } }
 
 type TemplateRow = {

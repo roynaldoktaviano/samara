@@ -22,9 +22,12 @@
  * from the ERP (New Enquiry → Initial Message Sent → In Active Communication …).
  */
 import type { MetaDmPlatform, Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
-import { assertFreshsalesConnected } from './freshsales-cutover'
+import { assertFreshchatMirrorEnabled, freshsalesDisconnected } from './freshsales-cutover'
 import { replayLeadChatEvents, type LeadChatEvent } from './lead-stage-auto'
 import { freshchatAgentResolver } from './lead-chat-owner'
+import { ensureLeadForMetaDm, recordLeadContact } from './lead-contact'
+import { notifyNewLead } from './lead-notify'
+import { pickNextSalesUserId } from './whatsapp-distribution'
 
 type Log = (m: string) => void
 type Att = { kind: string; name: string | null; contentType: string | null; url: string; storedUrl: string | null }
@@ -76,8 +79,10 @@ const previewOf = (r: Row) => r.body?.slice(0, 200) ?? (r.mediaType?.startsWith(
 
 // sinceDays: only conversations with a message in the last N days (catch up on live chats without
 // copying the whole old backlog at once).
-export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply: boolean; log?: Log; limit?: number; sinceDays?: number } = { apply: false }) {
-  if (opts.apply) assertFreshsalesConnected()
+// ids: only these Freshchat conversations. ownerId: hold the threads it creates by this user
+// (instead of the Freshchat assignee / lead owner / Leads Distribution).
+export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply: boolean; log?: Log; limit?: number; sinceDays?: number; ids?: string[]; ownerId?: string; tenantId?: string | null } = { apply: false }) {
+  if (opts.apply) assertFreshchatMirrorEnabled()
   const log = opts.log ?? console.log
   const counts: Record<string, number> = {}
   const inc = (k: string, n = 1) => { if (n) counts[k] = (counts[k] ?? 0) + n }
@@ -89,6 +94,7 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
       AND "channelSource" IN ('WHATSAPP', 'INSTA', 'FB_NATIVE')
       AND ("mirroredAt" IS NULL OR "messagesSyncedAt" > "mirroredAt")
       ${opts.sinceDays ? `AND "lastMessageAt" >= now() - interval '${Math.max(1, Math.floor(Number(opts.sinceDays)))} days'` : ''}
+      ${opts.ids ? `AND id IN (${opts.ids.map(i => `'${String(i).replace(/'/g, "''")}'`).join(',') || "''"})` : ''}
     ORDER BY "fcCreatedAt" ASC NULLS FIRST ${opts.limit ? `LIMIT ${Number(opts.limit)}` : ''}`)).map(r => r.id)
   log(`freshchat mirror: ${ids.length} conversations to copy into ERP chats${opts.apply ? '' : ' (dry run)'}`)
   if (!ids.length) return counts
@@ -123,7 +129,9 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
   // else its lead's owner.
   const agentOf = await freshchatAgentResolver(db)
   const ownerFor = (c: { lead: { ownerId: string | null } | null; assignedAgentName: string | null }) =>
-    agentOf(c.assignedAgentName) ?? c.lead?.ownerId ?? null
+    opts.ownerId ?? agentOf(c.assignedAgentName) ?? c.lead?.ownerId ?? null
+  // IG / Messenger threads this run created for a conversation with no lead — see the lead step below
+  const newDmThreads: { id: string; platform: MetaDmPlatform; brand: WhatsappBrand; rows: Row[] }[] = []
   const copied = new Set([...waKeys, ...igKeys].map(m => m.providerMessageId!))
   // Native (Meta-delivered) IG/Messenger messages, for the "already received by the ERP" check
   const native = new Map<string, { direction: string; body: string; at: number }[]>()
@@ -232,6 +240,7 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
           }
           thread = opts.apply ? await db.instagramConversation.create({ data, select: igSel })
             : { id: `dry-${++fakeId}`, platform, brand, externalUserId: null, igUsername: data.igUsername, displayName: data.displayName, leadId: data.leadId, lastMessageAt: data.lastMessageAt, lastInboundAt: null, createdAt: data.createdAt }
+          if (opts.apply && !data.leadId) newDmThreads.push({ id: thread.id, platform, brand, rows })
           addIg(thread); igById.set(thread.id, thread)
         } else if (!upd.has(thread.id)) inc(`${platform.toLowerCase()}: existing threads extended`)
         const nat = native.get(thread.id) ?? []
@@ -270,6 +279,42 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
       await db.$transaction(ups.slice(j, j + 100).map(u => u.kind === 'whatsapp'
         ? db.whatsappConversation.update({ where: { id: u.id }, data: u.data, select: { id: true } })
         : db.instagramConversation.update({ where: { id: u.id }, data: u.data, select: { id: true } })))
+    }
+    // Lead + owner for each new IG / Messenger thread with a customer message in the last 7 days,
+    // by the ERP's own DM rules (src/lib/meta-dm.ts): Freshchat assignee, else Leads Distribution,
+    // then ensureLeadForMetaDm (joins a same-name lead, else creates one). While Freshsales is
+    // disconnected nothing else makes these Leads — the Freshsales → ERP sync used to. Older
+    // history threads stay lead-less, as before.
+    if (freshsalesDisconnected()) {
+      for (const t of newDmThreads) {
+        const lastIn = [...t.rows].reverse().find(r => r.direction === 'IN')
+        if (!lastIn || Date.now() - +lastIn.createdAt > RECENT_MS) continue
+        try {
+          let holder = (await db.instagramConversation.findUnique({ where: { id: t.id }, select: { assignedToId: true } }))?.assignedToId ?? null
+          if (!holder) {
+            holder = await pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM')
+            if (holder) await db.instagramConversation.updateMany({ where: { id: t.id, assignedToId: null }, data: { assignedToId: holder } })
+          }
+          // Customer still waiting (their messages are the newest) → unread, so the rep sees it
+          let waiting = 0
+          for (let k = t.rows.length - 1; k >= 0 && t.rows[k].direction === 'IN'; k--) waiting++
+          if (waiting) await db.instagramConversation.update({ where: { id: t.id }, data: { unreadCount: waiting }, select: { id: true } })
+          const { leadId, created } = await ensureLeadForMetaDm(db, t.id)
+          if (!leadId) continue
+          inc(created ? 'leads: created for new chats' : 'leads: new chats joined to existing leads')
+          await recordLeadContact(db, { leadId, channel: t.platform, brand: t.brand, instagramConversationId: t.id, message: previewOf(lastIn), isFirstContact: created })
+          stageReplays.push({
+            leadId,
+            events: t.rows.filter(r => Date.now() - +r.createdAt <= RECENT_MS).map(r => ({
+              direction: r.direction, at: r.createdAt,
+              userId: r.direction === 'OUT' && r.sentByName ? agentOf(r.sentByName) : null,
+            })),
+          })
+          if (created) await notifyNewLead(db, leadId, { via: t.platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId: opts.tenantId ?? null })
+        } catch (e) {
+          log(`  lead for new chat ${t.id} failed: ${e instanceof Error ? e.message : e}`)
+        }
+      }
     }
     for (const r of stageReplays) {
       await replayLeadChatEvents(db, r.leadId, r.events).catch(e => log(`  pipeline replay failed for lead ${r.leadId}: ${e instanceof Error ? e.message : e}`))

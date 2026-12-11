@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { WhatsappBrand } from '@prisma/client'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Globe, Loader2, MapPin } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { DetailCard, DetailPageHeader, JourneyCard, useDetailHistory } from '@/components/marketing/shared/DetailPage'
 import type { JourneyPageView } from '@/components/shared/WebsiteJourney'
@@ -49,7 +50,11 @@ interface SendRow {
   tracking: FormAttribution | null
   /** 'request' = this request's own form data; 'signup' = the subscriber's first sign-up (sends before 10 Dec 2026) */
   trackingFrom: 'request' | 'signup' | null
+  /** DESTINATION = a destination page's PDF (Komodo, Raja Ampat…); GENERAL = the brand's catch-all */
+  scope: 'DESTINATION' | 'GENERAL'
 }
+
+interface SendGroup { email: string; sends: SendRow[] }
 
 export default function LeadMagnetPage() {
   const [stats, setStats] = useState<Stats | null>(null)
@@ -88,25 +93,31 @@ export default function LeadMagnetPage() {
 }
 
 function SentLog({ onOpen }: { onOpen: (id: string) => void }) {
-  const [rows, setRows] = useState<SendRow[]>([])
+  const [groups, setGroups] = useState<SendGroup[]>([])
   const [total, setTotal] = useState(0)
+  const [requests, setRequests] = useState(0)
   const [status, setStatus] = useState('all')
+  const [open, setOpen] = useState<Set<string>>(new Set())
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
   const loading = loadedFor !== status
   useEffect(() => {
     let alive = true
     fetch(`/api/marketing/lead-magnet/sends${status !== 'all' ? `?status=${status}` : ''}`)
-      .then(r => r.ok ? r.json() : { rows: [], total: 0 })
-      .catch(() => ({ rows: [], total: 0 }))
-      .then(d => { if (alive) { setRows(d.rows); setTotal(d.total); setLoadedFor(status) } })
+      .then(r => r.ok ? r.json() : { groups: [], total: 0, requests: 0 })
+      .catch(() => ({ groups: [], total: 0, requests: 0 }))
+      .then(d => { if (alive) { setGroups(d.groups ?? []); setTotal(d.total ?? 0); setRequests(d.requests ?? 0); setLoadedFor(status) } })
     return () => { alive = false }
   }, [status])
+  const toggle = (email: string) => setOpen(prev => { const next = new Set(prev); if (next.has(email)) next.delete(email); else next.add(email); return next })
   return (
     <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-4">
         <div>
           <CardTitle>Sent log</CardTitle>
-          <CardDescription>Every lead-magnet request. Failed / skipped ones also notify Admin &amp; Marketing so the PDF can be sent by hand.</CardDescription>
+          <CardDescription>
+            One row per guest email{requests > total ? <> — <b>{total}</b> guests, <b>{requests}</b> requests</> : ''}. Click a guest with more than one request to see each form they sent and on which page.
+            Failed / skipped ones also notify Admin &amp; Marketing so the PDF can be sent by hand.
+          </CardDescription>
         </div>
         <Select value={status} onValueChange={setStatus}>
           <SelectTrigger className="w-[150px]"><SelectValue /></SelectTrigger>
@@ -124,39 +135,96 @@ function SentLog({ onOpen }: { onOpen: (id: string) => void }) {
       </CardHeader>
       <CardContent>
         {loading ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          : rows.length === 0 ? <p className="text-sm text-muted-foreground text-center py-8">Nothing yet</p>
+          : groups.length === 0 ? <p className="text-sm text-muted-foreground text-center py-8">Nothing yet</p>
           : (
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow><TableHead>When</TableHead><TableHead>Guest</TableHead><TableHead>Brand / destination</TableHead><TableHead>Status</TableHead><TableHead>Engagement</TableHead><TableHead>Source</TableHead></TableRow>
+                  <TableRow><TableHead className="w-6" /><TableHead>Last request</TableHead><TableHead>Guest</TableHead><TableHead>Brand / destination</TableHead><TableHead>Type</TableHead><TableHead>Status</TableHead><TableHead>Engagement</TableHead><TableHead>Source</TableHead></TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map(r => (
-                    <TableRow key={r.id} className="cursor-pointer" onClick={() => onOpen(r.id)}>
-                      <TableCell className="text-xs whitespace-nowrap">{formatDate(r.createdAt, 'datetime')}</TableCell>
-                      <TableCell className="text-sm"><p>{r.name || '—'}</p><p className="text-[11px] text-muted-foreground">{r.email}</p></TableCell>
-                      <TableCell className="text-xs">
-                        <p>{WHATSAPP_BRAND_LABELS[r.brand]}{r.destinationName ? ` · ${r.destinationName}` : ''}</p>
-                        {r.pageUrl && <p className="text-[11px] text-muted-foreground truncate max-w-[240px]" title={r.pageUrl}>{r.pageUrl}</p>}
-                      </TableCell>
-                      <TableCell>
-                        {r.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : r.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
-                        {r.error && <p className="text-[11px] text-muted-foreground mt-0.5 max-w-[260px]">{r.error}</p>}
-                      </TableCell>
-                      <TableCell><EngagementBadges s={r} />{r.status !== 'SENT' && <span className="text-xs text-muted-foreground">—</span>}</TableCell>
-                      <TableCell className="text-xs">
-                        <p className="truncate max-w-[180px]" title={touchLabel(r.tracking) ?? ''}>{touchLabel(r.tracking) ?? <span className="text-muted-foreground">{r.tracking ? 'Direct' : '—'}</span>}</p>
-                        {r.tracking?.current.campaign && <p className="text-[11px] text-muted-foreground truncate max-w-[180px]" title={r.tracking.current.campaign}>{r.tracking.current.campaign}</p>}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {groups.map(g => {
+                    const r = g.sends[0]
+                    const many = g.sends.length > 1
+                    const isOpen = open.has(g.email)
+                    const destinations = [...new Set(g.sends.map(s => s.destinationName).filter(Boolean))] as string[]
+                    const scopes = [...new Set(g.sends.map(s => s.scope))]
+                    const pages = new Set(g.sends.map(s => s.pageUrl).filter(Boolean)).size
+                    return (
+                      <Fragment key={g.email}>
+                        <TableRow className={cn('cursor-pointer', isOpen && 'bg-muted/40')} onClick={() => many ? toggle(g.email) : onOpen(r.id)}>
+                          <TableCell className="pr-0 text-muted-foreground">{many ? (isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />) : null}</TableCell>
+                          <TableCell className="text-xs whitespace-nowrap">{formatDate(r.createdAt, 'datetime')}</TableCell>
+                          <TableCell className="text-sm">
+                            <p className="flex items-center gap-1.5">{r.name || '—'}{many && <StatusBadge tone="info" size="sm" title={`${g.sends.length} form submissions`}>{g.sends.length}× submitted</StatusBadge>}</p>
+                            <p className="text-[11px] text-muted-foreground">{r.email}</p>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <p>{WHATSAPP_BRAND_LABELS[r.brand]}{destinations.length ? ` · ${destinations.join(', ')}` : ''}</p>
+                            {r.pageUrl && <p className="text-[11px] text-muted-foreground truncate max-w-[240px]" title={r.pageUrl}>{r.pageUrl}</p>}
+                            {pages > 1 && <p className="text-[11px] text-muted-foreground">+{pages - 1} other page{pages > 2 ? 's' : ''}</p>}
+                          </TableCell>
+                          <TableCell><div className="flex flex-wrap gap-1">{scopes.map(sc => <ScopeBadge key={sc} scope={sc} />)}</div></TableCell>
+                          <TableCell>
+                            <SendStatusBadge status={r.status} />
+                            {r.error && <p className="text-[11px] text-muted-foreground mt-0.5 max-w-[260px]">{r.error}</p>}
+                          </TableCell>
+                          <TableCell><EngagementBadges s={r} />{r.status !== 'SENT' && <span className="text-xs text-muted-foreground">—</span>}</TableCell>
+                          <TableCell className="text-xs"><SourceCell r={r} /></TableCell>
+                        </TableRow>
+                        {isOpen && (
+                          <TableRow className="hover:bg-transparent bg-muted/20">
+                            <TableCell />
+                            <TableCell colSpan={7} className="py-3">
+                              <p className="text-xs font-medium mb-2">Form history — {g.sends.length} requests from {r.email}</p>
+                              <div className="rounded-md border bg-background divide-y">
+                                {g.sends.map((s, i) => (
+                                  <button key={s.id} type="button" onClick={() => onOpen(s.id)} className="w-full text-left grid grid-cols-[28px_150px_minmax(0,1.6fr)_110px_90px_minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-3 px-3 py-2 text-xs hover:bg-muted/50">
+                                    <span className="text-muted-foreground">#{g.sends.length - i}</span>
+                                    <span className="whitespace-nowrap">{formatDate(s.createdAt, 'datetime')}</span>
+                                    <span className="min-w-0">
+                                      <p className="truncate">{WHATSAPP_BRAND_LABELS[s.brand]}{s.destinationName ? ` · ${s.destinationName}` : ''}</p>
+                                      {s.pageUrl && <p className="text-[11px] text-muted-foreground truncate" title={s.pageUrl}>{s.pageUrl}</p>}
+                                    </span>
+                                    <span><ScopeBadge scope={s.scope} /></span>
+                                    <span><SendStatusBadge status={s.status} /></span>
+                                    <span className="min-w-0">{s.status === 'SENT' ? <EngagementBadges s={s} /> : <span className="text-muted-foreground truncate block" title={s.error ?? ''}>{s.error ?? '—'}</span>}</span>
+                                    <span className="min-w-0 flex items-center justify-between gap-2"><span className="min-w-0"><SourceCell r={s} /></span><ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /></span>
+                                  </button>
+                                ))}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </Fragment>
+                    )
+                  })}
                 </TableBody>
               </Table>
             </div>
           )}
       </CardContent>
     </Card>
+  )
+}
+
+function SendStatusBadge({ status }: { status: SendRow['status'] }) {
+  return status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>
+}
+
+/** Destination = PDF picked by a destination page (Komodo, Raja Ampat…); General = the brand's catch-all. */
+function ScopeBadge({ scope }: { scope: SendRow['scope'] }) {
+  return scope === 'DESTINATION'
+    ? <StatusBadge tone="purple" size="sm" title="Requested on a destination page — got that destination's PDF"><MapPin />Destination</StatusBadge>
+    : <StatusBadge tone="neutral" size="sm" title="Requested on a general page — got the brand's general PDF (or no destination matched)"><Globe />General</StatusBadge>
+}
+
+function SourceCell({ r }: { r: SendRow }) {
+  return (
+    <>
+      <p className="truncate max-w-[180px]" title={touchLabel(r.tracking) ?? ''}>{touchLabel(r.tracking) ?? <span className="text-muted-foreground">{r.tracking ? 'Direct' : '—'}</span>}</p>
+      {r.tracking?.current.campaign && <p className="text-[11px] text-muted-foreground truncate max-w-[180px]" title={r.tracking.current.campaign}>{r.tracking.current.campaign}</p>}
+    </>
   )
 }
 
@@ -182,7 +250,8 @@ function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
         subtitle={send && <>{send.email} · {WHATSAPP_BRAND_LABELS[send.brand]}{send.destinationName ? ` · ${send.destinationName}` : ''}</>}
         badges={send && (
           <>
-            {send.status === 'SENT' ? <StatusBadge tone="success">Sent</StatusBadge> : send.status === 'FAILED' ? <StatusBadge tone="destructive">Failed</StatusBadge> : <StatusBadge tone="warning">Skipped</StatusBadge>}
+            <SendStatusBadge status={send.status} />
+            {send.scope && <ScopeBadge scope={send.scope} />}
             <EngagementBadges s={send} />
           </>
         )}

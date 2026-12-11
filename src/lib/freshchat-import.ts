@@ -13,7 +13,7 @@
  * stored, so a re-sync of a busy conversation only costs its new pages.
  */
 import { htmlToWa } from '@/lib/chat-html'
-import { assertFreshsalesConnected } from './freshsales-cutover'
+import { assertFreshchatMirrorEnabled } from './freshsales-cutover'
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
 import { isR2Configured, putToR2 } from './r2'
 
@@ -72,7 +72,7 @@ function brandOf(channelName: string | null | undefined): WhatsappBrand | null {
 // ─── lookups ────────────────────────────────────────────────────────────────
 
 type Lookups = { channels: Map<string, { name: string; source: string | null }>; agents: Map<string, string> }
-async function loadLookups(fc: FreshchatClient): Promise<Lookups> {
+export async function loadLookups(fc: FreshchatClient): Promise<Lookups> {
   const [ch, ag] = await Promise.all([fc.get('/channels?items_per_page=100'), fc.get('/agents?items_per_page=100')])
   return {
     channels: new Map(((ch?.channels ?? []) as Json[]).map(c => [String(c.id), { name: String(c.name ?? ''), source: c.source ? String(c.source) : null }])),
@@ -289,7 +289,7 @@ export async function syncFreshchatConversation(db: PrismaClient, fc: FreshchatC
  * new conversations plus recently active ones are checked for updates.
  */
 export async function runFreshchatSync(db: PrismaClient, fc: FreshchatClient, opts: { full?: boolean; limit?: number; concurrency?: number; log?: Log } = {}) {
-  assertFreshsalesConnected()
+  assertFreshchatMirrorEnabled()
   const log = opts.log ?? console.log
   const found = await discoverFreshchatConversations(db)
   const lk = await loadLookups(fc)
