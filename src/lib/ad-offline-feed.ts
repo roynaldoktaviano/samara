@@ -53,9 +53,33 @@ export const BRAND_TAB: Record<string, string> = { SAMARA: 'Samara', OTIUM: 'Oti
 // ── identity / consent helpers ──────────────────────────────────────────────────
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+/** Meta's email hash: trim + lower-case only. */
 export const hashEmail = (e: string | null | undefined) => { const t = e?.trim().toLowerCase(); return t && t.includes('@') ? sha256(t) : '' }
+/**
+ * Google's email normalisation before hashing (enhanced conversions / Data Manager): trim, lower-case and,
+ * for gmail.com / googlemail.com only, drop every "." before the "@" (j.doe@gmail.com → jdoe@gmail.com).
+ * Meta does NOT do the dot removal — keep hashEmail for Meta.
+ */
+export function normalizeEmailGoogle(e: string | null | undefined): string {
+  const t = e?.trim().toLowerCase() ?? ''
+  const at = t.lastIndexOf('@')
+  if (at <= 0) return ''
+  const local = t.slice(0, at), domain = t.slice(at + 1)
+  return domain === 'gmail.com' || domain === 'googlemail.com' ? `${local.replace(/\./g, '')}@${domain}` : t
+}
+export const hashEmailGoogle = (e: string | null | undefined) => { const t = normalizeEmailGoogle(e); return t ? sha256(t) : '' }
 /** E.164 only — never guesses a country code. */
 export const hashPhone = (p: string | null | undefined) => { const t = (p ?? '').replace(/[^\d+]/g, '').replace(/^00/, '+'); return /^\+[1-9]\d{6,14}$/.test(t) ? sha256(t) : '' }
+/**
+ * Phone for the GOOGLE hash only (Roy, 12 Dec 2026): the stored E.164, else a local Indonesian number
+ * "08…" → "+628…" (0812-3456-7890 → +6281234567890). Anything else without a country code stays
+ * unhashed — no other country is guessed, and Meta / identity matching keep the strict E.164 rule.
+ */
+export function googlePhoneE164(phoneE164: string | null | undefined, rawPhone: string | null | undefined): string | null {
+  if (phoneE164) return phoneE164
+  const digits = (rawPhone ?? '').replace(/\D/g, '')
+  return /^08\d{7,12}$/.test(digits) ? `+62${digits.slice(1)}` : null
+}
 
 const EEA_PHONE_PREFIXES = ['+30', '+31', '+32', '+33', '+34', '+351', '+352', '+353', '+354', '+356', '+357', '+358', '+359', '+36', '+370', '+371', '+372', '+385', '+386', '+39', '+40', '+41', '+420', '+421', '+423', '+43', '+44', '+45', '+46', '+47', '+48', '+49']
 const EEA_EMAIL_TLDS = new Set(['at', 'be', 'bg', 'hr', 'cy', 'cz', 'dk', 'ee', 'fi', 'fr', 'de', 'gr', 'hu', 'ie', 'it', 'lv', 'lt', 'lu', 'mt', 'nl', 'pl', 'pt', 'ro', 'sk', 'si', 'es', 'se', 'uk', 'ch', 'is', 'li', 'no', 'eu'])
@@ -140,8 +164,8 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
       amount: true, currency: true, neverUpload: true, isTest: true, bookingType: true, deletedAt: true, leadId: true, customerId: true, qualifiedLeadAt: true,
       stageChanges: { select: { toStage: true, changedAt: true }, orderBy: { changedAt: 'asc' } },
       booking: { select: { totalPrice: true, currency: true, agentId: true } },
-      lead: { select: { email: true, phoneE164: true, nationality: true, freshsalesContactId: true, adConsent: true } },
-      customer: { select: { email: true, phoneE164: true, nationality: true, freshsalesContactId: true } },
+      lead: { select: { email: true, phone: true, phoneE164: true, nationality: true, freshsalesContactId: true, adConsent: true } },
+      customer: { select: { email: true, phone: true, phoneE164: true, nationality: true, freshsalesContactId: true } },
     },
   })
 
@@ -230,7 +254,9 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
     const gclid = firstOf(clickIds, q => clickId(q.gclid) ?? clickId(q.lastGclid)) || firstOf(paid, a => clickId(a.lastPaidGclid)) || clickId(fsd?.gclid?.trim()) || firstOf(fsc, c => clickId(c.gclid))
     const gbraid = firstOf(clickIds, q => clickId(q.gbraid) ?? clickId(q.lastGbraid)) || firstOf(paid, a => clickId(a.lastPaidGbraid)) || clickId(fsd?.gbraid?.trim()) || ''
     const wbraid = firstOf(clickIds, q => clickId(q.wbraid) ?? clickId(q.lastWbraid)) || firstOf(paid, a => clickId(a.lastPaidWbraid)) || clickId(fsd?.wbraid?.trim()) || ''
-    const em = hashEmail(email), ph = hashPhone(phoneE164)
+    // Google's email hash drops the dots of a Gmail address; Meta's (metaIds.em) does not.
+    // Google's phone hash also takes a local "08…" number as +628… (googlePhoneE164); Meta's (metaIds.ph) does not.
+    const em = hashEmailGoogle(email), ph = hashPhone(googlePhoneE164(phoneE164, d.lead?.phone ?? d.customer?.phone))
     // Meta: same brand rule for click IDs; fbc = the _fbc cookie, else built from the newest fbclid
     // with the time it was seen (Meta's own fbc format). Lead Ads leads carry their leadgen ID.
     const recent = [...clickIds].reverse()
@@ -243,7 +269,7 @@ export async function computeOfflineFeed(db: PrismaClient, now = new Date(), opt
       fbc: firstOf(recent, q => fbcValue(q.fbc)) || fbcValue(fsd?.fbc) || (fbclid && fbclidAt ? `fb.1.${fbclidAt.getTime()}.${fbclid}` : ''),
       fbp: firstOf(recent, q => q.fbp) || fsd?.fbp?.trim() || '',
       leadId: firstOf(recent, q => (q.source === 'META_LEAD_AD' ? q.reference : null)),
-      em, ph: hashPhoneMeta(phoneE164), eea,
+      em: hashEmail(email), ph: hashPhoneMeta(phoneE164), eea,
     }
     const consentCol = granted && !denied ? 'GRANTED' : ''
     const base = {

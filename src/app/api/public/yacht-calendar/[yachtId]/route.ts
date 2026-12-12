@@ -2,9 +2,43 @@ import { NextRequest, NextResponse } from 'next/server'
 import { withRetry } from '@/lib/db'
 import { resolveTenantByLookup } from '@/lib/resolve-tenant'
 
-// Public, unauthenticated, single-yacht calendar feed — deliberately returns nothing
-// beyond a list of booked dates. No customer, status, price, or trip info leaks here,
-// since this route is meant to be shared as a plain link for one boat.
+// What a taken day is used for. OVERHAUL and COMPANY_NEED both collapse to 'unavailable'
+// so the reason behind those blocks stays internal.
+type DayKind = 'booked' | 'crossing' | 'docking' | 'unavailable'
+
+// Where two kinds overlap on one day (e.g. a crossing that ends the morning a charter
+// starts), the higher-priority kind is the one shown.
+const PRIORITY: Record<DayKind, number> = { booked: 4, crossing: 3, docking: 2, unavailable: 1 }
+
+const EVENT_KIND: Record<string, DayKind> = {
+  CROSSING: 'crossing',
+  DOCKING: 'docking',
+  OVERHAUL: 'unavailable',
+  COMPANY_NEED: 'unavailable',
+}
+
+const DAY_MS = 86_400_000
+
+function dayKey(d: Date) {
+  return d.toISOString().split('T')[0]
+}
+
+// Every calendar day from start to end, both inclusive.
+function eachDay(start: Date, end: Date, fn: (key: string) => void) {
+  const d = new Date(start)
+  d.setHours(0, 0, 0, 0)
+  const last = new Date(end)
+  last.setHours(0, 0, 0, 0)
+  while (d <= last) {
+    fn(dayKey(d))
+    d.setDate(d.getDate() + 1)
+  }
+}
+
+// Public, unauthenticated, single-yacht calendar feed. Returns only which days are taken
+// and what for (booked / crossing / docking / unavailable), plus the booked nights for the
+// counter. No customer, status, price, or trip info leaks here, since this route is meant
+// to be shared as a plain link for one boat.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ yachtId: string }> }) {
   const { yachtId } = await params
 
@@ -27,31 +61,39 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ yac
         where: { yachtId, status: { not: 'cancelled' } },
         select: { startDate: true, endDate: true },
       }),
-      // internalOnly:false events (this yacht, or company-wide) also block this public
-      // feed — they're indistinguishable from a real booking here by design (no reason
-      // details leak to this route, same as everything else it returns).
+      // Only internalOnly:false events (this yacht, or company-wide) reach this public feed.
       db.internalEvent.findMany({
         where: { internalOnly: false, OR: [{ yachtId }, { yachtId: null }] },
-        select: { startDate: true, endDate: true },
+        select: { type: true, startDate: true, endDate: true },
       }),
     ]))
 
-    const booked = new Set<string>()
-    const markRange = (start: Date, end: Date) => {
-      const d = new Date(start)
-      d.setHours(0, 0, 0, 0)
-      const last = new Date(end)
-      last.setHours(0, 0, 0, 0)
-      while (d <= last) {
-        booked.add(d.toISOString().split('T')[0])
-        d.setDate(d.getDate() + 1)
-      }
-    }
-    bookings.forEach(b => markRange(b.startDate, b.endDate))
-    openTrips.forEach(t => markRange(t.startDate, t.endDate))
-    internalEvents.forEach(e => markRange(e.startDate, e.endDate))
+    const days: Record<string, DayKind> = {}
+    const mark = (start: Date, end: Date, kind: DayKind) =>
+      eachDay(start, end, key => {
+        const cur = days[key]
+        if (!cur || PRIORITY[kind] > PRIORITY[cur]) days[key] = kind
+      })
 
-    return NextResponse.json({ yachtName: yacht.name, bookedDates: [...booked].sort() })
+    // A booked night is the night starting on that date: a trip from the 23rd to the 30th
+    // is 7 nights (23rd–29th). Same-day trips have no night. Kept as a set of dates so
+    // back-to-back or overlapping trips never count the same night twice.
+    const nights = new Set<string>()
+    const markTrip = (start: Date, end: Date) => {
+      mark(start, end, 'booked')
+      const lastNight = new Date(end.getTime() - DAY_MS)
+      if (lastNight >= start) eachDay(start, lastNight, key => nights.add(key))
+    }
+
+    bookings.forEach(b => markTrip(b.startDate, b.endDate))
+    openTrips.forEach(t => markTrip(t.startDate, t.endDate))
+    internalEvents.forEach(e => mark(e.startDate, e.endDate, EVENT_KIND[e.type] ?? 'unavailable'))
+
+    return NextResponse.json({
+      yachtName: yacht.name,
+      days,
+      bookedNights: [...nights].sort(),
+    })
   } catch (err) {
     console.error('kapal calendar error:', err)
     return NextResponse.json({ error: 'Failed to load calendar' }, { status: 500 })
