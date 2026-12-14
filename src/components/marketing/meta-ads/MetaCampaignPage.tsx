@@ -103,6 +103,7 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [sel, setSel] = useState<Sel>({ level: 'campaign' })
+  const [tab, setTab] = useState<NodeTab>('overview')
   const [q, setQ] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
 
@@ -260,8 +261,9 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
           {sel.level === 'campaign' && (
             <NodeView
               kind="Campaign" title={c.name} status={c.effectiveStatus ?? c.status} rows={data.rows} enquiries={data.enquiries}
-              money={money} usdPerUnit={data.usdPerUnit} showAdset showAd
+              money={money} usdPerUnit={data.usdPerUnit} showAdset showAd tab={tab} onTab={setTab}
               info={c.objective ? [['Objective', label(c.objective)]] : []}
+              childLabel="Ad sets" childCount={tree.sets.length}
             >
               <ChildTable
                 title="Ad sets" icon={<LayoutGrid className="h-3.5 w-3.5" />}
@@ -283,13 +285,14 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
             return (
               <NodeView
                 kind="Ad set" title={a.name} status={campaignOn ? a.effectiveStatus : 'PAUSED'} rows={rows} enquiries={data.enquiries.filter(e => e.adsetId === a.id)}
-                money={money} usdPerUnit={data.usdPerUnit} showAd
+                money={money} usdPerUnit={data.usdPerUnit} showAd tab={tab} onTab={setTab}
+                childLabel="Ads" childCount={tree.adsOf(a.id).length}
                 info={[
                   ...(a.optimizationGoal ? [['Optimization', label(a.optimizationGoal)] as [string, string]] : []),
                   ...(a.dailyBudget ? [['Budget', `${money(a.dailyBudget)} / day`] as [string, string]] : a.lifetimeBudget ? [['Budget', `${money(a.lifetimeBudget)} lifetime`] as [string, string]] : []),
                   ...(a.startTime ? [['Schedule', `${formatDate(a.startTime)}${a.endTime ? ` – ${formatDate(a.endTime)}` : ' · ongoing'}`] as [string, string]] : []),
                 ]}
-                extra={a.targeting && <TargetingCard t={a.targeting} />}
+                extra={a.targeting && <TargetingCard t={a.targeting} />} extraLabel="Audience"
               >
                 <ChildTable
                   title="Ads" icon={<ImageIcon className="h-3.5 w-3.5" />}
@@ -316,12 +319,12 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
               <NodeView
                 kind="Ad" title={ad.name ?? ad.adId} status={on ? 'ACTIVE' : (ad.effectiveStatus === 'ACTIVE' ? 'PAUSED' : ad.effectiveStatus)}
                 rows={tree.rowsByAd.get(ad.adId) ?? []} enquiries={data.enquiries.filter(e => e.adId === ad.adId)}
-                money={money} usdPerUnit={data.usdPerUnit}
+                money={money} usdPerUnit={data.usdPerUnit} tab={tab} onTab={setTab}
                 info={[
                   ...(a ? [['Ad set', a.name] as [string, string]] : []),
                   ...(ad.createdTime ? [['Created', formatDate(ad.createdTime)] as [string, string]] : []),
                 ]}
-                extra={<CreativeCard ad={ad} />}
+                extra={<CreativeCard ad={ad} />} extraLabel="Creative"
                 onUp={a ? () => setSel({ level: 'adset', id: a.id }) : undefined}
               />
             )
@@ -372,10 +375,15 @@ function compactMoney(v: number, money: (v: number) => string) {
 
 // ── node view ─────────────────────────────────────────────────────────────────────────────────────
 
-function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, info, extra, children, showAdset, showAd, onUp }: {
+type NodeTab = 'overview' | 'children' | 'enquiries' | 'details' | 'daily'
+
+function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, info, extra, extraLabel, children, childLabel, childCount, showAdset, showAd, onUp, tab, onTab }: {
   kind: 'Campaign' | 'Ad set' | 'Ad'; title: string; status: string | null; rows: Row[]; enquiries: Enquiry[]
   money: (v: number) => string; usdPerUnit: number | null; info: [string, string][]
-  extra?: React.ReactNode; children?: React.ReactNode; showAdset?: boolean; showAd?: boolean; onUp?: () => void
+  extra?: React.ReactNode; extraLabel?: string; children?: React.ReactNode; childLabel?: string; childCount?: number
+  showAdset?: boolean; showAd?: boolean; onUp?: () => void
+  /** kept by the page, so the same tab stays open while moving through the tree */
+  tab: NodeTab; onTab: (t: NodeTab) => void
 }) {
   const t = useMemo(() => sum(rows), [rows])
   const f = useMemo(() => funnel(enquiries), [enquiries])
@@ -383,6 +391,14 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
   const spendUsd = usdPerUnit ? t.spend * usdPerUnit : null
   const roas = spendUsd && spendUsd > 0 ? f.revenueUsd / spendUsd : null
   const KindIcon = kind === 'Campaign' ? Folder : kind === 'Ad set' ? LayoutGrid : ImageIcon
+  const tabs: [NodeTab, string, number?][] = [
+    ['overview', 'Overview'],
+    ...(children ? [['children', childLabel ?? 'Items', childCount] as [NodeTab, string, number?]] : []),
+    ['enquiries', 'Enquiries', enquiries.length],
+    ...(extra ? [['details', extraLabel ?? 'Details'] as [NodeTab, string, number?]] : []),
+    ['daily', 'Per day'],
+  ]
+  const current: NodeTab = tabs.some(x => x[0] === tab) ? tab : 'overview'
 
   return (
     <>
@@ -404,6 +420,18 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
         )}
       </div>
 
+      <div className="flex items-center gap-1 border-b overflow-x-auto">
+        {tabs.map(([k, l, n]) => (
+          <button
+            key={k} onClick={() => onTab(k)}
+            className={`shrink-0 px-3 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${current === k ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+          >
+            {l}{n != null && <span className={`ml-1.5 rounded-full px-1.5 py-px text-[10px] ${current === k ? 'bg-primary/10 text-primary' : 'bg-muted'}`}>{n}</span>}
+          </button>
+        ))}
+      </div>
+
+      {current === 'overview' && <>
       {/* full funnel */}
       <div className="border rounded-xl bg-card p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
@@ -428,8 +456,6 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
           <span>Meta counted <strong className="text-foreground">{int(t.leads)}</strong> leads · {int(t.messagingStarted)} messaging conversations</span>
         </div>
       </div>
-
-      {extra}
 
       {/* results + video */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -466,11 +492,12 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
         </div>
       </div>
 
-      <DailyChart rows={rows} enquiries={enquiries} money={money} />
+      </>}
 
-      {children}
-
-      <EnquiryList list={enquiries} showAdset={showAdset} showAd={showAd} />
+      {current === 'children' && children}
+      {current === 'enquiries' && <EnquiryList list={enquiries} showAdset={showAdset} showAd={showAd} />}
+      {current === 'details' && extra}
+      {current === 'daily' && <DailyChart rows={rows} enquiries={enquiries} money={money} />}
     </>
   )
 }

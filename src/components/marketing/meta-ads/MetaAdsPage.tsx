@@ -1,13 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, RefreshCw, Search, Film, Play, Eye, Clock, Wallet, ChevronDown, ChevronRight, Link2, MousePointerClick, FileText, UserPlus, MessageCircle, Inbox, MessagesSquare, Trophy } from 'lucide-react'
+import { Loader2, RefreshCw, Search, Film, ChevronDown, ChevronRight, Link2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatDate, formatMoney } from '@/lib/format'
-import { PageHeader, KpiCard } from '@/components/marketing/shared/MarketingUI'
+import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
 import MetaCampaignPage from './MetaCampaignPage'
 
@@ -92,8 +92,6 @@ export default function MetaAdsPage() {
     load()
   }
 
-
-
   const currency = data?.currency ?? 'IDR'
   const money = (v: number) => formatMoney(v, { currency, decimals: currency === 'IDR' ? 0 : 2 })
 
@@ -109,14 +107,6 @@ export default function MetaAdsPage() {
   const active = sortRows(filtered.filter(isActive))
   const paused = sortRows(filtered.filter(c => !isActive(c)))
 
-  const SUM_KEYS = ['plays', 'thruplays', 'p100', 'watchSec', 'spend', 'impressions', 'clicks', 'linkClicks', 'landingPageViews', 'leads', 'registrations', 'messagingStarted', 'postEngagement'] as const
-  const sum = filtered.reduce((t, c) => {
-    for (const k of SUM_KEYS) t[k] += c.totals[k]
-    return t
-  }, Object.fromEntries(SUM_KEYS.map(k => [k, 0])) as Record<typeof SUM_KEYS[number], number>)
-  const fsum = filtered.reduce((t, c) => ({ enquiries: t.enquiries + c.erp.enquiries, ac: t.ac + c.erp.ac, won: t.won + c.erp.won, revenueUsd: t.revenueUsd + c.erp.revenueUsd }), { enquiries: 0, ac: 0, won: 0, revenueUsd: 0 })
-  const spendUsd = data?.usdPerUnit ? sum.spend * data.usdPerUnit : null
-
   const brands = [...new Set((data?.campaigns ?? []).map(c => c.brand).filter(Boolean))] as string[]
 
   if (openId) return <MetaCampaignPage id={openId} onBack={() => { setOpenId(null); load() }} />
@@ -126,30 +116,13 @@ export default function MetaAdsPage() {
       <PageHeader
         eyebrow="MARKETING · MEASURE"
         title="Meta Ads"
-        subtitle={`Every campaign in the connected Meta ad account — clicks, landing page views, leads, messages, video plays and spend.${data?.lastSyncedAt ? ` Last synced ${formatDate(data.lastSyncedAt)} ${new Date(data.lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`}
+        subtitle={`Every campaign in the connected Meta ad account. Open one for its ad sets, ads, full funnel and enquiries.${data?.lastSyncedAt ? ` Last synced ${formatDate(data.lastSyncedAt)} ${new Date(data.lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`}
         action={
           <Button size="sm" onClick={syncAll} disabled={syncing}>
             {syncing ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />} Sync from Meta
           </Button>
         }
       />
-
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        <KpiCard icon={Wallet} label="Spend" value={money(sum.spend)} sub={RANGE_LABEL[range]} />
-        <KpiCard icon={MousePointerClick} label="Link clicks" value={int(sum.linkClicks)} sub={`CTR ${ctr(sum)} · CPC ${costPer(sum.spend, sum.linkClicks, money)}`} />
-        <KpiCard icon={FileText} label="Landing page views" value={int(sum.landingPageViews)} sub={`${costPer(sum.spend, sum.landingPageViews, money)} each`} />
-        <KpiCard icon={Inbox} label="ERP enquiries" value={int(fsum.enquiries)} sub={`${costPer(sum.spend, fsum.enquiries, money)} each`} />
-        <KpiCard icon={MessagesSquare} label="Active communication" value={int(fsum.ac)} sub={fsum.enquiries ? `${((fsum.ac / fsum.enquiries) * 100).toFixed(0)}% of enquiries` : undefined} />
-        <KpiCard icon={Trophy} label="Booking won" value={int(fsum.won)} sub={`${formatMoney(fsum.revenueUsd, { currency: 'USD', decimals: 0 })}${spendUsd ? ` · ROAS ${(fsum.revenueUsd / spendUsd).toFixed(1)}×` : ''}`} />
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 -mt-2">
-        <KpiCard icon={Eye} label="Impressions" value={int(sum.impressions)} sub={`CPM ${costPer(sum.spend * 1000, sum.impressions, money)}`} />
-        <KpiCard icon={UserPlus} label="Meta leads" value={int(sum.leads)} sub={`${costPer(sum.spend, sum.leads, money)} / lead`} />
-        <KpiCard icon={MessageCircle} label="Messaging started" value={int(sum.messagingStarted)} sub={`${int(sum.registrations)} registrations`} />
-        <KpiCard icon={Play} label="Video plays" value={int(sum.plays)} sub={sum.impressions ? `${((sum.plays / sum.impressions) * 100).toFixed(1)}% of impressions` : undefined} />
-        <KpiCard icon={Film} label="ThruPlays" value={int(sum.thruplays)} sub={sum.plays ? `${((sum.thruplays / sum.plays) * 100).toFixed(1)}% of plays · ${costPer(sum.spend, sum.thruplays, money)} each` : undefined} />
-        <KpiCard icon={Clock} label="Total watch time" value={formatWatch(sum.watchSec)} sub={`avg ${formatWatch(sum.plays ? sum.watchSec / sum.plays : 0)} / play · estimate`} />
-      </div>
 
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
