@@ -1,5 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { recordLeadOwner } from '@/lib/whatsapp-lead'
+import { recordLeadContact } from '@/lib/lead-contact'
+import { attachLeadMagnetToLead } from '@/lib/lead-magnet-lead'
 
 // An email thread has no leadId column — its Lead is the one with the sender's address
 // (the inbound webhook routes and moves pipeline stages by that same match, see
@@ -32,7 +34,9 @@ export async function findEmailThreadLeadId(db: PrismaClient, fromEmail: string,
 
 /**
  * The email panel's "Create lead": reuses a Lead with the sender's address, otherwise makes one
- * from the From name/address, owned by whoever holds the thread (as for WA/IG chats).
+ * from the From name/address, owned by whoever holds the thread (as for WA/IG chats), with their
+ * latest email as its first contact. Either way their lead-magnet requests are linked to it
+ * (src/lib/lead-magnet-lead.ts).
  */
 export async function ensureLeadForEmailConversation(db: PrismaClient, conversationId: string): Promise<string | null> {
   const conv = await db.emailInboxConversation.findUnique({
@@ -45,6 +49,7 @@ export async function ensureLeadForEmailConversation(db: PrismaClient, conversat
   if (existingId) {
     const lead = await db.lead.findUnique({ where: { id: existingId }, select: { ownerId: true } })
     if (lead && !lead.ownerId && conv.assignedToId) await recordLeadOwner(db, existingId, conv.assignedToId, 'AUTO_DISTRIBUTION')
+    await attachLeadMagnetToLead(db, existingId).catch(e => console.error('[email lead] lead magnet link failed', e))
     return existingId
   }
 
@@ -70,5 +75,15 @@ export async function ensureLeadForEmailConversation(db: PrismaClient, conversat
   if (conv.assignedToId) {
     await db.leadAssignmentLog.create({ data: { leadId: lead.id, toUserId: conv.assignedToId, reason: 'AUTO_DISTRIBUTION' } })
   }
+  // The email that made them a lead → their first contact in Submissions (src/lib/lead-contact.ts)
+  const firstIn = await db.emailInboxMessage.findFirst({
+    where: { conversationId, direction: 'IN' }, orderBy: { createdAt: 'desc' }, select: { body: true, createdAt: true },
+  })
+  if (firstIn) {
+    await recordLeadContact(db, { leadId: lead.id, channel: 'EMAIL', emailConversationId: conversationId, message: firstIn.body, isFirstContact: true, createdAt: firstIn.createdAt })
+    await db.lead.update({ where: { id: lead.id }, data: { lastInboundAt: firstIn.createdAt } })
+  }
+  // A lead-magnet guest's PDF request(s) + ad attribution + page views come with them
+  await attachLeadMagnetToLead(db, lead.id).catch(e => console.error('[email lead] lead magnet link failed', e))
   return lead.id
 }

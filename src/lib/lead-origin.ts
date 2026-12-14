@@ -57,6 +57,8 @@ export const WEBSITE_INQUIRY_WHERE = { source: { notIn: CHAT_ONLY_INQUIRY_SOURCE
 
 export const INQUIRY_FORM_LABEL: Record<string, string> = {
   CF7: 'Website Form',
+  // A lead-magnet PDF request of someone who later became a lead (src/lib/lead-magnet-lead.ts)
+  LEAD_MAGNET: 'Lead Magnet',
   META_LEAD_AD: 'Meta Instant Form',
   WHATSAPP: 'WhatsApp button',
   WHATSAPP_AD: 'Click-to-WhatsApp',

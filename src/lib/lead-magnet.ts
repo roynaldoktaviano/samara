@@ -164,6 +164,8 @@ export interface LeadMagnetRequest {
   leadMagnetValue: string
   /** This request's attribution (formAttribution of the form payload) */
   tracking?: Prisma.InputJsonValue | null
+  /** The raw form payload (formPayloadToJsonSafe) — kept for the Inquiry if they become a lead */
+  rawPayload?: Prisma.InputJsonValue | null
 }
 
 /** Step 2 above. Never throws; records a LeadMagnetSend row for every attempt (Lead Magnet › Sent log). */
@@ -177,7 +179,7 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
       data: {
         id: sendId, subscriberId: req.subscriberId, email: req.email, name: req.fullName, brand: req.brand,
         destinationRuleId: ruleId, destinationName, pageUrl: req.pageUrl || null, status,
-        tracking: req.tracking ?? undefined, ...extra,
+        tracking: req.tracking ?? undefined, rawPayload: req.rawPayload ?? undefined, ...extra,
       },
     }).catch(e => console.error('[lead-magnet] log failed', e))
   // Nobody owns the guest, so a PDF that didn't go out is the admins' to fix (and to send by hand).

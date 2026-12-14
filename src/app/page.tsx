@@ -1107,6 +1107,7 @@ export default function Home() {
     setNotifications(prev => prev.map(n => NEW_LEAD_NOTIFICATION_TYPES.includes(n.type) ? { ...n, isRead: true } : n))
   }
 
+  const canOpen = (view: View) => visibleNavItems.some(item => item.id === view)
   const isCurrentViewAllowed = visibleNavItems.some((item) => item.id === currentView)
   const activeView = isCurrentViewAllowed ? currentView : visibleNavItems[0]?.id ?? 'calendar'
 
@@ -1118,7 +1119,7 @@ export default function Home() {
       case 'destinations': return <Destinations />
       case 'bookings':     return <Bookings deepLinkId={deepLink?.view === 'bookings' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'customers':    return <Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
-      case 'leads':        return <Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
+      case 'leads':        return <Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
       case 'calendar':     return <CalendarView />
       case 'work-calendar': return <WorkCalendar />
       case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
@@ -1154,7 +1155,7 @@ export default function Home() {
       case 'marketing-automations': return <AutomationsPage />
       case 'marketing-audiences': return <AudiencesPage />
       case 'marketing-subscribers': return <SubscribersPage />
-      case 'marketing-lead-magnet': return <LeadMagnetPage />
+      case 'marketing-lead-magnet': return <LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />
       case 'marketing-lead-magnet-template': return <LeadMagnetTemplatePage />
       case 'marketing-content-studio': return <ContentStudioPage />
       case 'marketing-templates': return <TemplatesPage />

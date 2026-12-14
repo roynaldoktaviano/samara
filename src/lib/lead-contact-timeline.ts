@@ -4,20 +4,22 @@
 // One chat contact — see src/lib/lead-contact.ts.
 export interface LeadContact {
   id: string
-  channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER'
+  channel: 'WHATSAPP' | 'INSTAGRAM' | 'MESSENGER' | 'EMAIL'
   brand?: string | null
   message?: string | null
   isFirstContact: boolean
   whatsappConversationId?: string | null
   instagramConversationId?: string | null
+  emailConversationId?: string | null
   createdAt: string
 }
 
-export const CONTACT_CHANNEL_LABEL: Record<LeadContact['channel'], string> = { WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram DM', MESSENGER: 'Messenger' }
+export const CONTACT_CHANNEL_LABEL: Record<LeadContact['channel'], string> = { WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram DM', MESSENGER: 'Messenger', EMAIL: 'Email' }
 export const CONTACT_CHANNEL_COLOR: Record<LeadContact['channel'], string> = {
   WHATSAPP: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200',
   INSTAGRAM: 'bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-200',
   MESSENGER: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
+  EMAIL: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
 }
 
 // A WhatsApp chat is logged twice: once as the LeadContact (the chat itself) and once as the

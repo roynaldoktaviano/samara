@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Tag, UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal, UserRound, MapPin, CalendarDays, Users, Star, Wallet, Clock, LayoutGrid, Inbox, Route } from 'lucide-react'
+import { Tag, UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal, UserRound, MapPin, CalendarDays, Users, Star, Wallet, Clock, LayoutGrid, Inbox, Route, FileDown } from 'lucide-react'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
@@ -130,10 +130,19 @@ const CHANNEL_TABS: { value: LeadChannel; label: string; title: string }[] = [
 // Tabs listing leads that came in by chat — filtered by brand instead of website/origin/source.
 const isChatChannel = (c: LeadChannel) => c === 'WHATSAPP' || c === 'INSTAGRAM' || c === 'MESSENGER'
 
+// The Marketing › Lead Magnet request a LEAD_MAGNET inquiry was made from
+const leadMagnetSendIdOf = (inq: { source: string; rawPayload?: unknown }): string | null => {
+  if (inq.source !== 'LEAD_MAGNET' || !inq.rawPayload || typeof inq.rawPayload !== 'object') return null
+  const id = (inq.rawPayload as Record<string, unknown>).leadMagnetSendId
+  return typeof id === 'string' ? id : null
+}
+
 
 interface Inquiry extends AttributionInquiry {
   id: string
   source: string
+  // A LEAD_MAGNET inquiry carries its LeadMagnetSend id here (src/lib/lead-magnet-lead.ts)
+  rawPayload?: unknown
   checkInDate?: string | null
   checkOutDate?: string | null
   guestCount?: number | null
@@ -215,7 +224,7 @@ function OwnerChangeAck({ checked, onChange, disabled, label }: { checked: boole
 // GET /api/leads/sales-owners — reps a lead can be given to (resigned / inactive left out).
 type SalesOwnerOption = { id: string; name: string | null; email: string; status: 'away' | 'on leave' | null }
 
-export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest }: {
+export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenGuest }: {
   // "New lead" notice / push clicked → open that lead's detail once.
   deepLinkId?: string | null
   onDeepLinkHandled?: () => void
@@ -224,6 +233,8 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   // Instagram / Messenger thread (Contact History card click).
   onOpenMetaChat?: (conversationId: string) => void
   onOpenEmail?: (conversationId: string) => void
+  /** Marketing › Lead Magnet request detail — only passed when the user can open that menu */
+  onOpenLeadMagnet?: (sendId: string) => void
   // Booking-history rows / guest profile link in the lead detail.
   onOpenBooking?: (bookingId: string) => void
   onOpenGuest?: (guestId: string) => void
@@ -1477,7 +1488,9 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                           ? () => onOpenWhatsapp(chat.whatsappConversationId!)
                           : chat.instagramConversationId && onOpenMetaChat
                             ? () => onOpenMetaChat(chat.instagramConversationId!)
-                            : null
+                            : chat.emailConversationId && onOpenEmail
+                              ? () => onOpenEmail(chat.emailConversationId!)
+                              : null
                         return (
                         <div
                           key={chat.id}
@@ -1546,6 +1559,9 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                               {inq.tripType ? ` · ${inq.tripType}` : ''}
                             </p>
                           )}
+                          {inq.source === 'LEAD_MAGNET' && inq.tripType && !(inq.checkInDate || inq.checkOutDate) && (
+                            <p className="text-xs text-muted-foreground">{inq.tripType}</p>
+                          )}
                           {inq.message && <p className="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{inq.message}</p>}
                           {inq.website && (
                             <p className="text-xs text-muted-foreground">
@@ -1558,13 +1574,25 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                               <AdConsentBadge consent={inq.adConsent} region={inq.consentRegion} />
                             </div>
                           )}
-                          {hasAttribution(inq) && (
-                            <button
-                              onClick={() => setAttributionInquiry(inq)}
-                              className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground pt-0.5 transition-colors"
-                            >
-                              <Target className="h-3 w-3" /> View attribution
-                            </button>
+                          {(hasAttribution(inq) || (onOpenLeadMagnet && leadMagnetSendIdOf(inq))) && (
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
+                              {hasAttribution(inq) && (
+                                <button
+                                  onClick={() => setAttributionInquiry(inq)}
+                                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                                >
+                                  <Target className="h-3 w-3" /> View attribution
+                                </button>
+                              )}
+                              {onOpenLeadMagnet && leadMagnetSendIdOf(inq) && (
+                                <button
+                                  onClick={() => onOpenLeadMagnet(leadMagnetSendIdOf(inq)!)}
+                                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                                >
+                                  <FileDown className="h-3 w-3" /> Open in Lead Magnet
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                         )

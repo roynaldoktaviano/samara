@@ -734,12 +734,13 @@ enum LeadContactChannel {
   WHATSAPP
   INSTAGRAM
   MESSENGER
+  EMAIL
 }
 
 // One row each time a lead reaches out to us by chat — the first message of a new contact
-// "session" (first ever, or after 24h of silence from them), written by the WhatsApp and
-// Instagram/Messenger webhooks via src/lib/lead-contact.ts. Shown in the lead's history next
-// to its website-form inquiries.
+// "session" (first ever, or after 24h of silence from them), written by the WhatsApp,
+// Instagram/Messenger and inbound-email webhooks via src/lib/lead-contact.ts. Shown in the lead's
+// history (Submissions) next to its website-form / lead-magnet inquiries.
 model LeadContact {
   id                      String             @id @default(cuid())
   leadId                  String
@@ -748,6 +749,8 @@ model LeadContact {
   brand                   WhatsappBrand?
   whatsappConversationId  String?
   instagramConversationId String?
+  // EMAIL contacts: the Chat › Email thread (EmailInboxConversation) the email landed in
+  emailConversationId     String?
   // Their opening message of this contact (text or a media label like "📷 Photo").
   message                 String?
   // True on the contact that created the lead.
@@ -6439,6 +6442,9 @@ model LeadMagnetSend {
   // This request's own attribution from the form (UTMs, first touch, click ids, landing,
   // referrer, device) — src/lib/form-attribution.ts
   tracking          Json?
+  // The raw form payload of this request — becomes the lead's Inquiry (same columns as an
+  // enquiry form) if the guest later turns into a lead (src/lib/lead-magnet-lead.ts)
+  rawPayload        Json?
   createdAt         DateTime      @default(now())
 
   @@index([email])

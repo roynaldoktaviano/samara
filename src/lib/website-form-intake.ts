@@ -43,6 +43,49 @@ export function pickField(data: Record<string, unknown>, ...keys: string[]): str
   return ''
 }
 
+/**
+ * The Inquiry attribution columns of one website form payload. First touch: every field from ONE
+ * visit (marketing audit 2026-11-24): the plugin's first-visit capture (ft_* + ft_ts) when the
+ * visitor has one (blank there = a direct first visit, not "use this visit's value"), else this
+ * submission's own visit. last* = this submission's own touch (the bare utm_* / click-id fields).
+ * Consent, Microsoft click id, Meta cookies, landing pages, referrer, IP, UA, session attributes
+ * come from src/lib/inquiry-tracking.ts — no request-IP/UA fallback: the caller is the WordPress
+ * server, the plugin forwards the visitor's as visitor_ip / user_agent. Shared by the enquiry
+ * intake below and a lead-magnet request that later becomes a lead (src/lib/lead-magnet-lead.ts).
+ */
+export function formTouchColumns(data: Record<string, unknown>) {
+  const ft = {
+    source: pickField(data, 'ft_utm_source', 'ft-utm-source'), medium: pickField(data, 'ft_utm_medium', 'ft-utm-medium'),
+    campaign: pickField(data, 'ft_utm_campaign', 'ft-utm-campaign'), term: pickField(data, 'ft_utm_term', 'ft-utm-term'),
+    content: pickField(data, 'ft_utm_content', 'ft-utm-content'),
+    gclid: pickField(data, 'ft_gclid'), gbraid: pickField(data, 'ft_gbraid'), wbraid: pickField(data, 'ft_wbraid'), fbclid: pickField(data, 'ft_fbclid'),
+  }
+  // Click IDs match a booking back to the ad click that produced it (offline conversion import):
+  // gclid = Google Ads, gbraid/wbraid = its app / privacy-sandbox variants, fbclid = Meta.
+  const cur = {
+    source: pickField(data, 'utm_source', 'utm-source'), medium: pickField(data, 'utm_medium', 'utm-medium'),
+    campaign: pickField(data, 'utm_campaign', 'utm-campaign'), term: pickField(data, 'utm_term', 'utm-term'),
+    content: pickField(data, 'utm_content', 'utm-content'),
+    gclid: pickField(data, 'gclid'), gbraid: pickField(data, 'gbraid'), wbraid: pickField(data, 'wbraid'), fbclid: pickField(data, 'fbclid'),
+  }
+  const tracking = trackingFromPayload(data)
+  // The visitor has a first-visit capture (new plugin: always ft_ts; older: any ft_* value)
+  const hasFt = !!(tracking.firstTouchAt || Object.values(ft).some(Boolean))
+  const first = hasFt ? ft : cur
+  return {
+    tracking,
+    columns: {
+      utmSource: first.source || null, utmMedium: first.medium || null, utmCampaign: first.campaign || null,
+      utmTerm: first.term || null, utmContent: first.content || null,
+      gclid: first.gclid || null, gbraid: first.gbraid || null, wbraid: first.wbraid || null, fbclid: first.fbclid || null,
+      lastSource: cur.source || null, lastMedium: cur.medium || null, lastCampaign: cur.campaign || null,
+      lastTerm: cur.term || null, lastContent: cur.content || null,
+      lastGclid: cur.gclid || null, lastGbraid: cur.gbraid || null, lastWbraid: cur.wbraid || null, lastFbclid: cur.fbclid || null,
+      ...tracking,
+    },
+  }
+}
+
 function parseDate(raw: string): Date | null {
   if (!raw) return null
   const d = new Date(raw)
@@ -153,41 +196,9 @@ export async function ingestWebsiteForm(
   const nights          = pickField(data, 'nights')
   const durationText    = pickField(data, 'field_Duration', 'duration') || (/^\d+$/.test(nights) ? `${nights} nights` : nights)
   const budget          = parseBudget(pickField(data, 'field_Budget', 'budget'))
-  // First-touch attribution ("Original" touch in Freshsales terms) — the form's ft_*
-  // fields, persisted client-side (e.g. cookie) from the visitor's very first session,
-  // as opposed to this specific submission's own traffic source below.
-  const ftUtmSource   = pickField(data, 'ft_utm_source',   'ft-utm-source')
-  const ftUtmMedium   = pickField(data, 'ft_utm_medium',   'ft-utm-medium')
-  const ftUtmCampaign = pickField(data, 'ft_utm_campaign', 'ft-utm-campaign')
-  const ftUtmTerm     = pickField(data, 'ft_utm_term',     'ft-utm-term')
-  const ftUtmContent  = pickField(data, 'ft_utm_content',  'ft-utm-content')
-  const ftGclid       = pickField(data, 'ft_gclid')
-  const ftGbraid      = pickField(data, 'ft_gbraid')
-  const ftWbraid      = pickField(data, 'ft_wbraid')
-  const ftFbclid      = pickField(data, 'ft_fbclid')
-  // This submission's own touch ("Created from" touch in Freshsales terms) — the
-  // form's bare utm_*/click-id fields, i.e. whatever traffic source led to this
-  // specific inquiry (which may differ from the visitor's first-ever touch above).
-  const utmSource   = pickField(data, 'utm_source',   'utm-source')
-  const utmMedium   = pickField(data, 'utm_medium',   'utm-medium')
-  const utmCampaign = pickField(data, 'utm_campaign', 'utm-campaign')
-  const utmTerm     = pickField(data, 'utm_term',     'utm-term')
-  const utmContent  = pickField(data, 'utm_content',  'utm-content')
-  // Click IDs — needed to later match a booking back to the ad click that produced it
-  // (offline conversion import). gclid = Google Ads, gbraid/wbraid = Google Ads'
-  // app/privacy-sandbox web variants, fbclid = Meta/Facebook.
-  const gclid  = pickField(data, 'gclid')
-  const gbraid = pickField(data, 'gbraid')
-  const wbraid = pickField(data, 'wbraid')
-  const fbclid = pickField(data, 'fbclid')
-  // Consent, Microsoft click ID, Meta cookies, landing pages, referrer, IP, UA, session
-  // attributes — all stored for every lead (src/lib/inquiry-tracking.ts); consent only
-  // decides what may later be sent to Google/Meta.
-  // No request-IP/UA fallback: the caller is the WordPress server, so those would be the
-  // site's own — the plugin forwards the visitor's as visitor_ip / user_agent.
-  const tracking = trackingFromPayload(data)
-  // The visitor has a first-visit capture (new plugin: always ft_ts; older: any ft_* value)
-  const hasFt = !!(tracking.firstTouchAt || ftUtmSource || ftUtmMedium || ftUtmCampaign || ftUtmTerm || ftUtmContent || ftGclid || ftGbraid || ftWbraid || ftFbclid)
+  // Attribution columns (first touch / this submission's touch / click ids / consent / landing…)
+  const touch = formTouchColumns(data)
+  const tracking = touch.tracking
   const url = formPageUrl(data)
   const website = (() => { try { return url ? new URL(url).hostname : '' } catch { return '' } })()
   // Anonymous visitor-id cookie set by the same client-side tracker that reports
@@ -335,29 +346,7 @@ export async function ingestWebsiteForm(
         message:      message  || null,
         website:      website || null,
         url:          url     || null,
-        // First touch — every field from ONE visit (marketing audit 2026-11-24): the plugin's
-        // first-visit capture (ft_* + ft_ts) when the visitor has one — blank there means a direct
-        // first visit, not "use this visit's value" — else this submission's own visit.
-        utmSource:    (hasFt ? ftUtmSource   : utmSource)   || null,
-        utmMedium:    (hasFt ? ftUtmMedium   : utmMedium)   || null,
-        utmCampaign:  (hasFt ? ftUtmCampaign : utmCampaign) || null,
-        utmTerm:      (hasFt ? ftUtmTerm     : utmTerm)     || null,
-        utmContent:   (hasFt ? ftUtmContent  : utmContent)  || null,
-        gclid:        (hasFt ? ftGclid       : gclid)       || null,
-        gbraid:       (hasFt ? ftGbraid      : gbraid)      || null,
-        wbraid:       (hasFt ? ftWbraid      : wbraid)      || null,
-        fbclid:       (hasFt ? ftFbclid      : fbclid)      || null,
-        // This submission's own touch — always the bare (non-ft_) fields.
-        lastSource:   utmSource   || null,
-        lastMedium:   utmMedium   || null,
-        lastCampaign: utmCampaign || null,
-        lastTerm:     utmTerm     || null,
-        lastContent:  utmContent  || null,
-        lastGclid:    gclid       || null,
-        lastGbraid:   gbraid      || null,
-        lastWbraid:   wbraid      || null,
-        lastFbclid:   fbclid      || null,
-        ...tracking,
+        ...touch.columns,
         rawPayload:   formPayloadToJsonSafe(data),
       },
     })
@@ -388,6 +377,12 @@ export async function ingestWebsiteForm(
   }, { timeout: 20000 })
 
   if (duplicate) return { ok: true, ownerType, ownerId, duplicate: true }
+  // Asked for a lead-magnet PDF before with this email → that request (and its ad attribution)
+  // joins the lead. Dynamic import: lead-magnet-lead reads this file's formTouchColumns.
+  if (ownerType === 'lead') {
+    void import('@/lib/lead-magnet-lead').then(m => m.attachLeadMagnetToLead(db, ownerId))
+      .catch(e => console.error('[form intake] lead magnet link', e))
+  }
   // Both at once: the deal maker's rows are committed, so its pushes (+ realtime ping) and the
   // "New lead" notice don't wait on each other's push round-trips.
   await Promise.all([
@@ -457,6 +452,7 @@ async function ingestSubscriber(
       tenantId: tenant.id, subscriberId: res?.id ?? null, email: p.email, firstName: p.firstName || null,
       fullName: p.name || p.email, brand: waBrand, pageUrl: p.url, leadMagnetValue: p.leadMagnet,
       tracking: (formAttribution(data) as unknown as Prisma.InputJsonValue) ?? null,
+      rawPayload: formPayloadToJsonSafe(data),
     })
   }
   logActivity({

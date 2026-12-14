@@ -22,8 +22,10 @@ export async function recordLeadContact(db: PrismaClient, data: {
   brand?: WhatsappBrand | null
   whatsappConversationId?: string
   instagramConversationId?: string
+  emailConversationId?: string
   message?: string | null
   isFirstContact?: boolean
+  createdAt?: Date
 }): Promise<void> {
   await db.leadContact.create({ data: { ...data, message: data.message?.slice(0, 2000) || null } })
 }

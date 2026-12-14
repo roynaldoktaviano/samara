@@ -10,6 +10,9 @@ import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
 import { adminUserIds } from '@/lib/chat-notice'
 import { onLeadMagnetReply } from '@/lib/lead-magnet'
+import { attachLeadMagnetToLead } from '@/lib/lead-magnet-lead'
+import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
+import { isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
 
 // Resend Inbound webhook (event: email.received). Point the Resend webhook at:
 //   https://<app-domain>/api/webhooks/email-inbox?tenant=<slug>
@@ -218,6 +221,25 @@ export async function POST(request: NextRequest) {
 
   // A reply to a lead-magnet PDF email → "Replied" in Marketing › Lead Magnet (src/lib/lead-magnet.ts)
   if (!spam) await onLeadMagnetReply(db, fromEmail).catch(e => console.error('[email-inbox webhook] lead magnet reply failed', e))
+
+  // This sender's Lead: a new contact (first, or after 24h of silence on every channel) shows in its
+  // Submissions as an Email contact, and their lead-magnet requests join it (src/lib/lead-magnet-lead.ts).
+  if (!spam) {
+    try {
+      const contactLeadId = await findEmailThreadLeadId(db, fromEmail, conversation.assignedToId)
+      if (contactLeadId) {
+        const prev = await db.lead.findUnique({ where: { id: contactLeadId }, select: { lastInboundAt: true } })
+        const now = new Date()
+        if (isNewContactSession(prev?.lastInboundAt, now)) {
+          await recordLeadContact(db, { leadId: contactLeadId, channel: 'EMAIL', emailConversationId: conversation.id, message: preview })
+        }
+        if (!prev?.lastInboundAt || prev.lastInboundAt < now) await db.lead.update({ where: { id: contactLeadId }, data: { lastInboundAt: now } })
+        await attachLeadMagnetToLead(db, contactLeadId)
+      }
+    } catch (e) {
+      console.error('[email-inbox webhook] lead contact failed', e)
+    }
+  }
 
   // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts)
   const pipelineLeadId = await findOpenLeadIdByEmail(db, fromEmail).catch(() => null)

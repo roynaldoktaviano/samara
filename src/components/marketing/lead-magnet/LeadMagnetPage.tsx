@@ -56,9 +56,22 @@ interface SendRow {
 
 interface SendGroup { email: string; sends: SendRow[] }
 
-export default function LeadMagnetPage() {
+export default function LeadMagnetPage({ deepLinkId, onDeepLinkHandled, onOpenLead, onOpenEmail }: {
+  /** Opens this request's detail page (e.g. from a lead's Submissions) */
+  deepLinkId?: string | null
+  onDeepLinkHandled?: () => void
+  /** Each only passed when the user can open that menu */
+  onOpenLead?: (leadId: string) => void
+  onOpenEmail?: (conversationId: string) => void
+} = {}) {
   const [stats, setStats] = useState<Stats | null>(null)
   const [openId, openSend, closeSend] = useDetailHistory('leadMagnetSend')
+  useEffect(() => {
+    if (!deepLinkId) return
+    openSend(deepLinkId)
+    onDeepLinkHandled?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkId])
   useEffect(() => {
     let alive = true
     fetch('/api/marketing/lead-magnet').then(r => r.ok ? r.json() : null).catch(() => null)
@@ -68,13 +81,13 @@ export default function LeadMagnetPage() {
   const notSent = stats ? (stats.byStatus.FAILED ?? 0) + (stats.byStatus.SKIPPED ?? 0) : 0
   return (
     <>
-    {openId && <SendDetailPage id={openId} onBack={closeSend} />}
+    {openId && <SendDetailPage id={openId} onBack={closeSend} onOpenLead={onOpenLead} onOpenEmail={onOpenEmail} />}
     {/* The list stays mounted (hidden) under a detail page, so Back keeps its filter. */}
     <div className={openId ? 'hidden' : 'space-y-5'}>
       <PageHeader
         eyebrow="MARKETING"
         title="Lead Magnet"
-        subtitle="When a guest asks for a PDF on a brand site, it's emailed automatically from the brand. They go into Subscribers tagged Lead Magnet — no sales owner, no lead. Replies land in Chat › Email. Click a row for the details."
+        subtitle="When a guest asks for a PDF on a brand site, it's emailed automatically from the brand. They go into Subscribers tagged Lead Magnet — no sales owner, no lead. Replies land in Chat › Email; once a guest becomes a lead, their request moves to the lead (Submissions + attribution). Click a row for the details."
         action={stats && (
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span><b className="text-foreground">{stats.sent.toLocaleString()}</b> sent</span>
@@ -228,13 +241,18 @@ function SourceCell({ r }: { r: SendRow }) {
   )
 }
 
-function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
-  const [data, setData] = useState<{ id: string; send: SendRow | null; clicks: { id: string; url: string; clickedAt: string }[]; pageViews: JourneyPageView[]; journeyTracked: boolean } | null>(null)
+type DetailLead = { id: string; name: string; ownerName: string | null; linked: boolean }
+type DetailThread = { id: string; assignedToName: string | null }
+
+function SendDetailPage({ id, onBack, onOpenLead, onOpenEmail }: {
+  id: string; onBack: () => void; onOpenLead?: (leadId: string) => void; onOpenEmail?: (conversationId: string) => void
+}) {
+  const [data, setData] = useState<{ id: string; send: SendRow | null; lead: DetailLead | null; thread: DetailThread | null; clicks: { id: string; url: string; clickedAt: string }[]; pageViews: JourneyPageView[]; journeyTracked: boolean } | null>(null)
   useEffect(() => {
     let alive = true
     fetch(`/api/marketing/lead-magnet/sends/${id}`)
       .then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(d => { if (alive) setData({ id, send: d?.send ?? null, clicks: d?.clicks ?? [], pageViews: d?.pageViews ?? [], journeyTracked: !!d?.journeyTracked }) })
+      .then(d => { if (alive) setData({ id, send: d?.send ?? null, lead: d?.lead ?? null, thread: d?.thread ?? null, clicks: d?.clicks ?? [], pageViews: d?.pageViews ?? [], journeyTracked: !!d?.journeyTracked }) })
     return () => { alive = false }
   }, [id])
   const loaded = data?.id === id ? data : null
@@ -267,7 +285,22 @@ function SendDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
                   <DetailRows rows={[
                     ['Requested', formatDate(send.createdAt, 'datetime')],
                     ['Form page', <LinkValue key="p" href={send.pageUrl} />],
-                    ['Chat › Email', send.conversationId ? 'Filed as an unassigned email thread' : null],
+                    ['Lead', loaded.lead ? (
+                      <span key="l" className="inline-flex flex-wrap items-center gap-x-2">
+                        {onOpenLead
+                          ? <button type="button" onClick={() => onOpenLead(loaded.lead!.id)} className="underline hover:text-foreground">{loaded.lead.name}</button>
+                          : loaded.lead.name}
+                        <span className="text-muted-foreground">{loaded.lead.ownerName ? `· ${loaded.lead.ownerName}` : '· no owner yet'}</span>
+                      </span>
+                    ) : <span key="l" className="text-muted-foreground">Not a lead</span>],
+                    ['Chat › Email', loaded.thread ? (
+                      <span key="t" className="inline-flex flex-wrap items-center gap-x-2">
+                        {onOpenEmail
+                          ? <button type="button" onClick={() => onOpenEmail(loaded.thread!.id)} className="underline hover:text-foreground">Open thread</button>
+                          : 'Filed as an email thread'}
+                        <span className="text-muted-foreground">{loaded.thread.assignedToName ? `· ${loaded.thread.assignedToName}` : '· unassigned'}</span>
+                      </span>
+                    ) : null],
                   ]} />
                   <EngagementRows s={send} pdfUrl={send.pdfUrl} sentAt={send.sentAt} />
                   {loaded.clicks.length > 0 && (
