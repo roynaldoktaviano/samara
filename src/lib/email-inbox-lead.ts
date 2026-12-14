@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { recordLeadOwner } from '@/lib/whatsapp-lead'
 import { recordLeadContact } from '@/lib/lead-contact'
-import { attachLeadMagnetToLead } from '@/lib/lead-magnet-lead'
+import { attachSubscriberHistoryToLead } from '@/lib/lead-magnet-lead'
 
 // An email thread has no leadId column — its Lead is the one with the sender's address
 // (the inbound webhook routes and moves pipeline stages by that same match, see
@@ -49,7 +49,7 @@ export async function ensureLeadForEmailConversation(db: PrismaClient, conversat
   if (existingId) {
     const lead = await db.lead.findUnique({ where: { id: existingId }, select: { ownerId: true } })
     if (lead && !lead.ownerId && conv.assignedToId) await recordLeadOwner(db, existingId, conv.assignedToId, 'AUTO_DISTRIBUTION')
-    await attachLeadMagnetToLead(db, existingId).catch(e => console.error('[email lead] lead magnet link failed', e))
+    await attachSubscriberHistoryToLead(db, existingId).catch(e => console.error('[email lead] subscriber history link failed', e))
     return existingId
   }
 
@@ -84,6 +84,6 @@ export async function ensureLeadForEmailConversation(db: PrismaClient, conversat
     await db.lead.update({ where: { id: lead.id }, data: { lastInboundAt: firstIn.createdAt } })
   }
   // A lead-magnet guest's PDF request(s) + ad attribution + page views come with them
-  await attachLeadMagnetToLead(db, lead.id).catch(e => console.error('[email lead] lead magnet link failed', e))
+  await attachSubscriberHistoryToLead(db, lead.id).catch(e => console.error('[email lead] subscriber history link failed', e))
   return lead.id
 }

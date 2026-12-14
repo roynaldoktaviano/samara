@@ -118,6 +118,8 @@ export async function GET(request: NextRequest) {
         take: limit,
         include: {
           owner: { select: { id: true, name: true } },
+          // "Lead Magnet" pill: PDF requests linked when they became a lead (src/lib/lead-magnet-lead.ts)
+          leadMagnetSends: { orderBy: { createdAt: 'desc' as const }, select: { destinationName: true } },
           // Meta tab shows the latest instant-form answer (yacht, campaign, trip date) per row.
           ...(channel === 'INSTANT_FORM' && { inquiries: {
             where: { source: 'META_LEAD_AD' },
@@ -146,8 +148,15 @@ export async function GET(request: NextRequest) {
 
     const unsubscribed = await db.emailUnsubscribe.findMany({ select: { email: true } })
     const unsubscribedSet = new Set(unsubscribed.map(u => u.email.toLowerCase()))
+    // "Subscriber" pill: the list entry they were before becoming a lead (src/lib/subscriber-lead.ts)
+    const subIds = [...new Set(leads.map(l => l.subscriberId).filter((x): x is string => !!x))]
+    const subs = subIds.length
+      ? await db.newsletterSubscriber.findMany({ where: { id: { in: subIds } }, select: { id: true, source: true, subscribedAt: true } })
+      : []
+    const subById = new Map(subs.map(s => [s.id, { source: s.source, subscribedAt: s.subscribedAt }]))
     const result = leads.map(l => ({
       ...l,
+      subscriber: l.subscriberId ? subById.get(l.subscriberId) ?? null : null,
       // Unsubscribed by link, or a form lead that never agreed to marketing mail (Lead.marketingStatus)
       isSubscribed: l.email ? !unsubscribedSet.has(l.email.toLowerCase()) && l.marketingStatus !== 'UNSUBSCRIBED' : null,
     }))

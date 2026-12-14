@@ -104,3 +104,66 @@ export async function attachLeadMagnetToLead(db: PrismaClient, leadId: string): 
   }
   return added
 }
+
+// ── Newsletter subscribers (Roy, 14 Dec 2026) ─────────────────────────────────────────────────────
+// Someone who was on the subscriber list BEFORE becoming a lead (newsletter or lead-magnet sign-up)
+// gets Lead.subscriberId (the "Subscriber" pill), and a website newsletter sign-up becomes an
+// Inquiry (source NEWSLETTER) with its attribution, like a lead-magnet request above. A form lead
+// who only ticked the updates box is subscribed AFTER the lead exists — not marked.
+
+export const NEWSLETTER_INQUIRY_SOURCE = 'NEWSLETTER'
+
+const WA_BRANDS: WhatsappBrand[] = ['SAMARA', 'MISCHIEF', 'OTIUM', 'SILOINA']
+const asWaBrand = (v: string | null | undefined): WhatsappBrand | null => {
+  const b = (v ?? '').toUpperCase()
+  return (WA_BRANDS as string[]).includes(b) ? b as WhatsappBrand : null
+}
+
+/** Marks the lead as a former subscriber and files their newsletter sign-up. Returns true when it is one. */
+export async function attachSubscriberToLead(db: PrismaClient, leadId: string): Promise<boolean> {
+  const lead = await db.lead.findUnique({ where: { id: leadId }, select: { email: true, deletedAt: true, createdAt: true, subscriberId: true } })
+  const email = lead?.email?.trim()
+  if (!email || lead?.deletedAt) return false
+  const sub = await db.newsletterSubscriber.findFirst({
+    where: { email: { equals: email, mode: 'insensitive' } },
+    select: { id: true, source: true, brand: true, website: true, pageUrl: true, rawPayload: true, subscribedAt: true, createdAt: true },
+  })
+  if (!sub || sub.createdAt >= lead!.createdAt) return false
+  if (lead!.subscriberId !== sub.id) await db.lead.update({ where: { id: leadId }, data: { subscriberId: sub.id } })
+
+  const raw = asObject(sub.rawPayload)
+  if (sub.source !== 'NEWSLETTER' || !raw) return true
+  const existing = await db.inquiry.findFirst({
+    where: { source: NEWSLETTER_INQUIRY_SOURCE, leadId, rawPayload: { path: ['subscriberId'], equals: sub.id } },
+    select: { id: true },
+  })
+  if (existing) return true
+  const url = sub.pageUrl || formPageUrl(raw) || null
+  let website: string | null = sub.website
+  if (!website) { try { website = url ? new URL(url).hostname : null } catch { website = null } }
+  const brand = asWaBrand(sub.brand)
+  const { columns } = formTouchColumns(raw)
+  const inquiry = await db.inquiry.create({
+    select: { id: true },
+    data: {
+      source: NEWSLETTER_INQUIRY_SOURCE,
+      leadId,
+      tripType: 'Newsletter sign-up',
+      website, url,
+      ...columns,
+      brand,
+      rawPayload: { ...raw, subscriberId: sub.id } as Prisma.InputJsonValue,
+      createdAt: sub.subscribedAt ?? sub.createdAt,
+    },
+  })
+  await finalizeInquiry(db, inquiry.id, { brand })
+  const visitorId = visitorIdOf(raw)
+  if (visitorId) await claimVisitorPageViews(db, visitorId, { leadId }, sub.subscribedAt ?? sub.createdAt)
+  return true
+}
+
+/** Everything this lead did as a subscriber: the newsletter sign-up + lead-magnet requests. */
+export async function attachSubscriberHistoryToLead(db: PrismaClient, leadId: string): Promise<void> {
+  await attachSubscriberToLead(db, leadId)
+  await attachLeadMagnetToLead(db, leadId)
+}

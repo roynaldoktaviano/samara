@@ -10,7 +10,8 @@ import { findOpenLeadIdByEmail, recordLeadInbound } from '@/lib/lead-stage-auto'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
 import { adminUserIds } from '@/lib/chat-notice'
 import { onLeadMagnetReply } from '@/lib/lead-magnet'
-import { attachLeadMagnetToLead } from '@/lib/lead-magnet-lead'
+import { attachSubscriberHistoryToLead } from '@/lib/lead-magnet-lead'
+import { createSubscriberLead, subscriberReplyRouting } from '@/lib/subscriber-lead'
 import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
 import { isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
 
@@ -21,12 +22,14 @@ import { isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
 // The webhook only carries metadata — body and attachments are fetched from the
 // Receiving API. Attachments are re-hosted on R2 because Resend's download URLs expire.
 //
-// Owner routing — NO round-robin, only by the address the email was forwarded / sent to (Roy, 3 Dec).
+// Owner routing — by the address the email was forwarded / sent to (Roy, 3 Dec); round-robin only for a subscriber's reply (14 Dec).
 // Threads are per (sender, rep): reps never see each other's email, even from the same sender.
 //   1. a recipient (To/Cc/received_for/Delivered-To…) is a user's login email, or rina@<reply
 //      domain> (a rep's personal Reply-To) → that user's thread with this sender (created if new)
 //   2. no match and the sender has exactly one owned thread → that one (a reply in an ongoing chat)
-//   3. otherwise (e.g. only the shared inquiry@ address) → the unassigned thread, admins notified
+//   3. a subscriber (no lead yet) answering our welcome / lead-magnet email → round-robin owner +
+//      a new Lead (src/lib/subscriber-lead.ts)
+//   4. otherwise (e.g. only the shared inquiry@ address) → the unassigned thread, admins notified
 
 function htmlToText(html: string): string {
   return html
@@ -132,7 +135,7 @@ export async function POST(request: NextRequest) {
   const text = rawText ? tidyBlankLines(stripQuotedReply(rawText)) : ''
 
   // Owner = the user whose registered email it was forwarded / sent to (see top of file) — never
-  // round-robin, never lead owner.
+  // lead owner; round-robin only for a subscriber's reply (rule 3).
   const toAddrs = inboundRecipientAddresses(email as Parameters<typeof inboundRecipientAddresses>[0])
   const candidates = toAddrs.length
     ? await db.user.findMany({ where: { OR: toAddrs.flatMap(a => [{ email: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } }, { emailSendAs: { startsWith: a.split('@')[0] + '@', mode: 'insensitive' as const } }]) }, select: { id: true, email: true, emailSendAs: true } })
@@ -140,10 +143,25 @@ export async function POST(request: NextRequest) {
   const rep = matchRepUserForRecipients(toAddrs, candidates, sharedFrom, sharedReplyTo)
   const senderThreads = await db.emailInboxConversation.findMany({ where: { fromEmail }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, assignedToId: true, category: true } })
   const owned = senderThreads.filter(t => t.assignedToId)
-  const ownerId: string | null = rep?.id ?? (owned.length === 1 ? owned[0].assignedToId : null)
-  const existing = senderThreads.find(t => t.assignedToId === ownerId) ?? null
+  const routedOwner: string | null = rep?.id ?? (owned.length === 1 ? owned[0].assignedToId : null)
+  // A subscriber answering our welcome / lead-magnet email (no lead yet) → round-robin owner, who
+  // takes over the unassigned thread the PDF email was filed in; the Lead is made below once the
+  // email is saved (src/lib/subscriber-lead.ts).
+  const unassignedThread = senderThreads.find(t => !t.assignedToId) ?? null
+  const subscriberReply = !routedOwner && unassignedThread?.category !== 'SPAM'
+    ? await subscriberReplyRouting(db, fromEmail, email as { subject?: string | null; headers?: Record<string, unknown> | null })
+        .catch(e => { console.error('[email-inbox webhook] subscriber reply routing failed', e); return null })
+    : null
+  const ownerId: string | null = routedOwner ?? subscriberReply?.ownerId ?? null
+  let existing = senderThreads.find(t => t.assignedToId === ownerId) ?? null
+  let claimedThread = false
+  if (subscriberReply && !existing && unassignedThread) {
+    await db.emailInboxConversation.update({ where: { id: unassignedThread.id }, data: { assignedToId: ownerId } })
+    existing = { ...unassignedThread, assignedToId: ownerId }
+    claimedThread = true
+  }
   // A rep's first email from this sender opens their own thread → "New email" + admins for unassigned
-  const newlyAssigned = !!ownerId && !existing
+  const newlyAssigned = !!ownerId && (!existing || claimedThread)
 
   const preview = text || '📎 Attachment'
   // A thread marked Spam stays in Trash (saved, but no un-trash and no notification)
@@ -182,7 +200,7 @@ export async function POST(request: NextRequest) {
   // given (shared-inbox mail, no rep/lead owner) goes to the admins instead — on every email, not
   // just the first, so a follow-up before anyone took the thread isn't silent either.
   const who = sender.name ?? fromEmail
-  const title = newlyAssigned ? `New email: ${who}` : ownerId ? `Email from ${who}` : `Unassigned email from ${who}`
+  const title = subscriberReply ? `New lead: ${who} (subscriber replied)` : newlyAssigned ? `New email: ${who}` : ownerId ? `Email from ${who}` : `Unassigned email from ${who}`
   const notifBody = (email.subject || '(no subject)') + (text ? ` — ${text.slice(0, 120)}` : '')
   const recipients = spam ? []
     : ownerId
@@ -222,6 +240,12 @@ export async function POST(request: NextRequest) {
   // A reply to a lead-magnet PDF email → "Replied" in Marketing › Lead Magnet (src/lib/lead-magnet.ts)
   if (!spam) await onLeadMagnetReply(db, fromEmail).catch(e => console.error('[email-inbox webhook] lead magnet reply failed', e))
 
+  // The subscriber's reply → their Lead (owner = the round-robin pick above)
+  if (subscriberReply && !spam) {
+    await createSubscriberLead(db, conversation.id, subscriberReply)
+      .catch(e => console.error('[email-inbox webhook] subscriber lead failed', e))
+  }
+
   // This sender's Lead: a new contact (first, or after 24h of silence on every channel) shows in its
   // Submissions as an Email contact, and their lead-magnet requests join it (src/lib/lead-magnet-lead.ts).
   if (!spam) {
@@ -234,7 +258,7 @@ export async function POST(request: NextRequest) {
           await recordLeadContact(db, { leadId: contactLeadId, channel: 'EMAIL', emailConversationId: conversation.id, message: preview })
         }
         if (!prev?.lastInboundAt || prev.lastInboundAt < now) await db.lead.update({ where: { id: contactLeadId }, data: { lastInboundAt: now } })
-        await attachLeadMagnetToLead(db, contactLeadId)
+        await attachSubscriberHistoryToLead(db, contactLeadId)
       }
     } catch (e) {
       console.error('[email-inbox webhook] lead contact failed', e)

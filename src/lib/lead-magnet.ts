@@ -72,7 +72,18 @@ export function brandSenderEmail(brand: WhatsappBrand, senderEmail: string | nul
 }
 
 /** Subject + designed HTML (+ text) for one guest, signed by the brand's sender — also the editor's "Send test". */
-export function composeLeadMagnetEmail(p: { brand: WhatsappBrand; template: TemplateRow; rule: RuleRow; guest: { firstName: string | null; fullName: string } }) {
+/**
+ * The address a guest's email reaches the ERP at (Chat › Email via Resend Inbound): the template's
+ * own Reply-To, else the tenant's Chat › Email Reply-To. {{reply_email}} — every mailto: link in a
+ * design should use it; a plain company mailbox (inquiry@…) never reaches the ERP (Fiona, 14 Dec 2026).
+ */
+export async function erpReplyAddress(tenantId: string, templateReplyTo: string | null | undefined): Promise<string | null> {
+  const own = templateReplyTo?.trim().toLowerCase()
+  if (own) return own
+  return parseAddress(await getTenantSecret(tenantId, 'emailInboxReplyToAddress')).email ?? null
+}
+
+export function composeLeadMagnetEmail(p: { brand: WhatsappBrand; template: TemplateRow; rule: RuleRow; guest: { firstName: string | null; fullName: string }; replyEmail?: string | null }) {
   const { template, rule } = p
   const brandName = WHATSAPP_BRAND_LABELS[p.brand]
   const phone = template.senderPhone?.trim() ?? ''
@@ -89,6 +100,8 @@ export function composeLeadMagnetEmail(p: { brand: WhatsappBrand; template: Temp
     sender_title: template.senderTitle?.trim() || '',
     // The address the guest should write to: the brand sender (or its default), else its Reply-To
     sender_email: brandSenderEmail(p.brand, template.senderEmail) || template.replyTo?.trim() || '',
+    // Where a mailto: link must point for the email to land in Chat › Email (erpReplyAddress)
+    reply_email: p.replyEmail || template.replyTo?.trim() || brandSenderEmail(p.brand, template.senderEmail) || '',
     sender_phone: phone,
     sender_whatsapp: phone.replace(/\D/g, ''),
     brand_name: brandName,
@@ -115,7 +128,7 @@ export function leadMagnetPdfLink(sendId: string): string {
  * else the tenant's shared Chat › Email From; Reply-To = the template's, else the shared Reply-To
  * (Resend Inbound → Chat › Email).
  */
-export async function sendBrandEmail(tenantId: string, p: { to: string; subject: string; html: string; text: string; senderName: string | null; senderEmail: string | null; replyTo: string | null; attachmentUrl: string | null }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+export async function sendBrandEmail(tenantId: string, p: { to: string; subject: string; html: string; text: string; senderName: string | null; senderEmail: string | null; replyTo: string | null; attachmentUrl: string | null; headers?: Record<string, string> }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const [apiKey, sharedFrom, sharedReplyTo] = await Promise.all([
     getTenantSecret(tenantId, 'resendApiKey'),
     getTenantSecret(tenantId, 'emailInboxFromAddress'),
@@ -132,6 +145,7 @@ export async function sendBrandEmail(tenantId: string, p: { to: string; subject:
     const { data, error } = await new Resend(apiKey).emails.send({
       from, to: p.to, subject: p.subject, html: p.html, text: p.text,
       ...(replyTo ? { replyTo } : {}),
+      ...(p.headers ? { headers: p.headers } : {}),
       ...(p.attachmentUrl ? { attachments: [{ path: p.attachmentUrl, filename: filename! }] } : {}),
     })
     if (error || !data) return { ok: false, error: explainResendError(error?.message ?? 'Send failed', from) }
@@ -208,7 +222,8 @@ export async function processLeadMagnet(db: PrismaClient, req: LeadMagnetRequest
     if (!rule.pdfUrl) return fallBack(`no PDF uploaded for ${rule.name}`)
 
     // The button links to the tracked redirect; the attachment stays the PDF itself.
-    const { subject, html, text, vars } = composeLeadMagnetEmail({ brand: req.brand, template, rule: { ...rule, pdfUrl: leadMagnetPdfLink(sendId) }, guest: { firstName: req.firstName, fullName: req.fullName } })
+    const replyEmail = await erpReplyAddress(req.tenantId, template.replyTo)
+    const { subject, html, text, vars } = composeLeadMagnetEmail({ brand: req.brand, template, rule: { ...rule, pdfUrl: leadMagnetPdfLink(sendId) }, guest: { firstName: req.firstName, fullName: req.fullName }, replyEmail })
     // Own open pixel + tracked links (src/lib/lead-magnet-tracking.ts); the text part stays plain.
     const trackedHtml = addEmailTracking(html, sendId, [leadMagnetPdfLink(sendId)])
     const result = await sendBrandEmail(req.tenantId, {

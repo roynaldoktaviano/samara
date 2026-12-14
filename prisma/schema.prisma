@@ -280,62 +280,62 @@ enum TodoStatus {
 // Personal task board behind the "My Works" menu (List / Kanban / Timeline views) — every
 // task belongs to exactly one login account and is only ever visible to that account.
 model Todo {
-  id               String         @id @default(cuid())
-  userId           String
-  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title            String
-  notes            String?
+  id                  String         @id @default(cuid())
+  userId              String
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title               String
+  notes               String?
   // Free-text label shown as a coloured tag (e.g. "Dashboard", "Mobile App").
-  type             String?
+  type                String?
   // Estimation range — startDate..dueDate drives the Timeline bar; either can be empty.
-  startDate        DateTime?
-  dueDate          DateTime?
-  priority         TodoPriority   @default(MEDIUM)
-  status           TodoStatus     @default(TODO)
+  startDate           DateTime?
+  dueDate             DateTime?
+  priority            TodoPriority   @default(MEDIUM)
+  status              TodoStatus     @default(TODO)
   // Manual order within a status column (Kanban drag & drop), ascending.
-  sortOrder        Int            @default(0)
+  sortOrder           Int            @default(0)
   // Attached files, uploaded straight to R2 under my-works/<userId>/ —
   // [{ url, name, size, contentType, uploadedAt }]. See src/lib/todo.ts.
-  attachments      Json           @default("[]")
+  attachments         Json           @default("[]")
   // Checklist of sub tasks — [{ id, title, done }], in display order. See src/lib/todo.ts.
-  subtasks         Json           @default("[]")
+  subtasks            Json           @default("[]")
   // Users this task is assigned to (besides the owner). They see it under "Assigned to Me"
   // and may only update progress — see restrictToProgress in src/lib/todo.ts.
-  assigneeIds      String[]       @default([])
+  assigneeIds         String[]       @default([])
   // Union of every sub task's assigneeIds, kept in sync on save so "Assigned to Me" can
   // find tasks where someone is only on a sub task without scanning the JSON.
-  subAssigneeIds   String[]       @default([])
+  subAssigneeIds      String[]       @default([])
   // Legacy flag from before `status` existed — always kept equal to (status == DONE).
-  completed        Boolean        @default(false)
-  completedAt      DateTime?
+  completed           Boolean        @default(false)
+  completedAt         DateTime?
   // Repeating task: WEEKLY | MONTHLY | YEARLY, null = one-off. Only the newest task of a series
   // carries it — when recurrenceNextAt arrives a fresh copy is created on the same day of the
   // next week/month/year and the recurrence moves onto it. See spawnRecurringTodos in src/lib/todo.ts.
-  recurrence       String?
+  recurrence          String?
   // Date of occurrence #0 (the task's start, else due date) — later dates are computed from it
   // so a monthly task on the 31st doesn't drift to the 28th after February.
-  recurrenceAnchor DateTime?
-  recurrenceIndex  Int            @default(0)
-  recurrenceNextAt DateTime?
+  recurrenceAnchor    DateTime?
+  recurrenceIndex     Int            @default(0)
+  recurrenceNextAt    DateTime?
   // Set on the "follow up within 4h" task the deal maker gives a deal's owner (src/lib/deal-maker.ts).
   // Also set on tasks added from a Sales Pipeline deal ("Add task", src/components/leads/DealTasks.tsx).
-  dealId           String?
-  deal             Deal?          @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  dealId              String?
+  deal                Deal?          @relation(fields: [dealId], references: [id], onDelete: SetNull)
   // Exact due moment (date + time) — the reminder fires then (src/lib/task-reminder.ts). dueDate
   // stays the plain day the board views use; moving dueDate keeps dueAt's time of day.
-  dueAt            DateTime?
+  dueAt               DateTime?
   // When the due reminder went out (bell + push); cleared whenever dueAt moves.
-  reminderSentAt   DateTime?
+  reminderSentAt      DateTime?
   // Sales task fields, like Freshsales: Call / WhatsApp / Email / Meeting / Follow up, and how it went.
-  taskType         String?
-  outcome          String?
+  taskType            String?
+  outcome             String?
   // Imported from Freshsales (src/lib/freshsales-tasks.ts) — the Freshsales task id; null = made in the ERP.
-  freshsalesTaskId String?        @unique
+  freshsalesTaskId    String?        @unique
   // Freshsales updated_at at the last import — a later import only overwrites when it moved.
   freshsalesUpdatedAt DateTime?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  activities       TodoActivity[]
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  activities          TodoActivity[]
 
   @@index([userId, status])
   @@index([dealId])
@@ -550,6 +550,9 @@ model Lead {
   // Marketing email consent: SUBSCRIBED | UNSUBSCRIBED. A form lead never agreed to marketing mail
   // → UNSUBSCRIBED unless it ticked the updates/newsletter box (Roy, 9 Dec 2026). Null = not recorded
   // (older leads — left as they were). Campaign audiences skip UNSUBSCRIBED (src/lib/marketing.ts).
+  // The NewsletterSubscriber this person was BEFORE becoming a lead (newsletter / lead-magnet sign-up
+  // who answered our email — src/lib/subscriber-lead.ts). Shown as the "Subscriber" pill. Null = not one.
+  subscriberId      String?
   marketingStatus   String?
   marketingStatusAt DateTime?
 
@@ -578,6 +581,7 @@ model Lead {
   @@index([bookingId])
   @@index([freshsalesDealId])
   @@index([entrySource])
+  @@index([subscriberId])
   @@index([phoneE164])
 }
 
@@ -6401,13 +6405,56 @@ model LeadMagnetDestination {
   @@index([brand])
 }
 
+// Marketing › Subscriber Template (Roy, 14 Dec 2026): the welcome email a NEW newsletter subscriber
+// gets right after signing up on a brand site — one design + sender per brand, sent as the brand
+// (src/lib/subscriber-welcome.ts). Same fields as LeadMagnetTemplate.
+model SubscriberWelcomeTemplate {
+  id             String        @id @default(cuid())
+  brand          WhatsappBrand @unique
+  enabled        Boolean       @default(false)
+  subject        String
+  html           String
+  senderName     String?
+  senderTitle    String?
+  senderEmail    String?
+  senderPhone    String?
+  replyTo        String?
+  heroImageUrl   String?
+  websiteUrl     String?
+  instagramUrl   String?
+  whatsappUrl    String?
+  companyAddress String?
+  updatedById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+}
+
+// Every welcome email attempt (SENT / FAILED / SKIPPED). unsubscribeToken backs the email's
+// unsubscribe link (/unsubscribe?token=…, same page as campaigns).
+model SubscriberWelcomeSend {
+  id               String        @id @default(cuid())
+  subscriberId     String?
+  email            String
+  name             String?
+  brand            WhatsappBrand
+  status           String
+  error            String?
+  resendId         String?
+  sentAt           DateTime?
+  unsubscribeToken String        @unique @default(cuid())
+  createdAt        DateTime      @default(now())
+
+  @@index([email])
+  @@index([createdAt])
+}
+
 // Every lead-magnet auto email (sent / failed / skipped). Lead magnets are subscribers, not leads
 // (Roy, 9 Dec 2026) — leadId / customerId / ownerId / dealId stay empty on new rows.
 model LeadMagnetSend {
-  id                String        @id @default(cuid())
+  id                String            @id @default(cuid())
   subscriberId      String?
   leadId            String?
-  lead              Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  lead              Lead?             @relation(fields: [leadId], references: [id], onDelete: SetNull)
   customerId        String?
   email             String
   name              String?
@@ -6429,14 +6476,14 @@ model LeadMagnetSend {
   // /api/public/lead-magnet/pdf/<id>, which counts the download and redirects here
   pdfUrl            String?
   openedAt          DateTime?
-  openCount         Int           @default(0)
+  openCount         Int               @default(0)
   downloadedAt      DateTime?
   lastDownloadedAt  DateTime?
-  downloadCount     Int           @default(0)
+  downloadCount     Int               @default(0)
   // Links in the email go through /api/public/lead-magnet/click/<id> (not the View Document
   // button — that's downloadedAt); each click is a LeadMagnetClick
   clickedAt         DateTime?
-  clickCount        Int           @default(0)
+  clickCount        Int               @default(0)
   lastClickUrl      String?
   clicks            LeadMagnetClick[]
   // This request's own attribution from the form (UTMs, first touch, click ids, landing,
@@ -6445,7 +6492,7 @@ model LeadMagnetSend {
   // The raw form payload of this request — becomes the lead's Inquiry (same columns as an
   // enquiry form) if the guest later turns into a lead (src/lib/lead-magnet-lead.ts)
   rawPayload        Json?
-  createdAt         DateTime      @default(now())
+  createdAt         DateTime          @default(now())
 
   @@index([email])
   @@index([resendId])

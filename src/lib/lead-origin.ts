@@ -59,6 +59,8 @@ export const INQUIRY_FORM_LABEL: Record<string, string> = {
   CF7: 'Website Form',
   // A lead-magnet PDF request of someone who later became a lead (src/lib/lead-magnet-lead.ts)
   LEAD_MAGNET: 'Lead Magnet',
+  // Their newsletter sign-up, when a subscriber later became a lead (src/lib/lead-magnet-lead.ts)
+  NEWSLETTER: 'Newsletter Sign-up',
   META_LEAD_AD: 'Meta Instant Form',
   WHATSAPP: 'WhatsApp button',
   WHATSAPP_AD: 'Click-to-WhatsApp',

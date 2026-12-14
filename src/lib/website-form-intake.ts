@@ -16,6 +16,7 @@ import { claimVisitorPageViews } from '@/lib/page-view-attribution'
 import { formKindOf, marketingConsentOf, type FormKind } from '@/lib/lead-tags'
 import { parseSubscriberBrand, upsertSubscriber } from '@/lib/subscribers'
 import { processLeadMagnet } from '@/lib/lead-magnet'
+import { processSubscriberWelcome } from '@/lib/subscriber-welcome'
 import { formAttribution } from '@/lib/form-attribution'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 
@@ -380,7 +381,7 @@ export async function ingestWebsiteForm(
   // Asked for a lead-magnet PDF before with this email → that request (and its ad attribution)
   // joins the lead. Dynamic import: lead-magnet-lead reads this file's formTouchColumns.
   if (ownerType === 'lead') {
-    void import('@/lib/lead-magnet-lead').then(m => m.attachLeadMagnetToLead(db, ownerId))
+    void import('@/lib/lead-magnet-lead').then(m => m.attachSubscriberHistoryToLead(db, ownerId))
       .catch(e => console.error('[form intake] lead magnet link', e))
   }
   // Both at once: the deal maker's rows are committed, so its pushes (+ realtime ping) and the
@@ -446,6 +447,13 @@ async function ingestSubscriber(
     rawPayload: formPayloadToJsonSafe(data),
   })
   emitTenantEvent(tenant.id, 'leads')
+  // A brand-new newsletter subscriber → the brand's welcome email (Marketing › Subscriber Template),
+  // in the background like the PDF email. Repeat sign-ups don't get it again.
+  if (kind === 'NEWSLETTER' && res?.created) {
+    void processSubscriberWelcome(db, {
+      tenantId: tenant.id, subscriberId: res.id, email: p.email, firstName: p.firstName || null, fullName: p.name || null, brand: waBrand,
+    })
+  }
   if (kind === 'LEAD_MAGNET') {
     // In the background: the website shouldn't wait on the mail server (long-running pm2 server).
     void processLeadMagnet(db, {

@@ -131,6 +131,7 @@ import AudiencesPage from '@/components/marketing/audiences/AudiencesPage'
 import SubscribersPage from '@/components/marketing/subscribers/SubscribersPage'
 import LeadMagnetPage from '@/components/marketing/lead-magnet/LeadMagnetPage'
 import LeadMagnetTemplatePage from '@/components/marketing/lead-magnet/LeadMagnetTemplatePage'
+import SubscriberTemplatePage from '@/components/marketing/subscribers/SubscriberTemplatePage'
 import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
@@ -1157,6 +1158,7 @@ export default function Home() {
       case 'marketing-subscribers': return <SubscribersPage />
       case 'marketing-lead-magnet': return <LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />
       case 'marketing-lead-magnet-template': return <LeadMagnetTemplatePage />
+      case 'marketing-subscriber-template': return <SubscriberTemplatePage />
       case 'marketing-content-studio': return <ContentStudioPage />
       case 'marketing-templates': return <TemplatesPage />
       case 'marketing-fonts': return <EmailFontsPage />

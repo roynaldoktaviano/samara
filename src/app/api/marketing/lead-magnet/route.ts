@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getDb } from '@/lib/get-db'
 import { marketingSession } from '@/lib/marketing-auth'
 import { tenantBrands } from '@/lib/whatsapp-brands'
+import { erpReplyAddress } from '@/lib/lead-magnet'
 import { DEFAULT_LEAD_MAGNET_HTML, DEFAULT_LEAD_MAGNET_SENDER, DEFAULT_LEAD_MAGNET_SUBJECT } from '@/lib/lead-magnet-template'
 
 // Marketing › Lead Magnet: one email design per brand + its destinations (page → PDF).
@@ -11,6 +12,9 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const db = await getDb(session)
   const brands = tenantBrands((session.user as { tenantSlug?: string }).tenantSlug)
+  const tenantId = (session.user as { tenantId?: string }).tenantId
+  // {{reply_email}} in the preview: where replies land in Chat › Email (src/lib/lead-magnet.ts)
+  const replyAddress = tenantId ? await erpReplyAddress(tenantId, null) : null
   const [templates, destinations, sent, stats] = await Promise.all([
     db.leadMagnetTemplate.findMany(),
     db.leadMagnetDestination.findMany({ orderBy: [{ brand: 'asc' }, { name: 'asc' }] }),
@@ -25,6 +29,7 @@ export async function GET() {
   ])
   return NextResponse.json({
     brands,
+    replyAddress,
     templates: brands.map(brand => {
       const t = templates.find(x => x.brand === brand)
       return t ?? {

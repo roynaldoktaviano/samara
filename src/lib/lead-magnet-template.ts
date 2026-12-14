@@ -13,6 +13,7 @@ export const LEAD_MAGNET_VARIABLES: { key: string; label: string }[] = [
   { key: 'sender_name', label: 'Brand sender name (e.g. The Otium Team)' },
   { key: 'sender_title', label: 'Brand sender title' },
   { key: 'sender_email', label: 'Brand sender email (else its Reply-To)' },
+  { key: 'reply_email', label: 'Reply address that lands in Chat › Email — use it in every mailto: link' },
   { key: 'sender_phone', label: 'Brand sender phone as typed' },
   { key: 'sender_whatsapp', label: 'Brand sender phone, digits only (for wa.me/…)' },
   { key: 'brand_name', label: 'Brand name, e.g. Otium' },
@@ -74,6 +75,7 @@ export function sampleLeadMagnetVars(brandName: string): LeadMagnetVars {
     guest_name: 'Sarah', guest_full_name: 'Sarah Johnson', destination: 'Komodo',
     pdf_title: 'Komodo Charter Proposal 2026', pdf_size: '2.4 MB', pdf_pages: '12 pages', pdf_link: 'https://example.com/proposal.pdf',
     hero_image: 'https://placehold.co/1200x700/13263D/B08D57?text=Hero+Image', sender_name: `The ${brandName} Team`, sender_title: 'Charter Team',
+    reply_email: 'inquiry@reply.example.com',
     sender_email: 'charter@example.com', sender_phone: '+62 812 0000 0000', sender_whatsapp: '6281200000000',
     brand_name: brandName, brand_name_caps: brandName.toUpperCase(), brand_website: 'https://example.com', brand_instagram: 'https://instagram.com/',
     brand_whatsapp: 'https://wa.me/', company_address: 'Bali, Indonesia',
@@ -231,7 +233,7 @@ export const DEFAULT_LEAD_MAGNET_HTML = `<!DOCTYPE html>
         <div class="serif" style="font-family:'Cormorant Garamond', Georgia, serif; font-size:26px; color:#0B1A2C; font-style:italic; font-weight:300;">{{sender_name}}</div>
         <div class="sans" style="font-family:'Montserrat', Arial, sans-serif; font-size:9px; letter-spacing:3px; color:#B08D57; text-transform:uppercase; padding-top:6px;">{{sender_title}}</div>
         <div class="sans" style="font-family:'Montserrat', Arial, sans-serif; font-size:11px; line-height:20px; color:#6A6A6A; padding-top:14px; font-weight:300;">
-          <a href="mailto:{{sender_email}}" style="color:#4A4A4A; text-decoration:none;">{{sender_email}}</a><br>
+          <a href="mailto:{{reply_email}}" style="color:#4A4A4A; text-decoration:none;">{{sender_email}}</a><br>
           <a href="https://wa.me/{{sender_whatsapp}}" style="color:#4A4A4A; text-decoration:none;">{{sender_phone}}</a>
         </div>
       </td>

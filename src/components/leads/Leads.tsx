@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Tag, UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal, UserRound, MapPin, CalendarDays, Users, Star, Wallet, Clock, LayoutGrid, Inbox, Route, FileDown } from 'lucide-react'
+import { Tag, UserPlus, Plus, Edit, MessageCircle, Send, Search, Mail, Phone, ChevronRight, ChevronLeft, Trash2, X, Globe, RotateCw, Download, ArrowUp, ArrowDown, Target, AlertTriangle, Loader2, Ship, AtSign, Instagram, Facebook, MessagesSquare, HelpCircle, Briefcase, MoreHorizontal, UserRound, MapPin, CalendarDays, Users, Star, Wallet, Clock, LayoutGrid, Inbox, Route, FileDown, MailCheck } from 'lucide-react'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
@@ -75,6 +75,10 @@ interface Lead {
   entrySource?: LeadEntrySource | null
   // Website enquiry-form lead (src/lib/lead-tags.ts)
   leadTag?: LeadTag | null
+  // PDF requests linked to this lead (list API) — the "Lead Magnet" pill
+  leadMagnetSends?: { destinationName: string | null }[]
+  // Was on the subscriber list before becoming a lead (list API) — the "Subscriber" pill
+  subscriber?: { source: string; subscribedAt: string } | null
   // Detail only (GET /api/leads/[id]): deal name (src/lib/deal-name.ts) + the guest it became.
   dealName?: string
   guestId?: string | null
@@ -88,6 +92,30 @@ const LEAD_TAG_CLASS: Record<LeadTag, string> = {
 function LeadTagPill({ tag }: { tag?: LeadTag | null }) {
   if (!tag || !LEAD_TAG_CLASS[tag]) return null
   return <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${LEAD_TAG_CLASS[tag]}`}>{LEAD_TAG_LABEL[tag]}</span>
+}
+
+// Was a subscriber (newsletter / lead-magnet sign-up) before becoming a lead
+function SubscriberPill({ subscriber }: { subscriber?: { source: string; subscribedAt: string } | null }) {
+  if (!subscriber) return null
+  const via = subscriber.source === 'LEAD_MAGNET' ? 'lead-magnet form' : subscriber.source === 'NEWSLETTER' ? 'newsletter form' : subscriber.source.toLowerCase()
+  return (
+    <span title={`Subscriber since ${formatDate(subscriber.subscribedAt)} (${via}) — became a lead later`}
+      className="inline-flex items-center gap-0.5 rounded-full bg-teal-100 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+      <MailCheck className="size-2.5" /> Subscriber
+    </span>
+  )
+}
+
+// Asked for a lead-magnet PDF before becoming a lead (the PDFs on hover)
+function LeadMagnetPill({ sends }: { sends?: { destinationName: string | null }[] }) {
+  if (!sends?.length) return null
+  const names = [...new Set(sends.map(s => s.destinationName).filter(Boolean))]
+  return (
+    <span title={`Lead magnet PDF${names.length ? `: ${names.join(', ')}` : ''}`}
+      className="inline-flex items-center gap-0.5 rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+      <FileDown className="size-2.5" /> Lead Magnet
+    </span>
+  )
 }
 
 // Entry source shown as one small coloured icon in front of the contact details (label on hover).
@@ -921,7 +949,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-semibold text-[15px] leading-snug truncate">{l.name} <LeadTagPill tag={l.leadTag} /></p>
+                        <p className="font-semibold text-[15px] leading-snug truncate">{l.name} <LeadTagPill tag={l.leadTag} /> <SubscriberPill subscriber={l.subscriber} /> <LeadMagnetPill sends={l.leadMagnetSends} /></p>
                         <Badge className={`${LEAD_STAGE_COLOR[l.stage]} border-transparent shrink-0 text-[10px]`}>{LEAD_STAGE_LABEL[l.stage]}</Badge>
                       </div>
                       <div className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
@@ -1066,7 +1094,13 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                         </div>
                         <div className="min-w-0">
                           <p className="font-medium text-sm">{l.name}</p>
-                          <LeadTagPill tag={l.leadTag} />
+                          {(l.leadTag || l.subscriber || !!l.leadMagnetSends?.length) && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <LeadTagPill tag={l.leadTag} />
+                              <SubscriberPill subscriber={l.subscriber} />
+                              <LeadMagnetPill sends={l.leadMagnetSends} />
+                            </div>
+                          )}
                         </div>
                       </div>
                     </TableCell>
@@ -1281,6 +1315,10 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                         {detail.entrySource && (
                           <Badge variant="outline" className="font-normal text-muted-foreground">via {LEAD_ENTRY_SOURCE_LABEL[detail.entrySource]}</Badge>
                         )}
+                        <SubscriberPill subscriber={detail.subscriber} />
+                        {/* From the list row, else from its LEAD_MAGNET inquiries (deep link) */}
+                        <LeadMagnetPill sends={detail.leadMagnetSends?.length ? detail.leadMagnetSends
+                          : inquiries?.filter(i => i.source === 'LEAD_MAGNET').map(i => ({ destinationName: i.tripType?.replace(/^Lead magnet – /, '') ?? null }))} />
                       </div>
                     </div>
                   </div>
@@ -1559,7 +1597,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                               {inq.tripType ? ` · ${inq.tripType}` : ''}
                             </p>
                           )}
-                          {inq.source === 'LEAD_MAGNET' && inq.tripType && !(inq.checkInDate || inq.checkOutDate) && (
+                          {(inq.source === 'LEAD_MAGNET' || inq.source === 'NEWSLETTER') && inq.tripType && !(inq.checkInDate || inq.checkOutDate) && (
                             <p className="text-xs text-muted-foreground">{inq.tripType}</p>
                           )}
                           {inq.message && <p className="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{inq.message}</p>}

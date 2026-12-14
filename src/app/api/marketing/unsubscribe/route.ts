@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { resolveTenantByLookup } from '@/lib/resolve-tenant'
 import { markEmailUnsubscribed } from '@/lib/subscribers'
+import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 
 // Public, unauthenticated — reached from a link in a sent email, so there's no
 // staff session and no tenant context. Same lookup-by-token pattern as guest-form.
-// The token can belong to either a one-off EmailCampaign send or a recurring
-// Automation send — both feed the same unsubscribeToken-keyed lookup here.
+// The token can belong to a one-off EmailCampaign send, a recurring Automation send or a
+// subscriber welcome email — all feed the same unsubscribeToken-keyed lookup here.
 
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')
@@ -32,6 +33,25 @@ export async function GET(req: NextRequest) {
       alreadyUnsubscribed: automationMatch.record.status === 'SKIPPED_UNSUBSCRIBED',
       campaignName: automationMatch.record.automation.name,
       fromName: automationMatch.record.automation.fromName ?? automationMatch.record.automation.fromEmail,
+    })
+  }
+
+  // The welcome email a new subscriber got (src/lib/subscriber-welcome.ts)
+  const welcomeMatch = await resolveTenantByLookup(client =>
+    client.subscriberWelcomeSend.findUnique({ where: { unsubscribeToken: token } })
+  )
+  if (welcomeMatch) {
+    const { db: tenantDb, record } = welcomeMatch
+    const [unsub, template] = await Promise.all([
+      tenantDb.emailUnsubscribe.findUnique({ where: { email: record.email }, select: { id: true } }),
+      tenantDb.subscriberWelcomeTemplate.findUnique({ where: { brand: record.brand }, select: { senderName: true } }),
+    ])
+    const brandName = WHATSAPP_BRAND_LABELS[record.brand]
+    return NextResponse.json({
+      email: record.email,
+      alreadyUnsubscribed: !!unsub,
+      campaignName: `${brandName} welcome email`,
+      fromName: template?.senderName || `The ${brandName} Team`,
     })
   }
 
@@ -67,6 +87,20 @@ export async function POST(req: NextRequest) {
   if (automationMatch) {
     const { db: tenantDb, record } = automationMatch
     await tenantDb.automationEnrollment.update({ where: { id: record.id }, data: { status: 'SKIPPED_UNSUBSCRIBED' } })
+    await tenantDb.emailUnsubscribe.upsert({
+      where: { email: record.email },
+      update: {},
+      create: { email: record.email },
+    })
+    await markEmailUnsubscribed(tenantDb, record.email).catch(() => {})
+    return NextResponse.json({ ok: true, email: record.email })
+  }
+
+  const welcomeMatch = await resolveTenantByLookup(client =>
+    client.subscriberWelcomeSend.findUnique({ where: { unsubscribeToken: token } })
+  )
+  if (welcomeMatch) {
+    const { db: tenantDb, record } = welcomeMatch
     await tenantDb.emailUnsubscribe.upsert({
       where: { email: record.email },
       update: {},

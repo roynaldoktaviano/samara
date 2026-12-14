@@ -75,7 +75,7 @@ async function uploadFile(file: File): Promise<string> {
   return data.publicUrl as string
 }
 
-function UploadField({ label, value, onChange, accept, hint }: { label: string; value: string; onChange: (v: string) => void; accept: string; hint?: string }) {
+export function UploadField({ label, value, onChange, accept, hint }: { label: string; value: string; onChange: (v: string) => void; accept: string; hint?: string }) {
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const handle = async (files: File[]) => {
@@ -115,11 +115,12 @@ export default function LeadMagnetTemplatePage() {
   const [formsOpen, setFormsOpen] = useState(false)
 
   const confirm = useConfirm()
-  type LoadData = { brands: WhatsappBrand[]; templates: Template[]; destinations: Destination[]; defaultHtml: string }
+  type LoadData = { brands: WhatsappBrand[]; templates: Template[]; destinations: Destination[]; defaultHtml: string; replyAddress?: string | null }
+  const [replyAddress, setReplyAddress] = useState<string | null>(null)
   const apply = useCallback((d: LoadData | null) => {
     if (!d) toast.error('Failed to load')
     else {
-      setBrands(d.brands); setTemplates(d.templates); setDestinations(d.destinations); setDefaultHtml(d.defaultHtml)
+      setBrands(d.brands); setTemplates(d.templates); setDestinations(d.destinations); setDefaultHtml(d.defaultHtml); setReplyAddress(d.replyAddress ?? null)
       setBrand(b => b ?? d.brands[0] ?? null)
     }
     setLoading(false)
@@ -147,6 +148,7 @@ export default function LeadMagnetTemplatePage() {
       brand_website: draft.websiteUrl || vars.brand_website, brand_instagram: draft.instagramUrl || vars.brand_instagram,
       brand_whatsapp: draft.whatsappUrl || vars.brand_whatsapp, company_address: draft.companyAddress || vars.company_address,
       sender_name: draft.senderName || vars.sender_name, sender_title: draft.senderTitle ?? '', sender_email: draft.senderEmail || draft.replyTo || vars.sender_email,
+      reply_email: draft.replyTo || replyAddress || vars.reply_email,
       sender_phone: draft.senderPhone || '', sender_whatsapp: (draft.senderPhone || '').replace(/\D/g, ''),
       hero_image: previewDest?.heroImageUrl || draft.heroImageUrl || vars.hero_image,
     })
@@ -271,7 +273,7 @@ export default function LeadMagnetTemplatePage() {
                       </button>
                     ))}
                   </div>
-                  <p className="mt-2 text-muted-foreground">Sender variables come from the Sender box above. The PDF is attached and linked.</p>
+                  <p className="mt-2 text-muted-foreground">Sender variables come from the Sender box above. The PDF is attached and linked. Point every <code>mailto:</code> link at <code>{'{{reply_email}}'}</code> — a plain mailbox like inquiry@… never reaches Chat › Email.</p>
                 </details>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
