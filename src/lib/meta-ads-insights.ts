@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { getTenantSecret, type TenantSecretKey } from '@/lib/tenant-secrets'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { usdRate } from '@/lib/deal-classify'
+import { attributedEnquiries, emptyFunnel, funnelBy } from '@/lib/meta-ads-attribution'
 
 // Meta Ads → ERP, read-only: per-ad daily delivery + video stats (Insights API) into MetaAdDailyStat,
 // shown on a campaign's Meta Ads channel (Marketing › Campaigns). Nothing is ever written to Meta.
@@ -62,6 +63,8 @@ type Json = Record<string, unknown>
 
 /** Meta's transient codes: 1 unknown / 2 service unavailable (also "intermittent error"). */
 const TRANSIENT = new Set([1, 2])
+/** Meta's throttling codes (app / user / ad account level). */
+const RATE_LIMIT = new Set([4, 17, 32, 613, 80000, 80003, 80004, 80014])
 
 async function graphGet(url: string, token: string): Promise<Json> {
   const u = new URL(url)
@@ -73,6 +76,9 @@ async function graphGet(url: string, token: string): Promise<Json> {
     if (res.ok && !err) return body
     const transient = res.status >= 500 || err?.is_transient || (err?.code != null && TRANSIENT.has(err.code))
     if (transient && attempt < 3) { await new Promise(r => setTimeout(r, 3000 * attempt)); continue }
+    // Rate limited ("too many calls from this ad account"): back off for real — seen when reading the
+    // structure of all 179 Samara campaigns in one go (14 Dec 2026)
+    if (err?.code != null && RATE_LIMIT.has(err.code) && attempt < 3) { await new Promise(r => setTimeout(r, 30_000 * attempt)); continue }
     throw new MetaAdsError(`Meta: ${err?.error_user_msg || err?.message || `HTTP ${res.status}`}`, err?.code)
   }
 }
@@ -91,7 +97,7 @@ async function graphList(url: string, token: string, maxPages = 200): Promise<Js
 
 const BASE_FIELDS = [
   'account_id', 'account_currency', 'campaign_id', 'campaign_name', 'adset_id', 'adset_name', 'ad_id', 'ad_name',
-  'impressions', 'spend',
+  'impressions', 'spend', 'clicks', 'inline_link_clicks', 'actions',
 ]
 const INSIGHT_FIELDS = [
   ...BASE_FIELDS,
@@ -106,6 +112,16 @@ function actionSum(v: unknown): number {
   return v.reduce((s, a) => s + (Number((a as { value?: unknown }).value) || 0), 0)
 }
 const n = (v: unknown) => Number(v) || 0
+
+/** Meta's actions list → {action_type: count} */
+function actionMap(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (Array.isArray(v)) for (const a of v as { action_type?: string; value?: unknown }[]) if (a.action_type) out[a.action_type] = (out[a.action_type] ?? 0) + (Number(a.value) || 0)
+  return out
+}
+/** First action type present (Meta reports some results under several names — never added up). */
+const pick = (m: Record<string, number>, ...types: string[]) => Math.round(types.map(t => m[t]).find(v => v != null) ?? 0)
+
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 
 function toRow(r: Json) {
@@ -129,6 +145,32 @@ function toRow(r: Json) {
     p95: Math.round(actionSum(r.video_p95_watched_actions)),
     p100: Math.round(actionSum(r.video_p100_watched_actions)),
     avgWatchSec: actionSum(r.video_avg_time_watched_actions),
+    ...resultsOf(r),
+  }
+}
+
+/** The result columns of an already-parsed row. */
+function pickResults(r: StatRow) {
+  const { clicks, linkClicks, landingPageViews, leads, registrations, messagingStarted, postEngagement, reactions, comments, saves, shares, actions } = r
+  return { clicks, linkClicks, landingPageViews, leads, registrations, messagingStarted, postEngagement, reactions, comments, saves, shares, actions }
+}
+
+function resultsOf(r: Json) {
+  const m = actionMap(r.actions)
+  return {
+    clicks: Math.round(n(r.clicks)),
+    linkClicks: Math.round(n(r.inline_link_clicks)) || pick(m, 'link_click'),
+    landingPageViews: pick(m, 'landing_page_view', 'omni_landing_page_view'),
+    // 'lead' = Meta's own total (website pixel leads + instant-form leads); the others only when it's missing
+    leads: pick(m, 'lead') || pick(m, 'offsite_conversion.fb_pixel_lead') + pick(m, 'onsite_conversion.lead_grouped'),
+    registrations: pick(m, 'complete_registration', 'omni_complete_registration', 'offsite_conversion.fb_pixel_complete_registration'),
+    messagingStarted: pick(m, 'onsite_conversion.messaging_conversation_started_7d'),
+    postEngagement: pick(m, 'post_engagement'),
+    reactions: pick(m, 'post_reaction'),
+    comments: pick(m, 'comment'),
+    saves: pick(m, 'onsite_conversion.post_save'),
+    shares: pick(m, 'post'),
+    actions: Object.keys(m).length ? m : undefined,
   }
 }
 
@@ -153,27 +195,87 @@ async function saveRows(db: PrismaClient, rows: StatRow[]) {
   }
 }
 
-/** Creative (video id + thumbnail) of every ad of these campaigns — best effort, never fails a sync.
- *  Per campaign through its /ads edge (Meta dropped the ?ids= batch lookup in v26). */
-async function refreshAds(db: PrismaClient, token: string, campaigns: { campaignId: string; accountId: string }[]) {
+const AD_FIELDS = [
+  'id', 'name', 'adset_id', 'status', 'effective_status', 'created_time', 'preview_shareable_link',
+  'creative.thumbnail_width(480).thumbnail_height(480){id,title,body,call_to_action_type,object_type,thumbnail_url,image_url,video_id,instagram_permalink_url,effective_object_story_id,link_url,object_story_spec,asset_feed_spec}',
+].join(',')
+const ADSET_FIELDS = 'id,name,status,effective_status,optimization_goal,billing_event,destination_type,daily_budget,lifetime_budget,start_time,end_time,targeting{age_min,age_max,genders,geo_locations{countries,regions{name},cities{name}},flexible_spec,custom_audiences{name},excluded_custom_audiences{name},publisher_platforms}'
+
+const dateOrNull = (v: unknown) => (typeof v === 'string' && v ? new Date(v) : null)
+const numOrNull = (v: unknown) => (v == null || v === '' ? null : Number(v))
+
+/** The copy / CTA / link / media of an ad's creative — from whichever spec Meta filled. */
+function creativeOf(c: Json) {
+  type Cta = { type?: string; value?: { link?: string } }
+  const spec = (c.object_story_spec ?? {}) as {
+    link_data?: { link?: string; message?: string; name?: string; picture?: string; call_to_action?: Cta }
+    video_data?: { video_id?: string; image_url?: string; title?: string; message?: string; call_to_action?: Cta }
+  }
+  const feed = (c.asset_feed_spec ?? {}) as { bodies?: { text?: string }[]; titles?: { text?: string }[]; link_urls?: { website_url?: string }[]; call_to_action_types?: string[]; videos?: { video_id?: string; thumbnail_url?: string }[] }
+  const ld = spec.link_data, vd = spec.video_data
+  return {
+    creativeId: (c.id as string) ?? null,
+    objectType: (c.object_type as string) ?? null,
+    title: (c.title as string) || vd?.title || ld?.name || feed.titles?.[0]?.text || null,
+    body: (c.body as string) || vd?.message || ld?.message || feed.bodies?.[0]?.text || null,
+    callToAction: (c.call_to_action_type as string) || vd?.call_to_action?.type || ld?.call_to_action?.type || feed.call_to_action_types?.[0] || null,
+    linkUrl: (c.link_url as string) || vd?.call_to_action?.value?.link || ld?.call_to_action?.value?.link || ld?.link || feed.link_urls?.[0]?.website_url || null,
+    videoId: (c.video_id as string) || vd?.video_id || feed.videos?.[0]?.video_id || null,
+    thumbnailUrl: (c.thumbnail_url as string) || vd?.image_url || ld?.picture || (c.image_url as string) || feed.videos?.[0]?.thumbnail_url || null,
+    instagramUrl: (c.instagram_permalink_url as string) ?? null,
+    postId: (c.effective_object_story_id as string) ?? null,
+  }
+}
+
+/**
+ * Ad sets + ads (with their creative) of these campaigns → MetaAdSet / MetaAd — the campaign tree.
+ * Best effort per campaign: a failure is logged and never fails the stats sync.
+ */
+async function syncStructure(db: PrismaClient, token: string, campaigns: { campaignId: string; accountId: string }[]) {
   for (const { campaignId, accountId } of campaigns) {
     try {
+      const us = new URL(graph(`${campaignId}/adsets`))
+      us.searchParams.set('fields', ADSET_FIELDS)
+      us.searchParams.set('limit', '100')
+      for (const a of await graphList(us.toString(), token, 20)) {
+        const id = String(a.id)
+        const data = {
+          campaignId, accountId, name: String(a.name ?? id),
+          status: (a.status as string) ?? null, effectiveStatus: (a.effective_status as string) ?? null,
+          optimizationGoal: (a.optimization_goal as string) ?? null, billingEvent: (a.billing_event as string) ?? null,
+          destinationType: (a.destination_type as string) ?? null,
+          dailyBudget: numOrNull(a.daily_budget), lifetimeBudget: numOrNull(a.lifetime_budget),
+          startTime: dateOrNull(a.start_time), endTime: dateOrNull(a.end_time),
+          targeting: (a.targeting as object) ?? undefined,
+        }
+        await db.metaAdSet.upsert({ where: { id }, create: { id, ...data }, update: data })
+      }
+    } catch (err) {
+      console.error('[meta-ads] ad set lookup failed for campaign', campaignId, err instanceof Error ? err.message : err)
+    }
+    try {
       const u = new URL(graph(`${campaignId}/ads`))
-      u.searchParams.set('fields', 'id,name,creative{video_id,thumbnail_url,image_url,object_story_spec{video_data{video_id,image_url}}}')
+      u.searchParams.set('fields', AD_FIELDS)
       u.searchParams.set('limit', '100')
       for (const ad of await graphList(u.toString(), token, 20)) {
-        const creative = (ad.creative ?? {}) as Json
-        const spec = (creative.object_story_spec ?? {}) as { video_data?: { video_id?: string; image_url?: string } }
-        const videoId = (creative.video_id as string) || spec.video_data?.video_id || null
-        const thumbnailUrl = (creative.thumbnail_url as string) || spec.video_data?.image_url || (creative.image_url as string) || null
         const adId = String(ad.id)
-        const data = { accountId, campaignId, name: (ad.name as string) ?? null, videoId, thumbnailUrl }
+        const data = {
+          accountId, campaignId, adsetId: (ad.adset_id as string) ?? null, name: (ad.name as string) ?? null,
+          status: (ad.status as string) ?? null, effectiveStatus: (ad.effective_status as string) ?? null,
+          createdTime: dateOrNull(ad.created_time), previewUrl: (ad.preview_shareable_link as string) ?? null,
+          ...creativeOf((ad.creative ?? {}) as Json),
+        }
         await db.metaAd.upsert({ where: { adId }, create: { adId, ...data }, update: data })
       }
     } catch (err) {
-      console.error('[meta-ads] creative lookup failed for campaign', campaignId, err instanceof Error ? err.message : err)
+      console.error('[meta-ads] ad lookup failed for campaign', campaignId, err instanceof Error ? err.message : err)
     }
   }
+}
+
+/** Re-read one campaign's ad sets / ads / creatives (no stats). */
+export async function syncCampaignStructure(db: PrismaClient, token: string, campaignId: string, accountId: string) {
+  await syncStructure(db, token, [{ campaignId, accountId }])
 }
 
 /**
@@ -198,8 +300,22 @@ async function fetchCampaignRows(campaignId: string, token: string, range: Range
       await walk(ymd(new Date(Date.parse(mid) + DAY_MS)), until)
       return
     }
+    // One day still refused. Seen 14 Dec 2026: an instant-form campaign whose ad-level `actions` fail on
+    // some days while video + delivery go through — so drop `actions` first and try them per ad.
+    const NO_ACTIONS = INSIGHT_FIELDS.split(',').filter(f => f !== 'actions').join(',')
+    try {
+      const rows = await fetchInsights(campaignId, token, { since, until }, NO_ACTIONS)
+      for (const r of rows) {
+        try {
+          const one = await fetchInsights(r.adId, token, { since, until }, 'ad_id,clicks,inline_link_clicks,actions')
+          if (one[0]) Object.assign(r, { ...resultsOf({}), ...pickResults(one[0]) })
+        } catch { /* this ad's results stay 0 for the day */ }
+      }
+      out.rows.push(...rows)
+      return
+    } catch { /* fall through */ }
     out.videoFailed = true
-    try { out.rows.push(...await fetchInsights(campaignId, token, { since, until }, BASE_FIELDS.join(','))) }
+    try { out.rows.push(...await fetchInsights(campaignId, token, { since, until }, BASE_FIELDS.filter(f => f !== 'actions').join(','))) }
     catch { out.failedDays.push(since) }
   }
   await walk(concrete.since, concrete.until)
@@ -239,11 +355,14 @@ export async function syncAccount(db: PrismaClient, token: string, accountId: st
   let total = 0
   const videoFailed: string[] = []
   const failedDays: string[] = []
+  const deliveredIds: string[] = []
   for (let from = start; from <= until; from = new Date(from.getTime() + CHUNK_DAYS * DAY_MS)) {
     const to = new Date(Math.min(until.getTime(), from.getTime() + (CHUNK_DAYS - 1) * DAY_MS))
     const range = { since: ymd(from), until: ymd(to) }
     const rows: StatRow[] = []
-    for (const cid of await deliveredCampaignIds(accountId, token, range)) {
+    const ids = await deliveredCampaignIds(accountId, token, range)
+    deliveredIds.push(...ids.filter(i => !deliveredIds.includes(i)))
+    for (const cid of ids) {
       const r = await fetchCampaignRows(cid, token, range)
       rows.push(...r.rows)
       if (r.videoFailed) videoFailed.push(cid)
@@ -255,7 +374,8 @@ export async function syncAccount(db: PrismaClient, token: string, accountId: st
     await saveRows(db, rows)
     total += rows.length
   }
-  await refreshAds(db, token, await db.metaAdDailyStat.findMany({ where: { accountId }, distinct: ['campaignId'], select: { campaignId: true, accountId: true } }))
+  // Tree of every campaign that delivered in the window (paused ones keep their last-read structure)
+  await syncStructure(db, token, deliveredIds.map(campaignId => ({ campaignId, accountId })))
   return { rows: total, videoFailed: [...new Set(videoFailed)], failedDays }
 }
 
@@ -264,7 +384,8 @@ export async function syncCampaign(db: PrismaClient, token: string, campaignId: 
   const { rows } = await fetchCampaignRows(campaignId, token, 'maximum')
   await db.metaAdDailyStat.deleteMany({ where: { campaignId } })
   await saveRows(db, rows)
-  if (rows[0]) await refreshAds(db, token, [{ campaignId, accountId: rows[0].accountId }])
+  const accountId = rows[0]?.accountId ?? (await db.metaCampaign.findUnique({ where: { id: campaignId }, select: { accountId: true } }))?.accountId
+  if (accountId) await syncStructure(db, token, [{ campaignId, accountId }])
   return rows.length
 }
 
@@ -385,6 +506,17 @@ export async function syncMetaAdsTenant(db: PrismaClient, cfg: MetaAdsConfig) {
 export interface VideoTotals {
   impressions: number
   spend: number
+  clicks: number
+  linkClicks: number
+  landingPageViews: number
+  leads: number
+  registrations: number
+  messagingStarted: number
+  postEngagement: number
+  reactions: number
+  comments: number
+  saves: number
+  shares: number
   plays: number
   thruplays: number
   p25: number
@@ -396,9 +528,15 @@ export interface VideoTotals {
   watchSec: number
 }
 
-const emptyTotals = (): VideoTotals => ({ impressions: 0, spend: 0, plays: 0, thruplays: 0, p25: 0, p50: 0, p75: 0, p95: 0, p100: 0, watchSec: 0 })
+const RESULT_KEYS = ['clicks', 'linkClicks', 'landingPageViews', 'leads', 'registrations', 'messagingStarted', 'postEngagement', 'reactions', 'comments', 'saves', 'shares'] as const
+type ResultKey = typeof RESULT_KEYS[number]
 
-function add(t: VideoTotals, r: { impressions: number; spend: number; videoPlays: number; thruplays: number; p25: number; p50: number; p75: number; p95: number; p100: number; avgWatchSec: number }) {
+const emptyTotals = (): VideoTotals => ({
+  clicks: 0, linkClicks: 0, landingPageViews: 0, leads: 0, registrations: 0, messagingStarted: 0, postEngagement: 0, reactions: 0, comments: 0, saves: 0, shares: 0,
+  impressions: 0, spend: 0, plays: 0, thruplays: 0, p25: 0, p50: 0, p75: 0, p95: 0, p100: 0, watchSec: 0 })
+
+function add(t: VideoTotals, r: { impressions: number; spend: number; videoPlays: number; thruplays: number; p25: number; p50: number; p75: number; p95: number; p100: number; avgWatchSec: number } & Record<ResultKey, number>) {
+  for (const k of RESULT_KEYS) t[k] += r[k]
   t.impressions += r.impressions; t.spend += r.spend; t.plays += r.videoPlays; t.thruplays += r.thruplays
   t.p25 += r.p25; t.p50 += r.p50; t.p75 += r.p75; t.p95 += r.p95; t.p100 += r.p100
   t.watchSec += r.avgWatchSec * r.videoPlays
@@ -451,16 +589,21 @@ export function campaignNameTags(name: string): { brand: string | null; funnel: 
 /** Every stored Meta campaign + its totals over the range (Marketing › Meta Ads list). */
 export async function metaCampaignList(db: PrismaClient, range?: { since?: Date; until?: Date }) {
   const dateWhere = (range?.since || range?.until) ? { date: { ...(range.since && { gte: range.since }), ...(range.until && { lte: range.until }) } } : {}
-  const [campaigns, rows, ads, linked, lastRow] = await Promise.all([
+  const [campaigns, rows, ads, linked, lastRow, enquiries] = await Promise.all([
     db.metaCampaign.findMany({ orderBy: { createdTime: 'desc' } }),
     db.metaAdDailyStat.findMany({
       where: dateWhere,
-      select: { campaignId: true, impressions: true, spend: true, videoPlays: true, thruplays: true, p25: true, p50: true, p75: true, p95: true, p100: true, avgWatchSec: true, currency: true },
+      select: {
+        campaignId: true, impressions: true, spend: true, videoPlays: true, thruplays: true, p25: true, p50: true, p75: true, p95: true, p100: true, avgWatchSec: true, currency: true,
+        clicks: true, linkClicks: true, landingPageViews: true, leads: true, registrations: true, messagingStarted: true, postEngagement: true, reactions: true, comments: true, saves: true, shares: true,
+      },
     }),
     db.metaAd.groupBy({ by: ['campaignId'], _count: { _all: true, videoId: true } }),
     db.campaignChannel.findMany({ where: { type: 'META_ADS', externalCampaignId: { not: null } }, select: { externalCampaignId: true, campaign: { select: { id: true, name: true } } } }),
     db.metaAdDailyStat.findFirst({ orderBy: { syncedAt: 'desc' }, select: { syncedAt: true } }),
+    attributedEnquiries(db, { since: range?.since, until: range?.until }),
   ])
+  const funnels = funnelBy(enquiries, 'campaignId')
   const totals = new Map<string, VideoTotals>()
   let currency: string | null = null
   for (const r of rows) {
@@ -473,6 +616,7 @@ export async function metaCampaignList(db: PrismaClient, range?: { since?: Date;
   return {
     lastSyncedAt: lastRow?.syncedAt ?? null,
     currency,
+    usdPerUnit: await usdRate(db, currency ?? 'IDR'),
     campaigns: campaigns.map(c => ({
       id: c.id, name: c.name, status: c.status, effectiveStatus: c.effectiveStatus, objective: c.objective,
       createdTime: c.createdTime, startTime: c.startTime, stopTime: c.stopTime, dailyBudget: c.dailyBudget, lifetimeBudget: c.lifetimeBudget,
@@ -480,6 +624,7 @@ export async function metaCampaignList(db: PrismaClient, range?: { since?: Date;
       ads: adCount.get(c.id)?.ads ?? 0, videoAds: adCount.get(c.id)?.videoAds ?? 0,
       erpCampaign: erp.get(c.id) ?? null,
       totals: totals.get(c.id) ?? emptyTotals(),
+      erp: funnels.get(c.id) ?? emptyFunnel(),
     })),
   }
 }

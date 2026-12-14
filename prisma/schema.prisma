@@ -2254,6 +2254,21 @@ model MetaAdDailyStat {
   p95          Int      @default(0)
   p100         Int      @default(0)
   avgWatchSec  Float    @default(0)
+  // Results (Meta "actions"): all clicks, link clicks, landing page views, leads (pixel + Meta forms),
+  // complete registrations, messaging conversations started (7d), engagement. `actions` keeps Meta's
+  // whole action list of the day ({action_type: count}) for anything not given its own column.
+  clicks           Int   @default(0)
+  linkClicks       Int   @default(0)
+  landingPageViews Int   @default(0)
+  leads            Int   @default(0)
+  registrations    Int   @default(0)
+  messagingStarted Int   @default(0)
+  postEngagement   Int   @default(0)
+  reactions        Int   @default(0)
+  comments         Int   @default(0)
+  saves            Int   @default(0)
+  shares           Int   @default(0)
+  actions          Json?
   syncedAt     DateTime @default(now())
 
   @@unique([adId, date])
@@ -2281,18 +2296,54 @@ model MetaCampaign {
   @@index([accountId])
 }
 
-// Meta ad → its creative (video id + thumbnail), refreshed by the same sync. thumbnailUrl is Meta's
-// signed CDN link — it expires, hence refreshed on every sync.
-model MetaAd {
-  adId         String   @id
-  accountId    String
-  campaignId   String
-  name         String?
-  videoId      String?
-  thumbnailUrl String?
-  updatedAt    DateTime @updatedAt
+// Meta ad set (campaign → ad set → ad), refreshed by each sync of its campaign — the tree on
+// Marketing › Meta Ads › campaign page. targeting = Meta's targeting object (age, countries, interests…).
+model MetaAdSet {
+  id               String    @id
+  campaignId       String
+  accountId        String
+  name             String
+  status           String?
+  effectiveStatus  String?
+  optimizationGoal String?
+  billingEvent     String?
+  destinationType  String?
+  dailyBudget      Float?
+  lifetimeBudget   Float?
+  startTime        DateTime?
+  endTime          DateTime?
+  targeting        Json?
+  updatedAt        DateTime  @updatedAt
 
   @@index([campaignId])
+}
+
+// Meta ad → its creative (copy, CTA, link, video id, thumbnail), refreshed by the same sync.
+// thumbnailUrl is Meta's signed CDN link — it expires, hence refreshed on every sync.
+model MetaAd {
+  adId            String    @id
+  accountId       String
+  campaignId      String
+  adsetId         String?
+  name            String?
+  status          String?
+  effectiveStatus String?
+  createdTime     DateTime?
+  creativeId      String?
+  objectType      String? // VIDEO | PHOTO | SHARE | …
+  title           String?
+  body            String?
+  callToAction    String?
+  linkUrl         String?
+  videoId         String?
+  thumbnailUrl    String?
+  instagramUrl    String?
+  postId          String? // effective_object_story_id (page_post) → facebook.com/{id}
+  previewUrl      String? // preview_shareable_link
+  updatedAt       DateTime  @updatedAt
+
+  @@index([campaignId])
+  @@index([adsetId])
 }
 
 model CampaignComment {

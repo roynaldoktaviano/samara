@@ -1,32 +1,34 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, RefreshCw, Search, Film, Play, Eye, Clock, Wallet, ChevronDown, ChevronRight, Link2 } from 'lucide-react'
+import { Loader2, RefreshCw, Search, Film, Play, Eye, Clock, Wallet, ChevronDown, ChevronRight, Link2, MousePointerClick, FileText, UserPlus, MessageCircle, Inbox, MessagesSquare, Trophy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { formatDate, formatMoney } from '@/lib/format'
 import { PageHeader, KpiCard } from '@/components/marketing/shared/MarketingUI'
-import { MetaCampaignStatsPanel, formatWatch } from '@/components/marketing/campaign/MetaAdsVideoStats'
+import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
+import MetaCampaignPage from './MetaCampaignPage'
 
 // Marketing › Meta Ads — every campaign of the connected Meta ad account(s), Active and Paused in
 // their own sections (Paused greyed out), tagged by status / brand / funnel / objective / video, with
 // plays, ThruPlays, watch time and spend over the picked period. Click a campaign → per-ad video
 // detail. Data: MetaCampaign + MetaAdDailyStat, synced by src/lib/meta-ads-insights.ts.
 
-interface Totals { impressions: number; spend: number; plays: number; thruplays: number; p25: number; p50: number; p75: number; p95: number; p100: number; watchSec: number }
 interface Item {
   id: string; name: string; status: string | null; effectiveStatus: string | null; objective: string | null
   createdTime: string | null; startTime: string | null; stopTime: string | null; dailyBudget: number | null; lifetimeBudget: number | null
   brand: string | null; funnel: string | null; ads: number; videoAds: number
   erpCampaign: { id: string; name: string } | null
   totals: Totals
+  /** ERP funnel of the enquiries traced to this campaign */
+  erp: { enquiries: number; ac: number; won: number; revenueUsd: number }
 }
-interface ListResponse { lastSyncedAt: string | null; currency: string | null; campaigns: Item[] }
+interface ListResponse { lastSyncedAt: string | null; currency: string | null; usdPerUnit: number | null; campaigns: Item[] }
 
 type Range = '7' | '30' | '90' | 'all'
+type View = 'results' | 'video'
 const RANGE_LABEL: Record<Range, string> = { '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', all: 'All synced data' }
 
 const int = (v: number) => Math.round(v).toLocaleString('en-US')
@@ -68,8 +70,7 @@ export default function MetaAdsPage() {
   const [onlyWithData, setOnlyWithData] = useState(false)
   const [pausedOpen, setPausedOpen] = useState(true)
   const [openId, setOpenId] = useState<string | null>(null)
-  const [detailSyncing, setDetailSyncing] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
+  const [view, setView] = useState<View>('results')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -91,16 +92,7 @@ export default function MetaAdsPage() {
     load()
   }
 
-  const syncOne = async (id: string) => {
-    setDetailSyncing(true)
-    const res = await fetch('/api/marketing/meta-ads/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ externalCampaignId: id }) })
-    const body = await res.json().catch(() => ({}))
-    if (res.ok) toast.success(`Campaign synced — ${body.rows} ad×day rows, whole campaign life`)
-    else toast.error(body.error ?? 'Sync failed')
-    setDetailSyncing(false)
-    setReloadKey(k => k + 1)
-    load()
-  }
+
 
   const currency = data?.currency ?? 'IDR'
   const money = (v: number) => formatMoney(v, { currency, decimals: currency === 'IDR' ? 0 : 2 })
@@ -117,19 +109,24 @@ export default function MetaAdsPage() {
   const active = sortRows(filtered.filter(isActive))
   const paused = sortRows(filtered.filter(c => !isActive(c)))
 
-  const sum = filtered.reduce((t, c) => ({
-    plays: t.plays + c.totals.plays, thruplays: t.thruplays + c.totals.thruplays, watchSec: t.watchSec + c.totals.watchSec, spend: t.spend + c.totals.spend, impressions: t.impressions + c.totals.impressions,
-  }), { plays: 0, thruplays: 0, watchSec: 0, spend: 0, impressions: 0 })
+  const SUM_KEYS = ['plays', 'thruplays', 'p100', 'watchSec', 'spend', 'impressions', 'clicks', 'linkClicks', 'landingPageViews', 'leads', 'registrations', 'messagingStarted', 'postEngagement'] as const
+  const sum = filtered.reduce((t, c) => {
+    for (const k of SUM_KEYS) t[k] += c.totals[k]
+    return t
+  }, Object.fromEntries(SUM_KEYS.map(k => [k, 0])) as Record<typeof SUM_KEYS[number], number>)
+  const fsum = filtered.reduce((t, c) => ({ enquiries: t.enquiries + c.erp.enquiries, ac: t.ac + c.erp.ac, won: t.won + c.erp.won, revenueUsd: t.revenueUsd + c.erp.revenueUsd }), { enquiries: 0, ac: 0, won: 0, revenueUsd: 0 })
+  const spendUsd = data?.usdPerUnit ? sum.spend * data.usdPerUnit : null
 
   const brands = [...new Set((data?.campaigns ?? []).map(c => c.brand).filter(Boolean))] as string[]
-  const open = data?.campaigns.find(c => c.id === openId) ?? null
+
+  if (openId) return <MetaCampaignPage id={openId} onBack={() => { setOpenId(null); load() }} />
 
   return (
     <div className="p-4 md:p-6 space-y-5">
       <PageHeader
         eyebrow="MARKETING · MEASURE"
         title="Meta Ads"
-        subtitle={`Every campaign in the connected Meta ad account — plays, ThruPlays, watch time and spend.${data?.lastSyncedAt ? ` Last synced ${formatDate(data.lastSyncedAt)} ${new Date(data.lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`}
+        subtitle={`Every campaign in the connected Meta ad account — clicks, landing page views, leads, messages, video plays and spend.${data?.lastSyncedAt ? ` Last synced ${formatDate(data.lastSyncedAt)} ${new Date(data.lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`}
         action={
           <Button size="sm" onClick={syncAll} disabled={syncing}>
             {syncing ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />} Sync from Meta
@@ -137,11 +134,21 @@ export default function MetaAdsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <KpiCard icon={Play} label="Video plays" value={int(sum.plays)} sub={`${int(sum.impressions)} impressions`} />
-        <KpiCard icon={Eye} label="ThruPlays" value={int(sum.thruplays)} sub={sum.plays ? `${((sum.thruplays / sum.plays) * 100).toFixed(1)}% of plays` : undefined} />
-        <KpiCard icon={Clock} label="Total watch time" value={formatWatch(sum.watchSec)} sub={`avg ${formatWatch(sum.plays ? sum.watchSec / sum.plays : 0)} / play · estimate`} />
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <KpiCard icon={Wallet} label="Spend" value={money(sum.spend)} sub={RANGE_LABEL[range]} />
+        <KpiCard icon={MousePointerClick} label="Link clicks" value={int(sum.linkClicks)} sub={`CTR ${ctr(sum)} · CPC ${costPer(sum.spend, sum.linkClicks, money)}`} />
+        <KpiCard icon={FileText} label="Landing page views" value={int(sum.landingPageViews)} sub={`${costPer(sum.spend, sum.landingPageViews, money)} each`} />
+        <KpiCard icon={Inbox} label="ERP enquiries" value={int(fsum.enquiries)} sub={`${costPer(sum.spend, fsum.enquiries, money)} each`} />
+        <KpiCard icon={MessagesSquare} label="Active communication" value={int(fsum.ac)} sub={fsum.enquiries ? `${((fsum.ac / fsum.enquiries) * 100).toFixed(0)}% of enquiries` : undefined} />
+        <KpiCard icon={Trophy} label="Booking won" value={int(fsum.won)} sub={`${formatMoney(fsum.revenueUsd, { currency: 'USD', decimals: 0 })}${spendUsd ? ` · ROAS ${(fsum.revenueUsd / spendUsd).toFixed(1)}×` : ''}`} />
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 -mt-2">
+        <KpiCard icon={Eye} label="Impressions" value={int(sum.impressions)} sub={`CPM ${costPer(sum.spend * 1000, sum.impressions, money)}`} />
+        <KpiCard icon={UserPlus} label="Meta leads" value={int(sum.leads)} sub={`${costPer(sum.spend, sum.leads, money)} / lead`} />
+        <KpiCard icon={MessageCircle} label="Messaging started" value={int(sum.messagingStarted)} sub={`${int(sum.registrations)} registrations`} />
+        <KpiCard icon={Play} label="Video plays" value={int(sum.plays)} sub={sum.impressions ? `${((sum.plays / sum.impressions) * 100).toFixed(1)}% of impressions` : undefined} />
+        <KpiCard icon={Film} label="ThruPlays" value={int(sum.thruplays)} sub={sum.plays ? `${((sum.thruplays / sum.plays) * 100).toFixed(1)}% of plays · ${costPer(sum.spend, sum.thruplays, money)} each` : undefined} />
+        <KpiCard icon={Clock} label="Total watch time" value={formatWatch(sum.watchSec)} sub={`avg ${formatWatch(sum.plays ? sum.watchSec / sum.plays : 0)} / play · estimate`} />
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">
@@ -161,6 +168,13 @@ export default function MetaAdsPage() {
             <SelectItem value="none">No brand in name</SelectItem>
           </SelectContent>
         </Select>
+        <div className="inline-flex rounded-md border p-0.5 text-xs">
+          {(['results', 'video'] as const).map(v => (
+            <button key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded ${view === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+              {v === 'results' ? 'Results' : 'Video'}
+            </button>
+          ))}
+        </div>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
           <input type="checkbox" checked={onlyWithData} onChange={e => setOnlyWithData(e.target.checked)} className="accent-primary" />
           Only campaigns that ran in this period
@@ -174,38 +188,14 @@ export default function MetaAdsPage() {
       ) : (
         <>
           <Section title="Active" count={active.length} tone="success" open>
-            <CampaignTable rows={active} money={money} onOpen={setOpenId} />
+            <CampaignTable rows={active} money={money} onOpen={setOpenId} view={view} />
           </Section>
           <Section title="Paused" count={paused.length} tone="muted" open={pausedOpen} onToggle={() => setPausedOpen(o => !o)}>
-            <CampaignTable rows={paused} money={money} onOpen={setOpenId} grey />
+            <CampaignTable rows={paused} money={money} onOpen={setOpenId} view={view} grey />
           </Section>
         </>
       )}
 
-      <Dialog open={!!openId} onOpenChange={o => !o && setOpenId(null)}>
-        <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="pr-8 leading-snug">{open?.name}</DialogTitle>
-            <DialogDescription asChild>
-              <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                {open && <CampaignTags c={open} grey={!isActive(open)} />}
-                <span className="text-[11px] text-muted-foreground">ID {open?.id}{open?.createdTime && <> · created {formatDate(open.createdTime)}</>}{open && budgetText(open, money) && <> · {budgetText(open, money)}</>}</span>
-              </div>
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            {open?.erpCampaign ? (
-              <span className="text-xs inline-flex items-center gap-1 text-muted-foreground"><Link2 className="h-3 w-3" /> Linked to ERP campaign <strong className="text-foreground">{open.erpCampaign.name}</strong></span>
-            ) : <span />}
-            {openId && (
-              <Button size="sm" variant="outline" onClick={() => syncOne(openId)} disabled={detailSyncing}>
-                {detailSyncing ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />} Sync whole campaign
-              </Button>
-            )}
-          </div>
-          {openId && <MetaCampaignStatsPanel campaignId={openId} reloadKey={reloadKey} bare />}
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -251,8 +241,10 @@ function CampaignTags({ c, grey }: { c: Item; grey?: boolean }) {
   )
 }
 
-function CampaignTable({ rows, money, onOpen, grey }: { rows: Item[]; money: (v: number) => string; onOpen: (id: string) => void; grey?: boolean }) {
+function CampaignTable({ rows, money, onOpen, view, grey }: { rows: Item[]; money: (v: number) => string; onOpen: (id: string) => void; view: View; grey?: boolean }) {
   if (rows.length === 0) return <p className="text-xs text-muted-foreground px-4 py-6 text-center">No campaigns here.</p>
+  const sub = (v: string) => <span className="block text-[10px] text-muted-foreground">{v}</span>
+  const pctOf = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : '—')
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-xs">
@@ -260,11 +252,24 @@ function CampaignTable({ rows, money, onOpen, grey }: { rows: Item[]; money: (v:
           <tr className="text-muted-foreground border-b">
             <th className="text-left font-medium py-2 px-4">Campaign</th>
             <th className="text-right font-medium px-2">Impressions</th>
-            <th className="text-right font-medium px-2">Video plays</th>
-            <th className="text-right font-medium px-2">ThruPlays</th>
-            <th className="text-right font-medium px-2">Watched 100%</th>
-            <th className="text-right font-medium px-2">Avg watch</th>
-            <th className="text-right font-medium px-2">Total watch</th>
+            {view === 'results' ? (
+              <>
+                <th className="text-right font-medium px-2">Link clicks</th>
+                <th className="text-right font-medium px-2">Landing page views</th>
+                <th className="text-right font-medium px-2">Meta leads</th>
+                <th className="text-right font-medium px-2 text-success">Enquiries</th>
+                <th className="text-right font-medium px-2 text-success">AC</th>
+                <th className="text-right font-medium px-2 text-success">Won</th>
+              </>
+            ) : (
+              <>
+                <th className="text-right font-medium px-2">Video plays</th>
+                <th className="text-right font-medium px-2">ThruPlays</th>
+                <th className="text-right font-medium px-2">Watched 100%</th>
+                <th className="text-right font-medium px-2">Avg watch</th>
+                <th className="text-right font-medium px-2">Total watch</th>
+              </>
+            )}
             <th className="text-right font-medium px-4">Spend</th>
           </tr>
         </thead>
@@ -279,15 +284,28 @@ function CampaignTable({ rows, money, onOpen, grey }: { rows: Item[]; money: (v:
                   <div className="flex items-center gap-1 flex-wrap mt-1"><CampaignTags c={c} grey={grey} /></div>
                 </td>
                 {none ? (
-                  <td colSpan={7} className="text-right px-4 text-[11px] text-muted-foreground italic">No delivery in this period</td>
+                  <td colSpan={view === 'results' ? 8 : 7} className="text-right px-4 text-[11px] text-muted-foreground italic">No delivery in this period</td>
                 ) : (
                   <>
-                    <td className="text-right px-2 tabular-nums">{int(t.impressions)}</td>
-                    <td className="text-right px-2 tabular-nums font-semibold">{int(t.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{int(t.thruplays)}<span className="block text-[10px] text-muted-foreground">{t.plays ? `${((t.thruplays / t.plays) * 100).toFixed(1)}%` : '—'}</span></td>
-                    <td className="text-right px-2 tabular-nums">{int(t.p100)}<span className="block text-[10px] text-muted-foreground">{t.plays ? `${((t.p100 / t.plays) * 100).toFixed(1)}%` : '—'}</span></td>
-                    <td className="text-right px-2 tabular-nums">{formatWatch(t.plays ? t.watchSec / t.plays : 0)}</td>
-                    <td className="text-right px-2 tabular-nums">{formatWatch(t.watchSec)}</td>
+                    <td className="text-right px-2 tabular-nums">{int(t.impressions)}{sub(`CPM ${costPer(t.spend * 1000, t.impressions, money)}`)}</td>
+                    {view === 'results' ? (
+                      <>
+                        <td className="text-right px-2 tabular-nums">{int(t.linkClicks)}{sub(`CTR ${ctr(t)}`)}</td>
+                        <td className="text-right px-2 tabular-nums">{int(t.landingPageViews)}{sub(`${costPer(t.spend, t.landingPageViews, money)} each`)}</td>
+                        <td className="text-right px-2 tabular-nums">{int(t.leads)}{sub(`${costPer(t.spend, t.leads, money)} / lead`)}</td>
+                        <td className="text-right px-2 tabular-nums font-semibold">{int(c.erp.enquiries)}{sub(`${costPer(t.spend, c.erp.enquiries, money)} each`)}</td>
+                        <td className="text-right px-2 tabular-nums">{int(c.erp.ac)}</td>
+                        <td className="text-right px-2 tabular-nums">{c.erp.won ? <span className="font-semibold text-success">{c.erp.won}</span> : '0'}{c.erp.revenueUsd > 0 && sub(formatMoney(c.erp.revenueUsd, { currency: 'USD', decimals: 0 }))}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="text-right px-2 tabular-nums font-semibold">{int(t.plays)}</td>
+                        <td className="text-right px-2 tabular-nums">{int(t.thruplays)}{sub(pctOf(t.thruplays, t.plays))}</td>
+                        <td className="text-right px-2 tabular-nums">{int(t.p100)}{sub(pctOf(t.p100, t.plays))}</td>
+                        <td className="text-right px-2 tabular-nums">{formatWatch(t.plays ? t.watchSec / t.plays : 0)}</td>
+                        <td className="text-right px-2 tabular-nums">{formatWatch(t.watchSec)}</td>
+                      </>
+                    )}
                     <td className="text-right px-4 tabular-nums">{money(t.spend)}</td>
                   </>
                 )}

@@ -13,9 +13,11 @@ import type { CampaignChannel } from './campaignTypes'
 // Meta Ads channel ↔ a real Meta campaign: the link picker + its video stats (plays, ThruPlays, how far
 // people watched, watch time, spend), pulled by src/lib/meta-ads-insights.ts into MetaAdDailyStat.
 
-interface Totals {
+export interface Totals {
   impressions: number; spend: number; plays: number; thruplays: number
   p25: number; p50: number; p75: number; p95: number; p100: number; watchSec: number
+  clicks: number; linkClicks: number; landingPageViews: number; leads: number; registrations: number
+  messagingStarted: number; postEngagement: number; reactions: number; comments: number; saves: number; shares: number
 }
 interface AdRow extends Totals { adId: string; adName: string | null; adsetName: string | null; videoId: string | null; thumbnailUrl: string | null }
 interface Stats {
@@ -27,6 +29,9 @@ interface MetaCampaignOption { id: string; name: string; status: string | null; 
 
 const int = (v: number) => Math.round(v).toLocaleString('en-US')
 const pct = (part: number, whole: number) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : '—')
+/** spend ÷ count, as money — "—" when nothing to divide by */
+export const costPer = (spend: number, count: number, money: (v: number) => string) => (count > 0 ? money(spend / count) : '—')
+export const ctr = (t: Pick<Totals, 'linkClicks' | 'impressions'>) => pct(t.linkClicks, t.impressions)
 
 /** 75 → "1m 15s", 5400 → "1h 30m", 12.4 → "12s" */
 export function formatWatch(sec: number): string {
@@ -145,10 +150,12 @@ export function MetaAdsChannelBlock({ channel, onUpdate, onSynced }: {
           {loading && !stats ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
           ) : t && t.impressions > 0 ? (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            <div className="grid grid-cols-3 gap-x-3 gap-y-1.5">
+              <Mini label="Link clicks" value={int(t.linkClicks)} sub={ctr(t)} />
+              <Mini label="Landing page views" value={int(t.landingPageViews)} />
+              <Mini label="Leads" value={int(t.leads)} />
               <Mini label="Video plays" value={int(t.plays)} />
               <Mini label="ThruPlays" value={int(t.thruplays)} sub={pct(t.thruplays, t.plays)} />
-              <Mini label="Avg watch / play" value={formatWatch(t.plays ? t.watchSec / t.plays : 0)} />
               <Mini label="Total watch time" value={formatWatch(t.watchSec)} sub="est." />
             </div>
           ) : (
@@ -165,7 +172,7 @@ export function MetaAdsChannelBlock({ channel, onUpdate, onSynced }: {
       {!picking ? (
         <div className="space-y-1.5">
           <button onClick={startPicking} className="text-xs inline-flex items-center gap-1.5 hover:underline" style={{ color: 'var(--info)' }}>
-            <Link2 className="h-3.5 w-3.5" /> Link a Meta campaign (pulls plays, watch time & spend)
+            <Link2 className="h-3.5 w-3.5" /> Link a Meta campaign (pulls clicks, leads, video plays & spend)
           </button>
           <Input
             defaultValue={channel.externalCampaignName ?? ''} placeholder="…or just type its name, e.g. Otium — Raja Ampat Conversions"
@@ -241,16 +248,20 @@ export function MetaCampaignStatsPanel({ campaignId, title, reloadKey, bare }: {
   const [range, setRange] = useState<Range>('all')
   const { stats, loading, reload } = useMetaStats(campaignId, range)
   useEffect(() => { if (reloadKey) reload() }, [reloadKey, reload])
+  const [adView, setAdView] = useState<'results' | 'video'>('results')
+  const [dayMetric, setDayMetric] = useState<DayMetric>('linkClicks')
   const t = stats?.totals
   const cur = stats?.currency ?? 'IDR'
   const money = (v: number) => formatMoney(v, { currency: cur, decimals: cur === 'IDR' ? 0 : 2 })
-  const maxDayPlays = Math.max(1, ...(stats?.daily ?? []).map(d => d.plays))
+  const dayValue = (d: Totals) => (dayMetric === 'spend' ? d.spend : d[dayMetric])
+  const maxDay = Math.max(1, ...(stats?.daily ?? []).map(dayValue))
+  const hasVideo = !!t && t.plays > 0
 
   return (
-    <div className={bare ? 'space-y-4' : 'border rounded-xl bg-card p-5 space-y-4'}>
+    <div className={bare ? 'space-y-5' : 'border rounded-xl bg-card p-5 space-y-5'}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
-          {!bare && <h2 className="font-semibold text-sm flex items-center gap-1.5"><Film className="h-4 w-4" /> Meta Ads — video</h2>}
+          {!bare && <h2 className="font-semibold text-sm flex items-center gap-1.5"><Film className="h-4 w-4" /> Meta Ads</h2>}
           <p className="text-xs text-muted-foreground truncate">
             {!bare && (title ?? stats?.campaignName ?? campaignId)}
             {stats?.firstDate && <>{bare ? 'Data ' : ' · '}{formatDate(stats.firstDate)} – {formatDate(stats.lastDate)}</>}
@@ -268,39 +279,60 @@ export function MetaCampaignStatsPanel({ campaignId, title, reloadKey, bare }: {
         <p className="text-sm text-muted-foreground py-6 text-center">No Meta delivery data for this period yet.</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border rounded-xl divide-x divide-y lg:divide-y-0">
-            <Kpi label="Video plays" value={int(t.plays)} sub={`${int(t.impressions)} impressions`} />
-            <Kpi label="ThruPlays" value={int(t.thruplays)} sub={`${pct(t.thruplays, t.plays)} of plays`} />
-            <Kpi label="Watched to end" value={int(t.p100)} sub={`${pct(t.p100, t.plays)} of plays`} />
-            <Kpi label="Avg watch / play" value={formatWatch(t.plays ? t.watchSec / t.plays : 0)} />
-            <Kpi label="Total watch time" value={formatWatch(t.watchSec)} sub="estimate (avg × plays)" />
-            <Kpi label="Spend" value={money(t.spend)} sub={t.thruplays ? `${money(t.spend / t.thruplays)} / ThruPlay` : undefined} />
-          </div>
-
           <div>
-            <h3 className="text-xs font-semibold mb-2">How far people watched</h3>
-            <div className="space-y-1.5">
-              {([['Started', t.plays], ['25%', t.p25], ['50%', t.p50], ['75%', t.p75], ['95%', t.p95], ['100%', t.p100]] as const).map(([label, v]) => (
-                <div key={label} className="flex items-center gap-3 text-xs">
-                  <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
-                  <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
-                    <div className="h-full rounded-full" style={{ width: t.plays ? `${Math.min(100, (v / t.plays) * 100)}%` : '0%', background: 'var(--info)' }} />
-                  </div>
-                  <span className="w-28 text-right tabular-nums">{int(v)} <span className="text-muted-foreground">({pct(v, t.plays)})</span></span>
-                </div>
-              ))}
+            <h3 className="text-xs font-semibold mb-2">Results</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 border rounded-xl divide-x divide-y">
+              <Kpi label="Impressions" value={int(t.impressions)} sub={`CPM ${costPer(t.spend * 1000, t.impressions, money)}`} />
+              <Kpi label="Link clicks" value={int(t.linkClicks)} sub={`CTR ${ctr(t)} · CPC ${costPer(t.spend, t.linkClicks, money)}`} />
+              <Kpi label="Landing page views" value={int(t.landingPageViews)} sub={`${pct(t.landingPageViews, t.linkClicks)} of clicks · ${costPer(t.spend, t.landingPageViews, money)} each`} />
+              <Kpi label="Leads" value={int(t.leads)} sub={`${costPer(t.spend, t.leads, money)} / lead`} />
+              <Kpi label="Complete registrations" value={int(t.registrations)} sub={t.registrations ? `${costPer(t.spend, t.registrations, money)} each` : undefined} />
+              <Kpi label="Messaging started" value={int(t.messagingStarted)} sub={t.messagingStarted ? `${costPer(t.spend, t.messagingStarted, money)} each` : undefined} />
+              <Kpi label="Post engagement" value={int(t.postEngagement)} sub={`${int(t.reactions)} reactions · ${int(t.comments)} comments · ${int(t.saves)} saves · ${int(t.shares)} shares`} />
+              <Kpi label="Spend" value={money(t.spend)} sub={`${int(t.clicks)} clicks (all)`} />
             </div>
           </div>
 
+          {hasVideo && (
+            <div>
+              <h3 className="text-xs font-semibold mb-2 flex items-center gap-1.5"><Film className="h-3.5 w-3.5" /> Video</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border rounded-xl divide-x divide-y lg:divide-y-0">
+                <Kpi label="Video plays" value={int(t.plays)} sub={`${pct(t.plays, t.impressions)} of impressions`} />
+                <Kpi label="ThruPlays" value={int(t.thruplays)} sub={`${pct(t.thruplays, t.plays)} of plays`} />
+                <Kpi label="Watched to end" value={int(t.p100)} sub={`${pct(t.p100, t.plays)} of plays`} />
+                <Kpi label="Avg watch / play" value={formatWatch(t.plays ? t.watchSec / t.plays : 0)} />
+                <Kpi label="Total watch time" value={formatWatch(t.watchSec)} sub="estimate (avg × plays)" />
+                <Kpi label="Cost / ThruPlay" value={costPer(t.spend, t.thruplays, money)} />
+              </div>
+              <div className="space-y-1.5 mt-3">
+                {([['Started', t.plays], ['25%', t.p25], ['50%', t.p50], ['75%', t.p75], ['95%', t.p95], ['100%', t.p100]] as const).map(([label, v]) => (
+                  <div key={label} className="flex items-center gap-3 text-xs">
+                    <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
+                    <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
+                      <div className="h-full rounded-full" style={{ width: t.plays ? `${Math.min(100, (v / t.plays) * 100)}%` : '0%', background: 'var(--info)' }} />
+                    </div>
+                    <span className="w-28 text-right tabular-nums">{int(v)} <span className="text-muted-foreground">({pct(v, t.plays)})</span></span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {stats.daily.length > 1 && (
             <div>
-              <h3 className="text-xs font-semibold mb-2">Plays per day</h3>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h3 className="text-xs font-semibold">Per day</h3>
+                <Select value={dayMetric} onValueChange={v => setDayMetric(v as DayMetric)}>
+                  <SelectTrigger className="h-7 w-44 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>{(Object.keys(DAY_METRICS) as DayMetric[]).map(k => <SelectItem key={k} value={k}>{DAY_METRICS[k]}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
               <div className="flex items-end gap-px h-20">
                 {stats.daily.map(d => (
                   <div
                     key={d.date} className="flex-1 min-w-[2px] rounded-t-sm bg-info/70 hover:bg-info"
-                    style={{ height: `${Math.max(2, (d.plays / maxDayPlays) * 100)}%` }}
-                    title={`${formatDate(d.date)} — ${int(d.plays)} plays · ${int(d.thruplays)} ThruPlays · ${formatWatch(d.watchSec)} watched · ${money(d.spend)}`}
+                    style={{ height: `${Math.max(2, (dayValue(d) / maxDay) * 100)}%` }}
+                    title={`${formatDate(d.date)} — ${int(d.linkClicks)} link clicks · ${int(d.landingPageViews)} LPV · ${int(d.leads)} leads · ${int(d.plays)} plays · ${money(d.spend)}`}
                   />
                 ))}
               </div>
@@ -310,59 +342,107 @@ export function MetaCampaignStatsPanel({ campaignId, title, reloadKey, bare }: {
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-muted-foreground border-b">
-                  <th className="text-left font-medium py-2 pr-2">Ad</th>
-                  <th className="text-right font-medium px-2">Plays</th>
-                  <th className="text-right font-medium px-2">ThruPlays</th>
-                  <th className="text-right font-medium px-2">25%</th>
-                  <th className="text-right font-medium px-2">50%</th>
-                  <th className="text-right font-medium px-2">75%</th>
-                  <th className="text-right font-medium px-2">100%</th>
-                  <th className="text-right font-medium px-2">Avg watch</th>
-                  <th className="text-right font-medium px-2">Total watch</th>
-                  <th className="text-right font-medium pl-2">Spend</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {stats.ads.map(a => (
-                  <tr key={a.adId}>
-                    <td className="py-2 pr-2">
-                      <div className="flex items-center gap-2 min-w-[180px]">
-                        {a.thumbnailUrl ? (
-                          <img src={a.thumbnailUrl} alt="" className="h-9 w-9 rounded object-cover shrink-0 bg-muted" />
-                        ) : (
-                          <span className="h-9 w-9 rounded bg-muted flex items-center justify-center shrink-0 text-muted-foreground"><Play className="h-3.5 w-3.5" /></span>
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-medium truncate max-w-[220px]">{a.adName ?? a.adId}</p>
-                          <p className="text-[10px] text-muted-foreground truncate max-w-[220px]">{a.adsetName ?? ''}{!a.videoId && a.plays === 0 ? ' · no video' : ''}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="text-right px-2 tabular-nums">{int(a.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{int(a.thruplays)}</td>
-                    <td className="text-right px-2 tabular-nums">{pct(a.p25, a.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{pct(a.p50, a.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{pct(a.p75, a.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{pct(a.p100, a.plays)}</td>
-                    <td className="text-right px-2 tabular-nums">{formatWatch(a.plays ? a.watchSec / a.plays : 0)}</td>
-                    <td className="text-right px-2 tabular-nums">{formatWatch(a.watchSec)}</td>
-                    <td className="text-right pl-2 tabular-nums">{money(a.spend)}</td>
-                  </tr>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <h3 className="text-xs font-semibold">Per ad</h3>
+              <div className="inline-flex rounded-md border p-0.5 text-[11px]">
+                {(['results', 'video'] as const).map(v => (
+                  <button key={v} onClick={() => setAdView(v)} className={`px-2.5 py-1 rounded ${adView === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+                    {v === 'results' ? 'Results' : 'Video'}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-muted-foreground border-b">
+                    <th className="text-left font-medium py-2 pr-2">Ad</th>
+                    {adView === 'results' ? (
+                      <>
+                        <th className="text-right font-medium px-2">Impressions</th>
+                        <th className="text-right font-medium px-2">Link clicks</th>
+                        <th className="text-right font-medium px-2">CTR</th>
+                        <th className="text-right font-medium px-2">LPV</th>
+                        <th className="text-right font-medium px-2">Leads</th>
+                        <th className="text-right font-medium px-2">Cost / lead</th>
+                        <th className="text-right font-medium px-2">Messages</th>
+                        <th className="text-right font-medium px-2">Engagement</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="text-right font-medium px-2">Plays</th>
+                        <th className="text-right font-medium px-2">ThruPlays</th>
+                        <th className="text-right font-medium px-2">25%</th>
+                        <th className="text-right font-medium px-2">50%</th>
+                        <th className="text-right font-medium px-2">75%</th>
+                        <th className="text-right font-medium px-2">100%</th>
+                        <th className="text-right font-medium px-2">Avg watch</th>
+                        <th className="text-right font-medium px-2">Total watch</th>
+                      </>
+                    )}
+                    <th className="text-right font-medium pl-2">Spend</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {[...stats.ads].sort((a, b) => (adView === 'results' ? b.spend - a.spend : b.plays - a.plays)).map(a => (
+                    <tr key={a.adId}>
+                      <td className="py-2 pr-2">
+                        <div className="flex items-center gap-2 min-w-[180px]">
+                          {a.thumbnailUrl ? (
+                            <img src={a.thumbnailUrl} alt="" className="h-9 w-9 rounded object-cover shrink-0 bg-muted" />
+                          ) : (
+                            <span className="h-9 w-9 rounded bg-muted flex items-center justify-center shrink-0 text-muted-foreground"><Play className="h-3.5 w-3.5" /></span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-medium truncate max-w-[220px]">{a.adName ?? a.adId}</p>
+                            <p className="text-[10px] text-muted-foreground truncate max-w-[220px]">{a.adsetName ?? ''}{a.videoId ? ' · video' : ''}</p>
+                          </div>
+                        </div>
+                      </td>
+                      {adView === 'results' ? (
+                        <>
+                          <td className="text-right px-2 tabular-nums">{int(a.impressions)}</td>
+                          <td className="text-right px-2 tabular-nums">{int(a.linkClicks)}</td>
+                          <td className="text-right px-2 tabular-nums">{ctr(a)}</td>
+                          <td className="text-right px-2 tabular-nums">{int(a.landingPageViews)}</td>
+                          <td className="text-right px-2 tabular-nums font-semibold">{int(a.leads)}</td>
+                          <td className="text-right px-2 tabular-nums">{costPer(a.spend, a.leads, money)}</td>
+                          <td className="text-right px-2 tabular-nums">{int(a.messagingStarted)}</td>
+                          <td className="text-right px-2 tabular-nums">{int(a.postEngagement)}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="text-right px-2 tabular-nums">{int(a.plays)}</td>
+                          <td className="text-right px-2 tabular-nums">{int(a.thruplays)}</td>
+                          <td className="text-right px-2 tabular-nums">{pct(a.p25, a.plays)}</td>
+                          <td className="text-right px-2 tabular-nums">{pct(a.p50, a.plays)}</td>
+                          <td className="text-right px-2 tabular-nums">{pct(a.p75, a.plays)}</td>
+                          <td className="text-right px-2 tabular-nums">{pct(a.p100, a.plays)}</td>
+                          <td className="text-right px-2 tabular-nums">{formatWatch(a.plays ? a.watchSec / a.plays : 0)}</td>
+                          <td className="text-right px-2 tabular-nums">{formatWatch(a.watchSec)}</td>
+                        </>
+                      )}
+                      <td className="text-right pl-2 tabular-nums">{money(a.spend)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Plays, ThruPlays (15 s or the whole video) and the 25–100% marks are Meta&apos;s own counts. Meta only gives the average watch time per play, so total watch time = average × plays (an estimate). Spend in the ad account&apos;s currency ({cur}).
+            All counts are Meta&apos;s own (Ads Manager numbers, default attribution). Leads = website pixel leads + Meta instant-form leads. LPV = landing page views (the page actually loaded). Messages = messaging conversations started. Meta only gives the average watch time per play, so total watch time = average × plays (an estimate). Spend in the ad account&apos;s currency ({cur}).
           </p>
         </>
       )}
     </div>
   )
+}
+
+type DayMetric = 'linkClicks' | 'landingPageViews' | 'leads' | 'messagingStarted' | 'impressions' | 'plays' | 'thruplays' | 'spend'
+const DAY_METRICS: Record<DayMetric, string> = {
+  linkClicks: 'Link clicks', landingPageViews: 'Landing page views', leads: 'Leads', messagingStarted: 'Messaging started',
+  impressions: 'Impressions', plays: 'Video plays', thruplays: 'ThruPlays', spend: 'Spend',
 }
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
