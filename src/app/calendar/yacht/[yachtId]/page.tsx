@@ -10,14 +10,24 @@ const MISCHIEF_LOGO_URL = 'https://mischiefvoyage.com/wp-content/uploads/2023/11
 const MONTH_FULL  = ['January','February','March','April','May','June','July','August','September','October','November','December']
 const DAY_NAMES   = ['SUN','MON','TUE','WED','THU','FRI','SAT']
 
-// null = available — rendered as a plain, uncolored day (no pill, nothing to key off
-// visually) since this page only ever has booked-date data to distinguish from "not booked".
-type DayStatus = 'booked' | 'past' | null
+// What a taken day is used for, as /api/public/yacht-calendar returns it. A day missing
+// from the map is available and renders as a plain, uncolored day.
+type DayKind = 'booked' | 'crossing' | 'docking' | 'unavailable'
+type DayMap = Record<string, DayKind>
 
-const STATUS_CELL: Record<'booked' | 'past', string> = {
-  booked: 'bg-destructive text-destructive-foreground',
-  past: 'bg-slate-200 text-slate-500',
+// Same blues as the ERP calendar's Crossing (dark) and Docking (light) bars.
+const KIND_STYLE: Record<DayKind, { cell: string; dot: string; label: string }> = {
+  booked:      { cell: 'bg-destructive text-destructive-foreground', dot: 'bg-destructive', label: 'Booked' },
+  crossing:    { cell: 'bg-blue-900 text-white',                     dot: 'bg-blue-900',    label: 'Crossing' },
+  docking:     { cell: 'bg-sky-300 text-sky-950',                    dot: 'bg-sky-300',     label: 'Docking' },
+  unavailable: { cell: 'bg-slate-700 text-white',                    dot: 'bg-slate-700',   label: 'Unavailable' },
 }
+const KIND_ORDER: DayKind[] = ['booked', 'crossing', 'docking', 'unavailable']
+
+// A day's pill key: its kind, plus whether it has passed. Neighbouring days with the same
+// key merge into one bar, so a past and an upcoming stretch of one trip stay visibly apart.
+type DayStatus = { kind: DayKind; past: boolean } | null
+const statusKey = (s: DayStatus) => (s ? `${s.kind}:${s.past}` : '')
 
 function buildWeeks(year: number, month: number) {
   const firstDay = new Date(year, month, 1).getDay()
@@ -35,18 +45,27 @@ function dateStr(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-// Only booked days get a pill: grey once the date has passed, red otherwise. Past days
-// with no booking stay plain so the history still shows which dates were actually used.
-function dayStatus(ds: string, bookedDates: Set<string>, todayStr: string): DayStatus {
-  if (!bookedDates.has(ds)) return null
-  return ds < todayStr ? 'past' : 'booked'
+// Only taken days get a pill, colored by kind; once the date has passed the same color is
+// faded, so the history still shows what each day was used for.
+function dayStatus(ds: string, days: DayMap, todayStr: string): DayStatus {
+  const kind = days[ds]
+  return kind ? { kind, past: ds < todayStr } : null
+}
+
+// Booked nights whose date starts with prefix ('2026' for a year, '2026-07' for a month).
+function countNights(nights: string[], prefix: string) {
+  return nights.reduce((n, d) => (d.startsWith(prefix) ? n + 1 : n), 0)
+}
+
+function nightsLabel(n: number) {
+  return `${n} ${n === 1 ? 'night' : 'nights'}`
 }
 
 /* ── Week rows with same-status days merged into one continuous pill (booking ranges
    read as a single bar, not a chain of separate dots) — shared by the year overview's
    mini months and the single-month drill-in, just at two different sizes. ── */
-function WeekRows({ year, month, weeks, bookedDates, todayStr, size }: {
-  year: number; month: number; weeks: number[][]; bookedDates: Set<string>; todayStr: string; size: 'mini' | 'full'
+function WeekRows({ year, month, weeks, days, todayStr, size }: {
+  year: number; month: number; weeks: number[][]; days: DayMap; todayStr: string; size: 'mini' | 'full'
 }) {
   const mini = size === 'mini'
   return (
@@ -56,11 +75,12 @@ function WeekRows({ year, month, weeks, bookedDates, todayStr, size }: {
           {week.map((day, col) => {
             if (day === 0) return <div key={col} />
             const ds = dateStr(year, month, day)
-            const status = dayStatus(ds, bookedDates, todayStr)
+            const status = dayStatus(ds, days, todayStr)
+            const key = statusKey(status)
             const prevDay = week[col - 1]
             const nextDay = week[col + 1]
-            const prevSame = col > 0 && prevDay > 0 && dayStatus(dateStr(year, month, prevDay), bookedDates, todayStr) === status
-            const nextSame = col < 6 && nextDay > 0 && dayStatus(dateStr(year, month, nextDay), bookedDates, todayStr) === status
+            const prevSame = col > 0 && prevDay > 0 && statusKey(dayStatus(dateStr(year, month, prevDay), days, todayStr)) === key
+            const nextSame = col < 6 && nextDay > 0 && statusKey(dayStatus(dateStr(year, month, nextDay), days, todayStr)) === key
             const isToday = ds === todayStr
             return (
               <div
@@ -68,7 +88,8 @@ function WeekRows({ year, month, weeks, bookedDates, todayStr, size }: {
                 className={[
                   'flex items-center justify-center font-semibold',
                   mini ? 'text-[9px]' : 'text-sm',
-                  status ? STATUS_CELL[status] : 'text-slate-700',
+                  status ? KIND_STYLE[status.kind].cell : 'text-slate-700',
+                  status?.past ? 'opacity-40' : '',
                   status && !prevSame ? 'rounded-l-full' : '',
                   status && !nextSame ? 'rounded-r-full' : '',
                   isToday ? (mini ? 'ring-1 ring-ring' : 'ring-2 ring-inset ring-ring') : '',
@@ -85,8 +106,8 @@ function WeekRows({ year, month, weeks, bookedDates, todayStr, size }: {
 }
 
 /* ── Mini month grid — used in the year overview, click anywhere on it to drill in ── */
-function MiniMonth({ year, month, bookedDates, todayStr, onSelect }: {
-  year: number; month: number; bookedDates: Set<string>; todayStr: string
+function MiniMonth({ year, month, days, nights, todayStr, onSelect }: {
+  year: number; month: number; days: DayMap; nights: number; todayStr: string
   onSelect: (month: number) => void
 }) {
   const weeks = useMemo(() => buildWeeks(year, month), [year, month])
@@ -97,13 +118,16 @@ function MiniMonth({ year, month, bookedDates, todayStr, onSelect }: {
       aria-label={`View ${MONTH_FULL[month]} ${year}`}
       className="w-full text-left bg-white rounded-xl border shadow-sm p-2.5 hover:border-primary transition-colors"
     >
-      <p className="text-center text-xs font-bold text-slate-700 mb-1.5">{MONTH_FULL[month]}</p>
+      <p className="text-center text-xs font-bold text-slate-700">{MONTH_FULL[month]}</p>
+      <p className={`text-center text-[9px] font-medium mb-1.5 ${nights > 0 ? 'text-slate-500' : 'text-slate-300'}`}>
+        {nights > 0 ? `${nightsLabel(nights)} booked` : 'No nights booked'}
+      </p>
       <div className="grid grid-cols-7">
         {DAY_NAMES.map(d => (
           <div key={d} className="text-center text-[8px] font-semibold text-slate-400">{d[0]}</div>
         ))}
       </div>
-      <WeekRows year={year} month={month} weeks={weeks} bookedDates={bookedDates} todayStr={todayStr} size="mini" />
+      <WeekRows year={year} month={month} weeks={weeks} days={days} todayStr={todayStr} size="mini" />
     </button>
   )
 }
@@ -111,14 +135,29 @@ function MiniMonth({ year, month, bookedDates, todayStr, onSelect }: {
 function Legend() {
   return (
     <div className="flex items-center gap-4 justify-center mt-5 flex-wrap">
+      {KIND_ORDER.map(kind => (
+        <div key={kind} className="flex items-center gap-1.5">
+          <span className={`w-3 h-3 rounded-full shrink-0 ${KIND_STYLE[kind].dot}`} />
+          <span className="text-xs text-slate-500">{KIND_STYLE[kind].label}</span>
+        </div>
+      ))}
       <div className="flex items-center gap-1.5">
-        <span className="w-3 h-3 rounded-full shrink-0 bg-destructive" />
-        <span className="text-xs text-slate-500">Booked</span>
+        <span className="w-3 h-3 rounded-full shrink-0 bg-destructive opacity-40" />
+        <span className="text-xs text-slate-500">Faded = past dates</span>
       </div>
-      <div className="flex items-center gap-1.5">
-        <span className="w-3 h-3 rounded-full shrink-0 bg-slate-300" />
-        <span className="text-xs text-slate-500">Past booking</span>
-      </div>
+    </div>
+  )
+}
+
+/* ── Booked-nights counter: total for the period, plus how many are still to come ── */
+function NightsCounter({ total, upcoming, period }: { total: number; upcoming: number; period: string }) {
+  return (
+    <div className="flex items-center justify-center gap-1.5 mb-4 text-sm text-slate-600">
+      <span className="font-bold text-slate-800 tabular-nums">{total}</span>
+      <span>{total === 1 ? 'night' : 'nights'} booked in {period}</span>
+      {total > 0 && (
+        <span className="text-xs text-slate-400">· {upcoming} upcoming</span>
+      )}
     </div>
   )
 }
@@ -126,7 +165,8 @@ function Legend() {
 export default function KapalCalendarPage() {
   const { yachtId } = useParams<{ yachtId: string }>()
   const [yachtName, setYachtName] = useState<string | null>(null)
-  const [bookedDates, setBookedDates] = useState<Set<string>>(new Set())
+  const [days, setDays] = useState<DayMap>({})
+  const [bookedNights, setBookedNights] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [current, setCurrent] = useState(new Date())
@@ -141,7 +181,8 @@ export default function KapalCalendarPage() {
       .then(d => {
         if (!d) return
         setYachtName(d.yachtName)
-        setBookedDates(new Set<string>(d.bookedDates ?? []))
+        setDays(d.days ?? {})
+        setBookedNights(d.bookedNights ?? [])
       })
       .catch(() => setNotFound(true))
       .finally(() => setLoading(false))
@@ -152,6 +193,9 @@ export default function KapalCalendarPage() {
   const year  = current.getFullYear()
   const month = current.getMonth()
   const weeks = useMemo(() => buildWeeks(year, month), [year, month])
+  const yearKey  = String(year)
+  const monthKey = dateStr(year, month, 1).slice(0, 7)
+  const upcomingNights = bookedNights.filter(d => d >= todayStr)
 
   const navigateMonth = (dir: 'prev' | 'next') =>
     setCurrent(d => { const n = new Date(d); n.setMonth(n.getMonth() + (dir === 'next' ? 1 : -1)); return n })
@@ -200,7 +244,7 @@ export default function KapalCalendarPage() {
       ) : viewMode === 'year' ? (
         /* ── Year overview ── */
         <div className="flex-1 px-4 py-4 max-w-5xl w-full mx-auto">
-          <div className="flex items-center justify-center gap-2 mb-4">
+          <div className="flex items-center justify-center gap-2 mb-2">
             <button onClick={() => navigateYear('prev')} aria-label="Previous year" className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 transition-colors">
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -210,9 +254,18 @@ export default function KapalCalendarPage() {
             </button>
           </div>
 
+          <NightsCounter
+            total={countNights(bookedNights, yearKey)}
+            upcoming={countNights(upcomingNights, yearKey)}
+            period={yearKey}
+          />
+
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {MONTH_FULL.map((_, m) => (
-              <MiniMonth key={m} year={year} month={m} bookedDates={bookedDates} todayStr={todayStr} onSelect={selectMonth} />
+              <MiniMonth
+                key={m} year={year} month={m} days={days} todayStr={todayStr} onSelect={selectMonth}
+                nights={countNights(bookedNights, dateStr(year, m, 1).slice(0, 7))}
+              />
             ))}
           </div>
 
@@ -224,6 +277,12 @@ export default function KapalCalendarPage() {
           <button onClick={() => setViewMode('year')} aria-label={`Back to ${year} overview`} className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-primary transition-colors mb-3 self-start">
             <ArrowLeft className="w-3.5 h-3.5" /> {year}
           </button>
+
+          <NightsCounter
+            total={countNights(bookedNights, monthKey)}
+            upcoming={countNights(upcomingNights, monthKey)}
+            period={`${MONTH_FULL[month]} ${year}`}
+          />
 
           <div className="bg-white rounded-xl border shadow-sm flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-4 py-2.5 border-b">
@@ -242,7 +301,7 @@ export default function KapalCalendarPage() {
               ))}
             </div>
 
-            <WeekRows year={year} month={month} weeks={weeks} bookedDates={bookedDates} todayStr={todayStr} size="full" />
+            <WeekRows year={year} month={month} weeks={weeks} days={days} todayStr={todayStr} size="full" />
           </div>
 
           <Legend />

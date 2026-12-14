@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs'
 import { sheets, auth, type sheets_v4 } from '@googleapis/sheets'
 import type { PrismaClient } from '@prisma/client'
-import { computeOfflineFeed, hashEmail, hashPhone, type FeedCandidate, type GoogleAction } from '@/lib/ad-offline-feed'
+import { computeOfflineFeed, hashEmailGoogle, hashPhone, type FeedCandidate, type GoogleAction } from '@/lib/ad-offline-feed'
 import { usdRate } from '@/lib/deal-classify'
 
 // ERP → Google Sheets offline conversions, tahap 1 of "Setup Auto Upload Offline Conversion (ERP)"
@@ -218,7 +218,7 @@ export function buildTestRows(now = new Date(), brand: SheetBrand = 'SAMARA') {
   const cfg = BRAND_SHEETS[brand]
   const base = {
     brand, at: now, gclid: 'TEST-GCLID-ERP', gbraid: '', wbraid: '',
-    emailHash: hashEmail(' Test@SamaraLiveaboard.com '), phoneHash: hashPhone('+6281200000000'),
+    emailHash: hashEmailGoogle(' Test@SamaraLiveaboard.com '), phoneHash: hashPhone('+6281200000000'),
     adUserData: 'Granted', adPersonalization: 'Granted',
   }
   const stageActions = (['AC_PC', 'AC_OT', 'INV_PC', 'INV_OT'] as const).filter(a => cfg.conversionName[a])

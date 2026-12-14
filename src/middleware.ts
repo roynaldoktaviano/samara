@@ -35,7 +35,8 @@ const PUBLIC_PATHS = [
   '/api/agent-portal',
   '/media-kit',
     // Per-yacht availability calendar (e.g. Mischief) — shared as a plain link with external
-  // partners; its API (/api/public/yacht-calendar) only ever returns booked dates
+  // partners; its API (/api/public/yacht-calendar) only returns which dates are taken and
+  // why (booked / crossing / docking / unavailable) — no customer, price, or trip details
   '/calendar/yacht',
 
   // Marketing Intelligence dashboard — static page on dummy data (public/marketing-dashboard),
