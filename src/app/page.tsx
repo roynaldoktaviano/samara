@@ -138,6 +138,7 @@ import PerformancePage from '@/components/marketing/performance/PerformancePage'
 import CollaborationBooksReport from '@/components/marketing/reports/CollaborationBooksReport'
 import SheetSyncLog from '@/components/marketing/reports/SheetSyncLog'
 import MetaCapiLog from '@/components/marketing/reports/MetaCapiLog'
+import MetaAdsPage from '@/components/marketing/meta-ads/MetaAdsPage'
 import MediaKit from '@/components/marketing/MediaKit'
 import ContentStudioPage from '@/components/marketing/content/ContentStudioPage'
 import CampaignHubPage from '@/components/marketing/campaign/CampaignHubPage'
@@ -1169,6 +1170,7 @@ export default function Home() {
       case 'marketing-reports': return <CollaborationBooksReport />
       case 'marketing-sheet-sync-log': return <SheetSyncLog />
       case 'marketing-meta-capi-log': return <MetaCapiLog />
+      case 'marketing-meta-ads': return <MetaAdsPage />
       case 'marketing-settings': return <MarketingBrands />
       case 'my-works':       return <MyWorksPage onOpenDeal={id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') }} />
       case 'my-approvals':   return <MyApprovalsPage />

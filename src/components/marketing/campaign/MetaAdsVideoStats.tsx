@@ -187,15 +187,26 @@ export function MetaAdsChannelBlock({ channel, onUpdate, onSynced }: {
             <button className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setPicking(false)}>Cancel</button>
           </div>
           {errors.length > 0 && <p className="px-2.5 py-1.5 text-[11px] text-destructive border-b">{errors.join(' · ')}</p>}
-          <div className="max-h-60 overflow-y-auto divide-y">
+          <div className="max-h-72 overflow-y-auto">
             {filtered.length === 0 && <p className="px-2.5 py-2 text-xs text-muted-foreground">No campaigns found.</p>}
-            {filtered.map(c => (
-              <button key={c.id} disabled={busy} onClick={() => link(c)} className="w-full text-left px-2.5 py-1.5 hover:bg-muted/50 disabled:opacity-50">
-                <p className="text-xs font-medium truncate">{c.name}</p>
-                <p className="text-[10px] text-muted-foreground truncate">
-                  {c.brandLabel} · {c.accountName ?? c.accountId} · {c.status ?? '—'}{c.objective && ` · ${c.objective.replace(/^OUTCOME_/, '').toLowerCase()}`}
-                </p>
-              </button>
+            {([['Active', filtered.filter(c => c.status === 'ACTIVE')], ['Paused', filtered.filter(c => c.status !== 'ACTIVE')]] as const).map(([group, list]) => list.length > 0 && (
+              <div key={group}>
+                <div className={`sticky top-0 z-[1] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide border-b ${group === 'Active' ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'}`}>
+                  {group} · {list.length}
+                </div>
+                <div className={`divide-y ${group === 'Paused' ? 'bg-muted/30' : ''}`}>
+                  {list.map(c => (
+                    <button key={c.id} disabled={busy} onClick={() => link(c)} className={`w-full text-left px-2.5 py-1.5 hover:bg-muted/50 disabled:opacity-50 ${group === 'Paused' ? 'text-muted-foreground' : ''}`}>
+                      <p className="text-xs font-medium truncate">{c.name}</p>
+                      <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                        <span className={`rounded-full px-1.5 py-px text-[9px] font-semibold ${group === 'Active' ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>{group}</span>
+                        {c.objective && <span className={`rounded-full px-1.5 py-px text-[9px] font-semibold ${group === 'Active' ? 'bg-info/10 text-info' : 'bg-muted text-muted-foreground'}`}>{c.objective.replace(/^OUTCOME_/, '').toLowerCase()}</span>}
+                        <span className="text-[10px] text-muted-foreground truncate">{c.accountName ?? c.accountId}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>
@@ -216,21 +227,33 @@ function Mini({ label, value, sub }: { label: string; value: string; sub?: strin
 // ── Performance tab panel ───────────────────────────────────────────────────────────────────────
 
 export function MetaAdsPerformancePanel({ channel }: { channel: CampaignChannel }) {
+  return <MetaCampaignStatsPanel campaignId={channel.externalCampaignId} title={channel.externalCampaignName} />
+}
+
+/** Video + delivery stats of one Meta campaign (Campaign › Performance, and Marketing › Meta Ads detail). */
+export function MetaCampaignStatsPanel({ campaignId, title, reloadKey, bare }: {
+  campaignId: string | null; title?: string | null
+  /** bump to re-read after a sync */
+  reloadKey?: number
+  /** no outer card / heading (inside a dialog that has its own) */
+  bare?: boolean
+}) {
   const [range, setRange] = useState<Range>('all')
-  const { stats, loading } = useMetaStats(channel.externalCampaignId, range)
+  const { stats, loading, reload } = useMetaStats(campaignId, range)
+  useEffect(() => { if (reloadKey) reload() }, [reloadKey, reload])
   const t = stats?.totals
   const cur = stats?.currency ?? 'IDR'
   const money = (v: number) => formatMoney(v, { currency: cur, decimals: cur === 'IDR' ? 0 : 2 })
   const maxDayPlays = Math.max(1, ...(stats?.daily ?? []).map(d => d.plays))
 
   return (
-    <div className="border rounded-xl bg-card p-5 space-y-4">
+    <div className={bare ? 'space-y-4' : 'border rounded-xl bg-card p-5 space-y-4'}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
-          <h2 className="font-semibold text-sm flex items-center gap-1.5"><Film className="h-4 w-4" /> Meta Ads — video</h2>
+          {!bare && <h2 className="font-semibold text-sm flex items-center gap-1.5"><Film className="h-4 w-4" /> Meta Ads — video</h2>}
           <p className="text-xs text-muted-foreground truncate">
-            {channel.externalCampaignName ?? stats?.campaignName ?? channel.externalCampaignId}
-            {stats?.firstDate && <> · {formatDate(stats.firstDate)} – {formatDate(stats.lastDate)}</>}
+            {!bare && (title ?? stats?.campaignName ?? campaignId)}
+            {stats?.firstDate && <>{bare ? 'Data ' : ' · '}{formatDate(stats.firstDate)} – {formatDate(stats.lastDate)}</>}
           </p>
         </div>
         <Select value={range} onValueChange={v => setRange(v as Range)}>

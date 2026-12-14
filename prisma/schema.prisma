@@ -2261,6 +2261,26 @@ model MetaAdDailyStat {
   @@index([accountId, date])
 }
 
+// Every campaign of the configured Meta ad accounts (name / status / objective / budget), refreshed by
+// each sync — the Marketing › Meta Ads list. Budgets are in the account currency's minor unit as Meta
+// sends them (IDR has none, so = rupiah).
+model MetaCampaign {
+  id              String    @id // Meta campaign id
+  accountId       String
+  name            String
+  status          String? // ACTIVE | PAUSED | ARCHIVED … (what was set)
+  effectiveStatus String? // what Meta actually runs (ACTIVE, PAUSED, CAMPAIGN_PAUSED, WITH_ISSUES, …)
+  objective       String?
+  createdTime     DateTime?
+  startTime       DateTime?
+  stopTime        DateTime?
+  dailyBudget     Float?
+  lifetimeBudget  Float?
+  updatedAt       DateTime  @updatedAt
+
+  @@index([accountId])
+}
+
 // Meta ad → its creative (video id + thumbnail), refreshed by the same sync. thumbnailUrl is Meta's
 // signed CDN link — it expires, hence refreshed on every sync.
 model MetaAd {

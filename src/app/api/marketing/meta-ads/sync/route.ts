@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     const days = Math.min(180, Math.max(1, Math.round(Number(body.days) || 7)))
     if (!cfg.accounts.length) return NextResponse.json({ error: 'No Meta ad account IDs set in Super Admin › Secrets' }, { status: 400 })
     let rows = 0
-    for (const a of cfg.accounts) rows += await syncAccount(client, cfg.token, a.accountId, days)
+    for (const a of cfg.accounts) rows += (await syncAccount(client, cfg.token, a.accountId, days)).rows
     const spendUpdated = await refreshLinkedSpend(client, cfg.token)
     return NextResponse.json({ ok: true, rows, spendUpdated })
   } catch (err) {
