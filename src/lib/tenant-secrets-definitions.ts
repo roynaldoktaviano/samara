@@ -89,6 +89,11 @@ export type TenantSecretKey =
   | 'igLoginSiloinaToken'
   | 'igLoginSiloinaTokenExpiresAt'
   | 'igLoginSiloinaUsername'
+  | 'metaAdsAccessToken'
+  | 'metaAdsSamaraAccountIds'
+  | 'metaAdsMischiefAccountIds'
+  | 'metaAdsOtiumAccountIds'
+  | 'metaAdsSiloinaAccountIds'
 
 export interface TenantSecrets {
   freshsalesApiKey?: string
@@ -177,6 +182,11 @@ export interface TenantSecrets {
   igLoginSiloinaToken?: string
   igLoginSiloinaTokenExpiresAt?: string
   igLoginSiloinaUsername?: string
+  metaAdsAccessToken?: string
+  metaAdsSamaraAccountIds?: string
+  metaAdsMischiefAccountIds?: string
+  metaAdsOtiumAccountIds?: string
+  metaAdsSiloinaAccountIds?: string
 }
 
 export const TENANT_SECRET_DEFINITIONS: {
@@ -228,6 +238,11 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'emailInboxFromAddress', label: 'Email Inbox From Address', description: 'Sender address for replies (uses the existing Resend API Key to send)', envFallback: 'EMAIL_INBOX_FROM_ADDRESS' },
   { key: 'emailInboxReplyToAddress', label: 'Email Inbox Reply-To Address', description: 'Address on a Resend receiving domain (e.g. inbox@reply.example.com) — set as Reply-To so guest replies land back in Chat › Email', envFallback: 'EMAIL_INBOX_REPLY_TO_ADDRESS' },
   { key: 'emailSmtpHost', label: 'Email SMTP Host (sales mailboxes)', description: 'SMTP server for reps who connect their own mailbox in Chat › Email (Zoho Mail organisation accounts: smtppro.zoho.com; EU/IN data centre: smtppro.zoho.eu / smtppro.zoho.in). Empty = smtppro.zoho.com', envFallback: 'EMAIL_SMTP_HOST' },
+  { key: 'metaAdsAccessToken', label: 'Meta Ads Access Token (ads_read)', description: 'System User token from Business Manager with ads_read on the ad accounts below — pulls ad / video stats (plays, ThruPlays, watch time, spend) into Marketing › Campaigns. Read-only, never changes ads', envFallback: 'META_ADS_ACCESS_TOKEN' },
+  { key: 'metaAdsSamaraAccountIds', label: 'Meta Ad Account IDs — Samara', description: 'Comma-separated ad account IDs (act_123… or just the number) whose campaigns are Samara\'s', envFallback: 'META_ADS_SAMARA_ACCOUNT_IDS' },
+  { key: 'metaAdsMischiefAccountIds', label: 'Meta Ad Account IDs — Mischief', description: 'Comma-separated ad account IDs whose campaigns are Mischief\'s (may repeat an account shared with another brand)', envFallback: 'META_ADS_MISCHIEF_ACCOUNT_IDS' },
+  { key: 'metaAdsOtiumAccountIds', label: 'Meta Ad Account IDs — Otium', description: 'Comma-separated ad account IDs whose campaigns are Otium\'s', envFallback: 'META_ADS_OTIUM_ACCOUNT_IDS' },
+  { key: 'metaAdsSiloinaAccountIds', label: 'Meta Ad Account IDs — Siloina', description: 'Comma-separated ad account IDs whose campaigns are Siloina\'s — set it on the Siloina tenant', envFallback: 'META_ADS_SILOINA_ACCOUNT_IDS' },
   { key: 'metaLeadsWebhookSecret', label: 'Meta Lead Ads Webhook Secret', description: 'Verify token for the Meta leadgen webhook subscription, and the header secret for flat payloads (Zapier/Make: X-Webhook-Secret or Authorization: Bearer)', envFallback: 'META_LEADS_WEBHOOK_SECRET' },
   { key: 'metaLeadsPageToken', label: 'Meta Lead Ads Page Access Token', description: 'Page token with leads_retrieval — used to fetch the lead details Meta only references by leadgen_id', envFallback: 'META_LEADS_PAGE_TOKEN' },
   { key: 'metaLeadsAppSecret', label: 'Meta Lead Ads App Secret', description: 'Verifies leadgen webhook signatures (X-Hub-Signature-256) — same as the WhatsApp App Secret if both live in one Meta App', envFallback: 'META_LEADS_APP_SECRET' },
@@ -293,6 +308,7 @@ export const TENANT_SECRET_GROUPS: { id: string; label: string; match: (key: Ten
   { id: 'meta-dm', label: 'Facebook & Instagram DM', match: k => k.startsWith('metaDm') },
   { id: 'ig-login', label: 'Instagram Login (DM)', match: k => k.startsWith('igLogin') },
   { id: 'meta-leads', label: 'Meta Lead Ads', match: k => k.startsWith('metaLeads') },
+  { id: 'meta-ads', label: 'Meta Ads (stats)', match: k => k.startsWith('metaAds') },
   { id: 'freshsales', label: 'Freshsales', match: k => k.startsWith('freshsales') },
   { id: 'other', label: 'Other', match: () => true },
 ]

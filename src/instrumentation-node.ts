@@ -373,6 +373,13 @@ export async function startNodeInstrumentation() {
     }, 60_000)
   }
 
+  // Meta Ads stats (src/lib/meta-ads-insights.ts): per-ad daily plays / ThruPlays / watch time / spend of
+  // the last 7 days for every tenant's configured ad accounts, + linked campaign channels' spend. Twice a
+  // day — Meta keeps revising recent days. Tenants without a Meta Ads token are skipped.
+  scheduleDailyAtWita([[3, 30], [14, 30]], 'meta-ads stats sync', async () => {
+    await fetch(`http://127.0.0.1:${port}/api/marketing/meta-ads/sync`, { headers: cronHeaders })
+  })
+
   // Go-live offline feed (parity D, src/lib/ad-offline-feed.ts): ledger + feed sheet (+ a preview
   // of the Meta CAPI events, which the meta-capi/live tick and the 00:00 offline-sheets sync send). Only tenants with googleOfflineFeedSheetId set take part. Same schedule as the
   // box runners it replaces (handover §6): booking writer ~05:45 and stage writer ~06:15 WITA, daily —

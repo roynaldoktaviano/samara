@@ -2215,11 +2215,62 @@ model CampaignChannel {
   plannedBudget        Float?
   actualSpend          Float?
   externalUrl          String? // LANDING_PAGE: the published page's URL (typed in manually — the actual page lives outside this app)
-  externalCampaignName String? // META_ADS/GOOGLE_ADS: the campaign's name inside that ad platform (no live API integration — kept as a manual reference)
+  externalCampaignName String? // META_ADS/GOOGLE_ADS: the campaign's name inside that ad platform (typed in, or set when a Meta campaign is linked below)
+  // META_ADS: the linked Meta campaign (id + its ad account, act_…) — its daily ad / video stats are
+  // pulled into MetaAdDailyStat and actualSpend is kept in step (src/lib/meta-ads-insights.ts)
+  externalCampaignId   String?
+  externalAccountId    String?
   emailCampaignId      String?               @unique
   emailCampaign        EmailCampaign?        @relation(fields: [emailCampaignId], references: [id], onDelete: SetNull)
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
+
+  @@index([campaignId])
+}
+
+// Meta Ads Insights, one row per ad per day (ad account's own timezone) — pulled by
+// src/lib/meta-ads-insights.ts (daily job + "Sync" on a campaign's Meta channel). A synced range is
+// replaced whole (no delivery that day = no row). Video counts are Meta's: plays = video_play_actions,
+// thruplays = 15 s or the whole video, p25…p100 = plays that reached that share of the video,
+// avgWatchSec = Meta's average watch time per play; total watch time = avgWatchSec × plays (estimate).
+model MetaAdDailyStat {
+  id           String   @id @default(cuid())
+  accountId    String // act_…
+  campaignId   String
+  campaignName String?
+  adsetId      String?
+  adsetName    String?
+  adId         String
+  adName       String?
+  date         DateTime @db.Date
+  currency     String?
+  impressions  Int      @default(0)
+  spend        Float    @default(0)
+  videoPlays   Int      @default(0)
+  thruplays    Int      @default(0)
+  p25          Int      @default(0)
+  p50          Int      @default(0)
+  p75          Int      @default(0)
+  p95          Int      @default(0)
+  p100         Int      @default(0)
+  avgWatchSec  Float    @default(0)
+  syncedAt     DateTime @default(now())
+
+  @@unique([adId, date])
+  @@index([campaignId, date])
+  @@index([accountId, date])
+}
+
+// Meta ad → its creative (video id + thumbnail), refreshed by the same sync. thumbnailUrl is Meta's
+// signed CDN link — it expires, hence refreshed on every sync.
+model MetaAd {
+  adId         String   @id
+  accountId    String
+  campaignId   String
+  name         String?
+  videoId      String?
+  thumbnailUrl String?
+  updatedAt    DateTime @updatedAt
 
   @@index([campaignId])
 }

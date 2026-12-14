@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 import ContentEditor from '@/components/marketing/content/ContentEditor'
 import ContentApprovalTab from './ContentApprovalTab'
+import { MetaAdsChannelBlock, MetaAdsPerformancePanel } from './MetaAdsVideoStats'
 import ContentDetailSheet from '@/components/marketing/content/ContentDetailSheet'
 import { STATUS_LABELS, type ContentItem, type ContentFormat, type ContentStatus } from '@/components/marketing/content/contentTypes'
 import {
@@ -572,7 +573,7 @@ function ChannelsTab({ campaign, onRefresh, team, onOpenContent, onNewContent }:
             const linkedContent = formats ? (campaign.contentItems ?? []).filter(c => formats.includes(c.format)) : undefined
             return (
               <ChannelCard
-                key={ch.id} channel={ch} onUpdate={p => updateChannel(ch.id, p)} onDelete={() => setDeleteTarget(ch)} team={team}
+                key={ch.id} channel={ch} onUpdate={p => updateChannel(ch.id, p)} onDelete={() => setDeleteTarget(ch)} team={team} onRefresh={onRefresh}
                 linkedContent={linkedContent} onOpenContent={onOpenContent} onNewContent={() => onNewContent(formats?.[0])}
               />
             )
@@ -599,8 +600,8 @@ function ChannelsTab({ campaign, onRefresh, team, onOpenContent, onNewContent }:
   )
 }
 
-function ChannelCard({ channel, onUpdate, onDelete, team, linkedContent, onOpenContent, onNewContent }: {
-  channel: CampaignChannel; onUpdate: (p: Record<string, unknown>) => Promise<void>; onDelete: () => void; team: MarketingTeamMember[]
+function ChannelCard({ channel, onUpdate, onDelete, team, onRefresh, linkedContent, onOpenContent, onNewContent }: {
+  channel: CampaignChannel; onUpdate: (p: Record<string, unknown>) => Promise<void>; onDelete: () => void; team: MarketingTeamMember[]; onRefresh: () => void
   linkedContent?: ContentItem[]; onOpenContent?: (id: string) => void; onNewContent?: () => void
 }) {
   const Icon = CHANNEL_ICONS[channel.type]
@@ -625,6 +626,8 @@ function ChannelCard({ channel, onUpdate, onDelete, team, linkedContent, onOpenC
   }
 
   const accent = CHANNEL_ACCENT[channel.type]
+  // A linked Meta campaign keeps actualSpend in step itself (sync, converted to IDR) — not typed in
+  const metaLinked = channel.type === 'META_ADS' && !!channel.externalCampaignId
   const progress = channel.status === 'NOT_STARTED' ? 0 : channel.status === 'IN_PROGRESS' ? 45 : channel.status === 'READY' ? 80 : 100
 
   return (
@@ -701,11 +704,13 @@ function ChannelCard({ channel, onUpdate, onDelete, team, linkedContent, onOpenC
         </div>
       )}
 
-      {(channel.type === 'META_ADS' || channel.type === 'GOOGLE_ADS') && (
+      {channel.type === 'META_ADS' && <MetaAdsChannelBlock channel={channel} onUpdate={onUpdate} onSynced={onRefresh} />}
+
+      {channel.type === 'GOOGLE_ADS' && (
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Campaign name in {channel.type === 'META_ADS' ? 'Meta Ads' : 'Google Ads'}</Label>
+          <Label className="text-xs text-muted-foreground">Campaign name in Google Ads</Label>
           <Input
-            defaultValue={channel.externalCampaignName ?? ''} placeholder={`e.g. ${channel.type === 'META_ADS' ? 'Otium — Raja Ampat Conversions' : 'Otium — Search Brand + Generic'}`}
+            defaultValue={channel.externalCampaignName ?? ''} placeholder="e.g. Otium — Search Brand + Generic"
             onBlur={e => onUpdate({ externalCampaignName: e.target.value })} className="h-8 text-sm"
           />
         </div>
@@ -757,11 +762,11 @@ function ChannelCard({ channel, onUpdate, onDelete, team, linkedContent, onOpenC
           />
         </div>
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Actual spend</Label>
+          <Label className="text-xs text-muted-foreground">Actual spend{metaLinked && ' (from Meta)'}</Label>
           <RupiahInput
             value={actualSpendStr} onChange={setActualSpendStr}
             onBlur={() => onUpdate({ actualSpend: actualSpendStr ? Number(actualSpendStr) : null })}
-            className="h-8 text-sm"
+            className="h-8 text-sm" disabled={metaLinked}
           />
         </div>
       </div>
@@ -787,6 +792,8 @@ function PerformanceTab({ campaign }: { campaign: Campaign }) {
         { label: 'ACTUAL SPEND', value: formatMoney(totalSpend || null), sub: totalPlanned ? `${Math.round((totalSpend / totalPlanned) * 100)}% of budget` : undefined, subTone: 'blue' },
         { label: 'CONTENT PUBLISHED', value: String((campaign.contentItems ?? []).filter(c => c.status === 'PUBLISHED').length), sub: `of ${(campaign.contentItems ?? []).length} total`, subTone: 'green' },
       ]} />
+
+      {campaign.channels.filter(c => c.type === 'META_ADS' && c.externalCampaignId).map(c => <MetaAdsPerformancePanel key={c.id} channel={c} />)}
 
       {emailChannel?.emailCampaign && (
         <div className="border rounded-xl bg-card p-5">

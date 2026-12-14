@@ -18,6 +18,9 @@ export interface CampaignChannel {
   actualSpend: number | null
   externalUrl: string | null
   externalCampaignName: string | null
+  // META_ADS: linked Meta campaign id + its ad account (act_…) — stats in MetaAdsVideoStats.tsx
+  externalCampaignId: string | null
+  externalAccountId: string | null
   emailCampaignId: string | null
   emailCampaign: { id: string; name: string; status: string; totalRecipients: number; sentCount: number; sentAt: string | null; openedCount?: number; clickedCount?: number } | null
   createdAt: string

@@ -19,6 +19,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const {
     status, ownerName, notes, plannedBudget, actualSpend, emailCampaignId, unlinkEmail, externalUrl, externalCampaignName,
+    externalCampaignId, externalAccountId,
   } = await req.json()
 
   if (emailCampaignId) {
@@ -39,6 +40,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       ...(unlinkEmail && { emailCampaignId: null }),
       ...(externalUrl !== undefined && { externalUrl: externalUrl?.trim() || null }),
       ...(externalCampaignName !== undefined && { externalCampaignName: externalCampaignName?.trim() || null }),
+      // Linked Meta campaign (digits only) / its ad account (act_…); null unlinks
+      ...(externalCampaignId !== undefined && { externalCampaignId: String(externalCampaignId ?? '').replace(/\D/g, '') || null }),
+      ...(externalAccountId !== undefined && { externalAccountId: externalAccountId?.trim() || null }),
     },
     include: { emailCampaign: { select: { id: true, name: true, status: true, totalRecipients: true, sentCount: true, sentAt: true } } },
   })

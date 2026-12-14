@@ -83,6 +83,8 @@ const PUBLIC_PATHS = [
   '/api/marketing/offline-feed/sync',
   '/api/marketing/offline-sheets/sync',
   '/api/marketing/meta-capi/live',
+  // Meta Ads stats pull — GET is cron-only (CRON_SECRET); POST checks the session itself
+  '/api/marketing/meta-ads/sync',
   // PWA manifest + service worker — must be fetchable pre-login (browsers request these
   // to decide installability before the user necessarily has a session)
   '/manifest.webmanifest',
