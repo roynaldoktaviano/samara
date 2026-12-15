@@ -1,5 +1,6 @@
-import type { LeadStage, PrismaClient } from '@prisma/client'
+import { Prisma, type LeadStage, type PrismaClient } from '@prisma/client'
 import { CONVERSION_STAGE_GROUPS, firstReachedAt } from '@/lib/deal-stage-history'
+import { readFormAttribution } from '@/lib/form-attribution'
 
 // ERP funnel per Meta campaign / ad set / ad: Enquiries → Active Communication → Booking won.
 //
@@ -13,10 +14,17 @@ import { CONVERSION_STAGE_GROUPS, firstReachedAt } from '@/lib/deal-stage-histor
 // This submission's own touch (last*) is tried first, then the visitor's first touch (utm*).
 // Instant-form leads (source META_LEAD_AD) carry the campaign / ad names the same way.
 //
+// Lead-magnet requests (a form with a PDF) count as enquiries too, source LEAD_MAGNET: once the guest
+// is a lead the request is already an Inquiry (src/lib/lead-magnet-lead.ts); before that it's only a
+// LeadMagnetSend, matched by the UTMs of its tracking (this request's own, then the first touch) —
+// one enquiry per request either way, never both. Funnel.leadMagnet says how many of them they are.
+//
 // AC = a deal of the enquiry (its own deal, else its lead's deals) reached In Active Communication or
 // later (stage history, or its current stage); Won = a deal is Closed Won; revenue = its amountUsd.
 // Test deals are left out. Counts: enquiries; AC and Won per distinct lead; revenue per distinct deal.
 
+/** = LEAD_MAGNET_INQUIRY_SOURCE (src/lib/lead-magnet-lead.ts — not imported: it pulls in the form intake) */
+const LEAD_MAGNET_INQUIRY_SOURCE = 'LEAD_MAGNET'
 const AC = new Set<LeadStage>(CONVERSION_STAGE_GROUPS.AC)
 const TEST_SOURCE = /^(test|testt|qa|qa_.*|qa\d+|bot-.*)$/i
 
@@ -147,11 +155,47 @@ export async function attributedEnquiries(db: PrismaClient, opts: { since?: Date
       lead: { select: { name: true } },
     },
   })
-  const matched: { inq: typeof inquiries[number]; m: MetaMatch }[] = []
+  type Row = {
+    id: string; createdAt: Date; source: string; utmSource: string | null
+    leadId: string | null; dealId: string | null; name: string | null
+  }
+  const matched: { inq: Row; m: MetaMatch }[] = []
   for (const inq of inquiries) {
     if (TEST_SOURCE.test(inq.lastSource ?? inq.utmSource ?? '')) continue
     const m = matchInquiry(ix, inq)
-    if (m && (!opts.campaignId || m.campaignId === opts.campaignId)) matched.push({ inq, m })
+    if (m && (!opts.campaignId || m.campaignId === opts.campaignId)) {
+      matched.push({ inq: { ...inq, utmSource: inq.lastSource ?? inq.utmSource, name: inq.lead?.name ?? null }, m })
+    }
+  }
+
+  // Lead-magnet requests not (yet) an Inquiry. The Inquiry made from one keeps the request's
+  // createdAt, so the same range finds it.
+  const [sends, madeInquiries] = await Promise.all([
+    db.leadMagnetSend.findMany({
+      where: { ...((opts.since || untilEnd) && { createdAt: { ...(opts.since && { gte: opts.since }), ...(untilEnd && { lt: untilEnd }) } }), tracking: { not: Prisma.AnyNull } },
+      select: { id: true, createdAt: true, name: true, email: true, leadId: true, dealId: true, tracking: true },
+    }),
+    db.inquiry.findMany({
+      where: { source: LEAD_MAGNET_INQUIRY_SOURCE, ...((opts.since || untilEnd) && { createdAt: { ...(opts.since && { gte: opts.since }), ...(untilEnd && { lt: untilEnd }) } }) },
+      select: { rawPayload: true },
+    }),
+  ])
+  const asInquiry = new Set(madeInquiries.map(i => (i.rawPayload as Record<string, unknown> | null)?.leadMagnetSendId).filter(Boolean))
+  for (const send of sends) {
+    if (asInquiry.has(send.id)) continue
+    const a = readFormAttribution(send.tracking)
+    if (!a || TEST_SOURCE.test(a.current.source ?? a.firstTouch?.source ?? '')) continue
+    const m = matchTouch(ix, a.current.campaign, a.current.term, a.current.content)
+      ?? (a.firstTouch ? matchTouch(ix, a.firstTouch.campaign, a.firstTouch.term, a.firstTouch.content) : null)
+    if (m && (!opts.campaignId || m.campaignId === opts.campaignId)) {
+      matched.push({
+        inq: {
+          id: send.id, createdAt: send.createdAt, source: LEAD_MAGNET_INQUIRY_SOURCE, utmSource: a.current.source ?? a.firstTouch?.source ?? null,
+          leadId: send.leadId, dealId: send.dealId, name: send.name || send.email,
+        },
+        m,
+      })
+    }
   }
 
   // Deals: the enquiry's own, else every deal of its lead
@@ -177,7 +221,7 @@ export async function attributedEnquiries(db: PrismaClient, opts: { since?: Date
     const top = [...real].sort((a, b) => STAGE_RANK.indexOf(b.stage) - STAGE_RANK.indexOf(a.stage))[0]
     out.push({
       ...m,
-      id: inq.id, createdAt: inq.createdAt, name: inq.lead?.name ?? null, source: inq.source, utmSource: inq.lastSource ?? inq.utmSource,
+      id: inq.id, createdAt: inq.createdAt, name: inq.name, source: inq.source, utmSource: inq.utmSource,
       leadId: inq.leadId, dealId: top?.id ?? null, stage: top?.stage ?? null,
       ac: real.some(d => acAt.has(d.id) || AC.has(d.stage)),
       won: won.length > 0,
@@ -188,8 +232,9 @@ export async function attributedEnquiries(db: PrismaClient, opts: { since?: Date
   return out.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 }
 
-export interface Funnel { enquiries: number; ac: number; won: number; revenueUsd: number }
-export const emptyFunnel = (): Funnel => ({ enquiries: 0, ac: 0, won: 0, revenueUsd: 0 })
+/** leadMagnet: how many of the enquiries are lead-magnet (PDF) requests */
+export interface Funnel { enquiries: number; leadMagnet: number; ac: number; won: number; revenueUsd: number }
+export const emptyFunnel = (): Funnel => ({ enquiries: 0, leadMagnet: 0, ac: 0, won: 0, revenueUsd: 0 })
 
 /** Funnel totals of a set of enquiries — AC / Won per distinct lead, revenue per distinct deal. */
 export function funnelOf(list: AttributedEnquiry[]): Funnel {
@@ -200,7 +245,7 @@ export function funnelOf(list: AttributedEnquiry[]): Funnel {
     if (e.won) wonKeys.add(key)
     for (const d of e.wonDeals) wonDeals.set(d.id, d.usd)
   }
-  return { enquiries: list.length, ac: acKeys.size, won: wonKeys.size, revenueUsd: [...wonDeals.values()].reduce((s, v) => s + v, 0) }
+  return { enquiries: list.length, leadMagnet: list.filter(e => e.source === LEAD_MAGNET_INQUIRY_SOURCE).length, ac: acKeys.size, won: wonKeys.size, revenueUsd: [...wonDeals.values()].reduce((s, v) => s + v, 0) }
 }
 
 /** Funnel per key (campaignId / adsetId / adId). */

@@ -315,7 +315,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const [contacts, setContacts] = useState<LeadContact[] | null>(null)
   const [attributionInquiry, setAttributionInquiry] = useState<Inquiry | null>(null)
   const [pageViews, setPageViews] = useState<PageView[] | null>(null)
-  const [detailTab, setDetailTab] = useState('overview')
+  const [detailTab, setDetailTab] = useState('submissions')
 
   // single delete
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null)
@@ -434,7 +434,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   const openDetail = (l: Lead) => {
     setDetail(l)
     setDetailOpen(true)
-    setDetailTab('overview')
+    setDetailTab('submissions')
     setInquiries(null)
     fetch(`/api/leads/${l.id}/inquiries`).then(r => r.ok ? r.json() : []).then(setInquiries).catch(() => setInquiries([]))
     setContacts(null)
@@ -1383,7 +1383,6 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
               {/* ── Tabs ────────────────────────────────────────────────── */}
               <Tabs value={detailTab} onValueChange={setDetailTab} className="gap-4 min-w-0">
                 <TabsList className="w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1">
-                  <TabsTrigger value="overview" className={DETAIL_TAB}><LayoutGrid /> Overview</TabsTrigger>
                   <TabsTrigger value="submissions" className={DETAIL_TAB}>
                     <Inbox /> Submissions{detailTimeline && <TabCount n={detailTimeline.length} />}
                   </TabsTrigger>
@@ -1391,6 +1390,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
                   <TabsTrigger value="journey" className={DETAIL_TAB}>
                     <Route /> Website Journey{pageViews && <TabCount n={pageViews.length} />}
                   </TabsTrigger>
+                  <TabsTrigger value="overview" className={DETAIL_TAB}><LayoutGrid /> Overview</TabsTrigger>
                 </TabsList>
 
                 {/* Overview: the deal (stage / owner), highlights, bookings, Freshsales history */}

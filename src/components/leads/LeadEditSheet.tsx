@@ -1,14 +1,14 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Loader2, User, Check, ChevronsUpDown, Search } from 'lucide-react'
+import { Loader2, User, Check, ChevronsUpDown, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { NATIONALITIES } from '@/lib/nationalities'
 import { LEAD_ENTRY_SOURCES, LEAD_ENTRY_SOURCE_LABEL } from '@/lib/lead-entry-source'
@@ -513,10 +513,16 @@ export default function LeadEditSheet({ open, leadId, dealId, onClose, onSaved }
 
   const displayName = [form.firstName, form.lastName].filter(Boolean).join(' ') || leadName
 
+  // Opened from a Sales Pipeline deal → it's the deal's trip being edited: trip fields first
+  const fromDeal = isEdit && !!dealId
+  const title = !isEdit ? 'New Lead' : fromDeal ? 'Edit deal' : 'Edit Lead'
+
+  // A popup (full screen on phones), like the Sales Pipeline deal popup it is opened from
   return (
-    <Sheet open={open} onOpenChange={v => { if (!v) onClose() }}>
-      <SheetContent className="w-[95vw] sm:w-120 sm:max-w-none p-0 flex flex-col overflow-hidden">
-        <SheetTitle className="sr-only">{isEdit ? 'Edit Lead' : 'Add Lead'}</SheetTitle>
+    <Dialog open={open} onOpenChange={v => { if (!v && !saving) onClose() }}>
+      <DialogContent showCloseButton={false}
+        className="p-0 gap-0 flex flex-col overflow-hidden sm:max-w-2xl max-h-[calc(100dvh-4rem)]
+          max-sm:max-w-none max-sm:w-screen max-sm:h-[100dvh] max-sm:max-h-none max-sm:rounded-none max-sm:border-0">
 
         {/* Header */}
         <div className="bg-brand px-5 pt-5 pb-4 text-brand-foreground shrink-0">
@@ -527,25 +533,37 @@ export default function LeadEditSheet({ open, leadId, dealId, onClose, onSaved }
                 : displayName ? getInitials(displayName) : <User className="h-4.5 w-4.5 opacity-70" />}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[9px] uppercase tracking-widest text-white/50 font-semibold mb-0.5">
-                {isEdit ? 'Edit Lead' : 'New Lead'}
-              </p>
-              <p className="font-semibold text-[15px] leading-snug truncate">
+              <DialogDescription className="text-[9px] uppercase tracking-widest text-white/50 font-semibold mb-0.5">
+                {title}
+              </DialogDescription>
+              <DialogTitle className="font-semibold text-[15px] leading-snug truncate">
                 {loading ? 'Loading…' : (displayName || 'Enter name below')}
-              </p>
+              </DialogTitle>
             </div>
+            <DialogClose className="shrink-0 -mr-1 rounded-md p-1.5 text-white/70 hover:text-white hover:bg-white/10 transition-colors" aria-label="Close">
+              <X className="h-4 w-4" />
+            </DialogClose>
           </div>
         </div>
 
         {/* Body */}
         {loading ? (
-          <div className="flex-1 flex items-center justify-center">
+          <div className="flex-1 min-h-48 flex items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
-            <ProfileFields form={form} setForm={setForm} />
-            <QualificationFields form={form} setForm={setForm} stage={stage} />
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+            {fromDeal ? (
+              <>
+                <QualificationFields form={form} setForm={setForm} stage={stage} />
+                <ProfileFields form={form} setForm={setForm} />
+              </>
+            ) : (
+              <>
+                <ProfileFields form={form} setForm={setForm} />
+                <QualificationFields form={form} setForm={setForm} stage={stage} />
+              </>
+            )}
             {isAdmin && dealIsTest && (
               <label className="flex items-start gap-2.5 rounded-lg border border-dashed p-3 cursor-pointer">
                 <input type="checkbox" className="mt-0.5 accent-primary" checked={dealIsTest.now} onChange={e => setDealIsTest({ ...dealIsTest, now: e.target.checked })} />
@@ -559,8 +577,8 @@ export default function LeadEditSheet({ open, leadId, dealId, onClose, onSaved }
         )}
 
         {/* Footer */}
-        <div className="shrink-0 px-5 py-3.5 border-t space-y-2.5">
-          <div className="flex items-center justify-end gap-2">
+        <div className="shrink-0 px-5 sm:px-6 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t">
+          <div className="flex items-center justify-end gap-2 max-sm:grid max-sm:grid-cols-2">
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button
               variant="brand"
@@ -572,7 +590,7 @@ export default function LeadEditSheet({ open, leadId, dealId, onClose, onSaved }
             </Button>
           </div>
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

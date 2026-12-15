@@ -70,6 +70,9 @@ export async function currentPushEndpoint(): Promise<string | null> {
 // that only allow subscribe() from a user gesture accept it).
 export async function subscribeToPush(opts: { fresh?: boolean } = {}): Promise<{ ok: true; healed?: boolean } | { ok: false; error: string }> {
   if (!isPushSupported()) return { ok: false, error: 'Push notifications are not supported in this browser' }
+  // ServiceWorkerRegister deliberately skips (and evicts) the worker in dev, so
+  // `serviceWorker.ready` would never resolve — bail out instead of timing out.
+  if (process.env.NODE_ENV !== 'production') return { ok: false, error: 'Push notifications are disabled in development' }
 
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
   if (!publicKey) return { ok: false, error: 'Push is not configured' }

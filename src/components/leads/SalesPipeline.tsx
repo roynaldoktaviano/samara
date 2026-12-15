@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { CalendarDays, Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2, Plus, History } from 'lucide-react'
+import { CalendarDays, Loader2, MessageCircle, Search, Pencil, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, UserPlus, Instagram, BellRing, Zap, Facebook, Lock, FileText, Link2, Plus, History, Mail, Phone, MessagesSquare, SlidersHorizontal, CheckCircle2, ExternalLink } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/format'
 import { roleMatches } from '@/lib/role-utils'
@@ -28,6 +27,10 @@ import DealBookingHistory from '@/components/leads/DealBookingHistory'
 import LinkBookingDialog from '@/components/leads/LinkBookingDialog'
 import NewDealDialog from '@/components/leads/NewDealDialog'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
+import EmailFollowUpDialog from '@/components/email-inbox/EmailFollowUpDialog'
+import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
+import LeadConversations, { type OpenConversation } from '@/components/leads/LeadConversations'
+import LogFollowUpDialog from '@/components/leads/LogFollowUpDialog'
 import { leadDealName, type DealTripType } from '@/lib/deal-name'
 import { DealTaskButton, DealTasksSection, TaskSourceSwitch, useTaskSource, type OpenTaskStub } from '@/components/leads/DealTasks'
 
@@ -111,6 +114,11 @@ interface SalesUser { id: string; name: string | null; email: string }
 const ASSIGN_REASON_LABEL = { AUTO_DISTRIBUTION: 'Auto distribution', CLAIM: 'Self-claimed', MANUAL: 'Set by admin', STAGNANT: 'Reassigned (24h without follow-up)' }
 
 const QUALITY_COLOR = { HOT: 'bg-destructive/15 text-destructive', WARM: 'bg-warning/15 text-warning', COLD: 'bg-info/15 text-info' }
+
+const SECTION_LABEL = 'text-xs font-medium uppercase tracking-wide text-muted-foreground'
+
+const nameInitials = (name?: string | null) =>
+  (name ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('') || '?'
 
 function relTime(iso: string) {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
@@ -205,6 +213,15 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   const role = (session?.user as { role?: string })?.role ?? ''
   const isAdmin = roleMatches(role, ['ADMIN'])
   const myId = session?.user?.id
+  // Follow-ups go out through the Chat module's WA / Email APIs, which only ADMIN / SALES can use (same rule as Leads).
+  const canFollowUp = roleMatches(role, ['ADMIN', 'SALES'])
+  const [waFollowUp, setWaFollowUp] = useState<PipelineLead | null>(null)
+  const [emailFollowUp, setEmailFollowUp] = useState<PipelineLead | null>(null)
+  const [convoLeadId, setConvoLeadId] = useState<string | null>(null)
+  // "Log follow-up" — chased outside the ERP (own WA, a call), so the deal stops showing Follow-up due
+  const [logFollowUpFor, setLogFollowUpFor] = useState<PipelineLead | null>(null)
+  // Phones: filters fold away behind one button so the board starts higher up
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const [columns, setColumns] = useState<Column[]>([])
   const [unsorted, setUnsorted] = useState<UnsortedChat[]>([])
@@ -260,6 +277,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   }, [searchInput])
 
   const filterKey = [channel, brand, owner, search, period, closedPeriod, dealSource].join('|')
+  // Filters moved off their defaults — the count on the phones' Filters button
+  const activeFilters = [dealSource !== 'all', period !== '30', channel !== 'all', brand !== 'all', isAdmin && owner !== 'all', taskSource !== 'all'].filter(Boolean).length
   const load = useCallback(async () => {
     const params = new URLSearchParams()
     if (channel !== 'all') params.set('channel', channel)
@@ -444,6 +463,34 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     }
   }
 
+  // WhatsApp: a deal that already has a chat opens it in the inbox (free text inside 24h, template
+  // after); no chat yet → the template follow-up, same as Leads.
+  const canWhatsapp = (l: PipelineLead) => l.whatsappConversations.length > 0 || (canFollowUp && !!l.phone)
+  const canEmail = (l: PipelineLead) => canFollowUp && !!l.email
+  const openWhatsapp = (l: PipelineLead) => {
+    const chat = l.whatsappConversations[0]
+    if (chat) onOpenChat(chat.id)
+    else setWaFollowUp(l)
+  }
+  // Same as Leads: once sent, go to the thread in the inbox.
+  async function sendWhatsappFollowUp(payload: NewChatPayload) {
+    const res = await fetch('/api/whatsapp/conversations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, error: data?.error ?? 'Failed to start conversation' }
+    setWaFollowUp(null)
+    if (data.providerError) toast.error(`Saved, but WhatsApp rejected it: ${data.providerError}`)
+    else toast.success('WhatsApp follow-up sent')
+    onOpenChat(data.conversationId)
+    return { ok: true }
+  }
+  const openConversation: OpenConversation = t => {
+    if (t.type === 'whatsapp') onOpenChat(t.id)
+    else if (t.type === 'meta') onOpenMetaChat?.(t.id)
+    else onOpenEmail?.(t.id)
+  }
+
   function onDrop(stage: LeadStage) {
     const lead = allLeads.find(l => l.id === dragId)
     setDragId(null)
@@ -544,12 +591,26 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           {isClosed(stage) && l.stageUpdatedAt && (
                             <span className="shrink-0 tabular-nums" title={`${stage === 'CLOSED_WON' ? 'Won' : 'Lost'} on`}>{formatDate(l.stageUpdatedAt)}</span>
                           )}
-                          <span className="flex items-center gap-2 shrink-0">
+                          <span className="flex items-center gap-1.5 shrink-0">
                           {waiting !== null && (
                             <span className={cn('flex items-center gap-0.5 font-medium shrink-0', waiting >= STAGNANT_HOURS ? 'text-destructive' : 'text-warning')}
                               title="Guest's last message has no reply yet">
                               <Clock className="h-3 w-3" /> No reply {waiting < 1 ? `${Math.max(1, Math.round(waiting * 60))} min` : `${Math.floor(waiting)}h`}
                             </span>
+                          )}
+                          {!isClosed(stage) && canEmail(l) && (
+                            <button type="button" aria-label={`Email ${l.name}`} title="Follow up by Email"
+                              onClick={e => { e.stopPropagation(); setEmailFollowUp(l) }}
+                              className="inline-flex items-center justify-center size-6 max-md:size-8 rounded-full border text-muted-foreground hover:text-info hover:border-info/50 hover:bg-info/10 transition-colors">
+                              <Mail className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {!isClosed(stage) && canWhatsapp(l) && (
+                            <button type="button" aria-label={`WhatsApp ${l.name}`} title={chat ? 'Open WhatsApp chat' : 'Follow up by WhatsApp'}
+                              onClick={e => { e.stopPropagation(); openWhatsapp(l) }}
+                              className="inline-flex items-center justify-center size-6 max-md:size-8 rounded-full border text-muted-foreground hover:text-success hover:border-success/50 hover:bg-success/10 transition-colors">
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </button>
                           )}
                           <DealTaskButton dealId={l.id} dealName={cardTitle(l)} dealOwnerId={l.owner?.id ?? null} openTasks={l.openTasks ?? []} source={taskSource} onChanged={load} />
                           </span>
@@ -565,81 +626,100 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+      <div className="space-y-3">
+        <div className="min-w-0">
           <h2 className="text-2xl font-bold tracking-tight">Sales Pipeline</h2>
-          <p className="max-sm:hidden text-sm text-muted-foreground">One card per deal from website, WhatsApp, Instagram, email and manual entry. Cards move on their own as you chat, book and invoice — drag to move by hand. Won and Lost deals are read-only.</p>
+          <p className="max-sm:hidden text-sm text-muted-foreground max-w-4xl">One card per deal from website, WhatsApp, Instagram, email and manual entry. Cards move on their own as you chat, book and invoice — drag to move by hand. Won and Lost deals are read-only.</p>
         </div>
-        {/* Phones: search full width, dropdowns in a 2-column grid */}
-        <div className="w-full sm:w-auto grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <div className="relative col-span-2 sm:w-56">
+        {/* Toolbar — one wrapping row on desktop; phones get search + a Filters button that folds the rest */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-0 sm:flex-none sm:w-64">
             <Search className="absolute left-3 sm:left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 sm:h-3.5 sm:w-3.5 text-muted-foreground pointer-events-none" />
             <Input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search name / email / number" aria-label="Search leads"
               className="pl-9 sm:pl-8 max-sm:h-10 max-sm:rounded-full max-sm:bg-muted/60 max-sm:border-0" />
           </div>
-          <RadioGroup value={dealSource} onValueChange={v => setDealSource(v as DealSource)} aria-label="Deal source"
-            className="col-span-2 flex items-center gap-4 h-9 px-3 rounded-md border bg-card">
-            {(['erp', 'all'] as DealSource[]).map(s => (
-              <label key={s} className="flex items-center gap-2 text-sm cursor-pointer whitespace-nowrap">
-                <RadioGroupItem value={s} />
-                {DEAL_SOURCE_LABEL[s]}
-              </label>
-            ))}
-          </RadioGroup>
-          <div className="col-span-2 flex items-center gap-2 h-9" title="Which tasks the card task icons count">
-            <span className="text-xs text-muted-foreground">Tasks</span>
-            <TaskSourceSwitch value={taskSource} onChange={setTaskSource} />
-          </div>
-          <Select value={period} onValueChange={v => setPeriod(v as BoardPeriod)}>
-            <SelectTrigger aria-label="Period" className="w-full sm:w-40">
-              <CalendarDays className="h-4 w-4 text-muted-foreground" />
-              <SelectValue>{boardPeriodLabel(period)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {BOARD_PERIODS.map(p => <SelectItem key={p} value={p}>{boardPeriodLabel(p)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Select value={channel} onValueChange={v => setChannel(v as Channel)}>
-            <SelectTrigger aria-label="Filter by channel" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {(Object.keys(CHANNEL_LABEL) as Channel[]).map(c => <SelectItem key={c} value={c}>{CHANNEL_LABEL[c]}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Select value={brand} onValueChange={v => setBrand(v as WhatsappBrand | 'all')}>
-            <SelectTrigger aria-label="Filter by brand" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All pipelines</SelectItem>
-              {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]} pipeline</SelectItem>)}
-            </SelectContent>
-          </Select>
-          {isAdmin && (
-            <Select value={owner} onValueChange={setOwner}>
-              <SelectTrigger aria-label="Filter by owner" className="w-full sm:w-44 max-sm:col-span-2"><SelectValue /></SelectTrigger>
+          <Button type="button" variant="outline" size="icon" aria-expanded={filtersOpen} aria-label="Filters"
+            className={cn('sm:hidden relative size-10 shrink-0 rounded-full', filtersOpen && 'border-primary/50 bg-primary/5 text-primary-strong')}
+            onClick={() => setFiltersOpen(o => !o)}>
+            <SlidersHorizontal className="h-4 w-4" />
+            {activeFilters > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-4 tabular-nums">{activeFilters}</span>
+            )}
+          </Button>
+          <div className={cn('w-full grid grid-cols-2 gap-2 sm:contents', !filtersOpen && 'max-sm:hidden')}>
+            <div role="radiogroup" aria-label="Deal source" className="col-span-2 sm:col-span-1 grid grid-cols-2 sm:inline-flex h-9 rounded-md border bg-card p-0.5">
+              {(['erp', 'all'] as DealSource[]).map(s => (
+                <button key={s} type="button" role="radio" aria-checked={dealSource === s} onClick={() => setDealSource(s)}
+                  className={cn('px-3 rounded text-sm font-medium whitespace-nowrap transition-colors',
+                    dealSource === s ? 'bg-primary/10 text-primary-strong' : 'text-muted-foreground hover:text-foreground')}>
+                  {DEAL_SOURCE_LABEL[s]}
+                </button>
+              ))}
+            </div>
+            <Select value={period} onValueChange={v => setPeriod(v as BoardPeriod)}>
+              <SelectTrigger aria-label="Period" className="w-full sm:w-40">
+                <CalendarDays className="h-4 w-4 text-muted-foreground" />
+                <SelectValue>{boardPeriodLabel(period)}</SelectValue>
+              </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All sales</SelectItem>
-                <SelectItem value="unassigned">No owner</SelectItem>
-                {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                {BOARD_PERIODS.map(p => <SelectItem key={p} value={p}>{boardPeriodLabel(p)}</SelectItem>)}
               </SelectContent>
             </Select>
-          )}
+            <Select value={channel} onValueChange={v => setChannel(v as Channel)}>
+              <SelectTrigger aria-label="Filter by channel" className="w-full sm:w-40"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {(Object.keys(CHANNEL_LABEL) as Channel[]).map(c => <SelectItem key={c} value={c}>{CHANNEL_LABEL[c]}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={brand} onValueChange={v => setBrand(v as WhatsappBrand | 'all')}>
+              <SelectTrigger aria-label="Filter by brand" className={cn('w-full sm:w-40', !isAdmin && 'max-sm:col-span-2')}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All pipelines</SelectItem>
+                {brands.map(b => <SelectItem key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]} pipeline</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {isAdmin && (
+              <Select value={owner} onValueChange={setOwner}>
+                <SelectTrigger aria-label="Filter by owner" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All sales</SelectItem>
+                  <SelectItem value="unassigned">No owner</SelectItem>
+                  {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+            <div className="col-span-2 flex items-center justify-between sm:justify-start gap-2 h-9 sm:ml-auto" title="Which tasks the card task icons count">
+              <span className="text-xs text-muted-foreground">Card tasks</span>
+              <TaskSourceSwitch value={taskSource} onChange={setTaskSource} />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Triage strip — WhatsApp chats nobody has categorised yet */}
+      {/* Triage strip — WhatsApp chats nobody has categorised yet. Nothing to sort → one quiet line. */}
       {(channel === 'all' || channel === 'whatsapp') && (
+        unsorted.length === 0 ? (
+          <div className="rounded-xl border bg-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <Inbox className="h-4 w-4 text-muted-foreground" /> Uncategorized WhatsApp chats
+              <Badge variant="secondary" className="tabular-nums">0</Badge>
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CheckCircle2 className="h-3.5 w-3.5 text-success" /> All chats categorized
+            </span>
+          </div>
+        ) : (
         <div className="rounded-xl border bg-card">
           <button type="button" aria-expanded={triageOpen} onClick={() => setTriageOpen(o => !o)} className="w-full flex items-center justify-between px-4 py-3">
             <span className="flex items-center gap-2 text-sm font-semibold">
               <Inbox className="h-4 w-4" /> Uncategorized WhatsApp chats
-              <Badge variant="secondary" className={unsorted.length ? 'bg-warning/15 text-warning' : ''}>{unsorted.length}</Badge>
+              <Badge variant="secondary" className="bg-warning/15 text-warning tabular-nums">{unsorted.length}</Badge>
             </span>
             {triageOpen ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
           </button>
           {triageOpen && (
             <div className="border-t divide-y max-h-72 overflow-y-auto">
-              {unsorted.length === 0 ? (
-                <p className="px-4 py-4 text-sm text-muted-foreground">All chats have been categorized.</p>
-              ) : unsorted.map(c => (
+              {unsorted.map(c => (
                 <div key={c.id} className="px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="min-w-0 flex-1 max-sm:basis-full">
                     <p className="text-sm font-medium truncate">
@@ -655,8 +735,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                       <MessageCircle className="h-3.5 w-3.5" />
                     </Button>
                     {TRIAGE_OPTIONS.map(cat => (
-                      <Button key={cat} size="sm" variant={cat === 'SALES' ? 'default' : 'outline'} className="h-7 px-2.5 text-xs max-sm:h-8 max-sm:px-1"
-                        style={cat === 'SALES' ? { backgroundColor: WA_GREEN } : undefined}
+                      <Button key={cat} size="sm" variant={cat === 'SALES' ? 'success' : 'outline'} className="h-7 px-2.5 text-xs max-sm:h-8 max-sm:px-1"
                         disabled={triaging === c.id} onClick={() => triage(c, cat)}>
                         {TRIAGE_SHORT[cat]}
                       </Button>
@@ -667,6 +746,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
             </div>
           )}
         </div>
+        )
       )}
 
       {/* Board */}
@@ -768,373 +848,504 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
         </>
       )}
 
-      {/* Lead detail */}
-      <Sheet open={!!selected} onOpenChange={v => { if (!v) setSelectedId(null) }}>
-        <SheetContent className="w-full sm:max-w-md overflow-y-auto p-0 gap-0">
+      {/* Deal detail — a popup (full screen on phones): who + quick WhatsApp / Email up top, pipeline
+          controls on the left, conversation / history on the right */}
+      <Dialog open={!!selected} onOpenChange={v => { if (!v) setSelectedId(null) }}>
+        <DialogContent
+          className="p-0 gap-0 flex flex-col overflow-hidden sm:max-w-5xl max-h-[calc(100dvh-4rem)] md:h-[min(56rem,calc(100dvh-4rem))]
+            max-sm:max-w-none max-sm:w-screen max-sm:h-[100dvh] max-sm:max-h-none max-sm:rounded-none max-sm:border-0 max-sm:overflow-y-auto max-sm:overscroll-contain">
           {selected && (() => {
             const value = dealValue(selected)
-            const contact = [selected.phone, selected.email].filter(Boolean).join(' · ')
             const hasChannel = selected._count.inquiries > 0 || selected.whatsappConversations.length > 0 || selected.instagramConversations.length > 0
+            const closed = isClosed(selected.stage)
+            const showWa = canWhatsapp(selected)
+            const showEmail = canEmail(selected)
+            const waLabel = selected.whatsappConversations.length > 0 ? 'Open WhatsApp chat' : 'Follow up by WhatsApp'
+            const valueBlock = (
+              <>
+                <p className="text-xl font-semibold tabular-nums leading-tight">{value ? money(value.amount, value.currency) : '—'}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {!value ? 'No value yet' : value.estimate ? 'Budget estimate' : selected.booking ? 'Booking total' : 'Quoted amount'}
+                </p>
+              </>
+            )
+            const waButton = (className?: string) => showWa ? (
+              <Button variant="outline" size="sm" title={waLabel} onClick={() => openWhatsapp(selected)}
+                className={cn('text-success border-success/30 hover:bg-success/10 hover:text-success', className)}>
+                <MessageCircle className="h-4 w-4" /> WhatsApp
+              </Button>
+            ) : null
+            const emailButton = (className?: string) => showEmail ? (
+              <Button variant="outline" size="sm" title="Follow up by Email" onClick={() => setEmailFollowUp(selected)}
+                className={cn('text-info border-info/30 hover:bg-info/10 hover:text-info', className)}>
+                <Mail className="h-4 w-4" /> Email
+              </Button>
+            ) : null
             return (
-              <div className="divide-y">
-                {/* Deal header — same name as on the card, the guest page and booking history */}
-                <div className="px-5 pt-5 pb-4 pr-12 space-y-2">
-                  {nameDraft === null ? (
-                    <div className="flex items-start gap-1.5">
-                      <SheetTitle className="text-base font-semibold leading-snug text-primary break-words">{cardTitle(selected)}</SheetTitle>
-                      {(!isClosed(selected.stage) || isAdmin) && (
-                        <button type="button" onClick={() => setNameDraft(cardTitle(selected))}
-                          className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                          title="Rename deal" aria-label="Rename deal">
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
+              <>
+                {/* ── Header ─────────────────────────────────────────────── */}
+                <DialogHeader className="shrink-0 border-b px-5 pt-5 pb-4 pr-12 gap-3 text-left">
+                  <div className="flex items-start gap-3">
+                    <div className="max-sm:hidden size-11 shrink-0 rounded-full bg-primary/10 text-primary-strong flex items-center justify-center text-sm font-semibold" aria-hidden>
+                      {nameInitials(selected.guestName || selected.name)}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {nameDraft === null ? (
+                        <div className="flex items-start gap-1">
+                          <DialogTitle className="text-lg font-semibold leading-snug text-primary-strong break-words">{cardTitle(selected)}</DialogTitle>
+                          {(!closed || isAdmin) && (
+                            <button type="button" onClick={() => setNameDraft(cardTitle(selected))}
+                              className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                              title="Rename deal" aria-label="Rename deal">
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <form className="space-y-1.5" onSubmit={e => { e.preventDefault(); void saveDealName(selected, nameDraft.trim() && nameDraft.trim() !== autoTitle(selected) ? nameDraft : null) }}>
+                          <DialogTitle className="sr-only">{cardTitle(selected)}</DialogTitle>
+                          <Input autoFocus value={nameDraft} maxLength={300} disabled={nameSaving} aria-label="Deal name"
+                            onChange={e => setNameDraft(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNameDraft(null) } }}
+                            className="h-9 text-sm font-medium" />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button type="submit" size="sm" className="h-7 px-2.5 text-xs" disabled={nameSaving}>
+                              {nameSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={nameSaving} onClick={() => setNameDraft(null)}>Cancel</Button>
+                            {selected.customName && (
+                              <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 px-2.5 text-xs" disabled={nameSaving}
+                                onClick={() => void saveDealName(selected, null)} title={autoTitle(selected)}>
+                                Use automatic name
+                              </Button>
+                            )}
+                          </div>
+                          {selected.customName && <p className="text-[11px] text-muted-foreground break-words">Automatic: {autoTitle(selected)}</p>}
+                        </form>
+                      )}
+                      <DialogDescription asChild>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                          <Badge className={`${LEAD_STAGE_COLOR[selected.stage]} border-transparent`}>{LEAD_STAGE_LABEL[selected.stage]}</Badge>
+                          <span>{WHATSAPP_BRAND_LABELS[selected.brand]}</span>
+                          {selected.orderId && (
+                            <span className="font-mono" title={selected.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>
+                              · {selected.orderId}
+                            </span>
+                          )}
+                          <span>· Received {relTime(selected.createdAt)}</span>
+                        </div>
+                      </DialogDescription>
+                    </div>
+                    <div className="max-sm:hidden shrink-0 text-right">{valueBlock}</div>
+                  </div>
+
+                  {/* Who to contact */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+                    <span className="min-w-0 break-words">
+                      {viaAgent(selected) && <span className="text-muted-foreground">Guest <span className="font-medium text-foreground">{selected.guestName}</span> · via </span>}
+                      <span className="font-medium">{selected.name}</span>
+                      {viaAgent(selected) && selected.agentName && selected.agentName !== selected.name && <span className="text-muted-foreground"> ({selected.agentName})</span>}
+                    </span>
+                    {selected.phone && (
+                      <a href={`tel:${selected.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground tabular-nums">
+                        <Phone className="h-3.5 w-3.5 shrink-0" /> {selected.phone}
+                      </a>
+                    )}
+                    {selected.email && (
+                      <span className="flex items-center gap-1.5 min-w-0 text-muted-foreground">
+                        <Mail className="h-3.5 w-3.5 shrink-0" /> <span className="truncate select-all">{selected.email}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="sm:hidden">{valueBlock}</div>
+
+                  {/* Actions — WhatsApp / Email live in the bottom bar on phones */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {waButton('max-sm:hidden')}
+                    {emailButton('max-sm:hidden')}
+                    {selected.leadId && (
+                      <Button variant="outline" size="icon" className="size-8 shrink-0" title="Conversations" aria-label="View conversations"
+                        onClick={() => setConvoLeadId(selected.leadId)}>
+                        <MessagesSquare className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {selected.booking && (
+                      <Button variant="outline" size="sm" className="font-mono text-xs" disabled={!onOpenBooking} onClick={() => onOpenBooking?.(selected.booking!.id)} title="Open booking">
+                        {selected.booking.bookingCode} · {selected.booking.status.replace(/_/g, ' ')} <ExternalLink className="h-3 w-3" />
+                      </Button>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+                      {selected.leadId && !closed && (
+                        <Button size="sm" variant="ghost" className="text-xs" onClick={() => setNewDealFor(selected)}
+                          title="An agent asking for another client? Give that guest a deal of their own.">
+                          <Plus className="h-3.5 w-3.5" /> Another guest
+                        </Button>
+                      )}
+                      {!selected.booking && !closed && (
+                        <Button size="sm" variant="ghost" className="text-xs" onClick={() => setLinkDeal(selected)}
+                          title="Booked under another name (agent's guest, repeat guest)? Link the booking so it moves this deal.">
+                          <Link2 className="h-3.5 w-3.5" /> Link booking
+                        </Button>
                       )}
                     </div>
-                  ) : (
-                    <form className="space-y-1.5" onSubmit={e => { e.preventDefault(); void saveDealName(selected, nameDraft.trim() && nameDraft.trim() !== autoTitle(selected) ? nameDraft : null) }}>
-                      <SheetTitle className="sr-only">{cardTitle(selected)}</SheetTitle>
-                      <Input autoFocus value={nameDraft} maxLength={300} disabled={nameSaving} aria-label="Deal name"
-                        onChange={e => setNameDraft(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNameDraft(null) } }}
-                        className="h-9 text-sm font-medium" />
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button type="submit" size="sm" className="h-7 px-2.5 text-xs" disabled={nameSaving}>
-                          {nameSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
+                  </div>
+                </DialogHeader>
+
+                {/* ── Body: two columns from tablet-landscape up, one scroll on phones ─────────── */}
+                <div className="flex-1 min-h-0 overflow-y-auto max-sm:flex-none max-sm:overflow-visible md:overflow-hidden md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+                  {/* Left — pipeline controls */}
+                  <div className="divide-y md:overflow-y-auto">
+                    {/* Closed deal = history: say so up top and point to the guest's live deal, or start a new one */}
+                    {closed && (() => {
+                      const openOther = personDeals?.find(d => d.id !== selected.id && !isClosed(d.stage)) ?? null
+                      const onBoard = openOther && allLeads.some(l => l.id === openOther.id)
+                      return (
+                        <section className={cn('px-5 py-3.5 space-y-2', selected.stage === 'CLOSED_WON' ? 'bg-success/5' : 'bg-muted/50')}>
+                          <p className="text-xs flex items-start gap-1.5">
+                            <Lock className="h-3.5 w-3.5 mt-px shrink-0 text-muted-foreground" />
+                            <span>
+                              <span className="font-medium">{selected.stage === 'CLOSED_WON' ? 'Won' : 'Lost'}{selected.stageUpdatedAt ? ` on ${formatDate(selected.stageUpdatedAt)}` : ''}</span>
+                              {' '}— this deal is closed and kept as history{isAdmin ? ' (as admin you can still reopen it below)' : ''}.
+                            </span>
+                          </p>
+                          {openOther ? (
+                            <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={!onBoard}
+                              title={onBoard ? undefined : 'Not on the board with the current filters'}
+                              onClick={() => setSelectedId(openOther.id)}>
+                              <ChevronRight className="h-3.5 w-3.5" /> Open deal: <span className="truncate">{openOther.name}</span>
+                            </Button>
+                          ) : selected.leadId ? (
+                            <Button size="sm" variant="brand" className="h-8 w-full text-xs" disabled={personDeals === null} onClick={() => setNewDealFor(selected)}>
+                              <Plus className="h-3.5 w-3.5" /> New deal for {selected.name}
+                            </Button>
+                          ) : selected.customerId && onOpenGuest ? (
+                            <Button size="sm" variant="outline" className="h-8 w-full text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
+                              Open guest
+                            </Button>
+                          ) : null}
+                        </section>
+                      )
+                    })()}
+
+                    {/* Stage + owner */}
+                    <section className="px-5 py-4 space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5 min-w-0">
+                          <p className={SECTION_LABEL}>Stage</p>
+                          <Select value={selected.stage} onValueChange={v => changeStage(selected, v as LeadStage)} disabled={busy || (closed && !isAdmin)}>
+                            <SelectTrigger aria-label="Move to stage" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              {LEAD_STAGES.map(s => <SelectItem key={s} value={s}>{LEAD_STAGE_LABEL[s]}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5 min-w-0">
+                          <p className={SECTION_LABEL}>Owner</p>
+                          {isAdmin ? (
+                            <Select value={selected.owner?.id ?? UNOWNED} onValueChange={v => setOwnerOf(selected, v === UNOWNED ? null : v)} disabled={busy}>
+                              <SelectTrigger aria-label="Owner" className="w-full"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={UNOWNED}>No owner</SelectItem>
+                                {selected.owner && !salesUsers.some(u => u.id === selected.owner?.id) && (
+                                  <SelectItem value={selected.owner.id}>{selected.owner.name ?? selected.owner.email}</SelectItem>
+                                )}
+                                {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                          ) : selected.owner ? (
+                            <p className="h-9 flex items-center text-sm font-medium">{selected.owner.id === myId ? 'You' : (selected.owner.name ?? selected.owner.email)}</p>
+                          ) : closed ? (
+                            <p className="h-9 flex items-center text-sm text-muted-foreground">No owner</p>
+                          ) : (
+                            <Button variant="outline" className="w-full" disabled={busy} onClick={() => myId && setOwnerOf(selected, myId)}>
+                              <UserPlus className="h-3.5 w-3.5" /> Claim this deal
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {isFollowUpDue(selected) ? (
+                        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+                          <p className="flex-1 min-w-48 text-xs text-destructive flex items-start gap-1.5">
+                            <BellRing className="h-3.5 w-3.5 mt-px shrink-0" />
+                            <span>No reply for {FOLLOW_UP_DUE_DAYS}+ days since your last message — time to follow up. Already did it outside the ERP? Log it.</span>
+                          </p>
+                          {canFollowUp && selected.leadId && (
+                            <Button size="sm" variant="outline" className="h-8 shrink-0 bg-card" onClick={() => setLogFollowUpFor(selected)}>
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Log follow-up
+                            </Button>
+                          )}
+                        </div>
+                      ) : canFollowUp && selected.leadId && CONVERSATION_STAGES.includes(selected.stage) && (
+                        <Button size="sm" variant="ghost" className="h-7 -ml-2 px-2 text-xs text-muted-foreground" onClick={() => setLogFollowUpFor(selected)}
+                          title="Followed up outside the ERP (own WhatsApp, a call)? Log it — and move the deal if you like.">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Log follow-up done outside the ERP
                         </Button>
-                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={nameSaving} onClick={() => setNameDraft(null)}>Cancel</Button>
-                        {selected.customName && (
-                          <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 px-2.5 text-xs" disabled={nameSaving}
-                            onClick={() => void saveDealName(selected, null)} title={autoTitle(selected)}>
-                            Use automatic name
+                      )}
+                      {selected.owner && selected.ownerAssignedAt && !closed && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Owner assigned {relTime(selected.ownerAssignedAt)}{selected.leadId ? ' · this person’s chats and open deals follow the owner.' : ''}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {!closed && <details className="text-[11px] text-muted-foreground">
+                          <summary className="cursor-pointer select-none flex items-center gap-1 w-fit"><Zap className="h-3 w-3" /> How stages move on their own</summary>
+                          <p className="mt-1.5 pl-4">First reply from the ERP → Initial Message Sent; customer answers → In Active Communication (once the trip type is set); you write again {'≥'}24h later with no answer → 1st / 2nd Follow-Up; booking created → Booking Confirmation; invoice generated → Invoice; deposit (DP) confirmed → Won. Moving by hand into In Active Communication or later needs the trip type, and Won needs the payment status.</p>
+                        </details>}
+                        {selected.assignmentLogs.length > 0 && (
+                          <details className="text-[11px] text-muted-foreground">
+                            <summary className="cursor-pointer select-none w-fit">Owner history ({selected.assignmentLogs.length})</summary>
+                            <ul className="mt-1.5 space-y-0.5 pl-3">
+                              {selected.assignmentLogs.map(log => (
+                                <li key={log.id}>
+                                  {formatDate(log.createdAt)} · {log.fromUser ? (log.fromUser.name ?? log.fromUser.email) : '—'} → {log.toUser ? (log.toUser.name ?? log.toUser.email) : 'No owner'}
+                                  <span className="ml-1 italic">({ASSIGN_REASON_LABEL[log.reason]})</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
+                    </section>
+
+                    {/* Trip details */}
+                    <section className="px-5 py-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className={SECTION_LABEL}>Trip details</p>
+                        {selected.leadId && (
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { setEditLeadId(selected.leadId); setEditDealId(selected.id) }}>
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                        )}
+                        {!selected.leadId && selected.customerId && onOpenGuest && (
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
+                            Open guest
                           </Button>
                         )}
                       </div>
-                      {selected.customName && <p className="text-[11px] text-muted-foreground break-words">Automatic: {autoTitle(selected)}</p>}
-                    </form>
-                  )}
-                  <p className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2">
-                    <span>{WHATSAPP_BRAND_LABELS[selected.brand]}</span>
-                    {selected.orderId && <span className="font-mono" title={selected.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>Order ID {selected.orderId}</span>}
-                  </p>
-                  <p className="text-sm text-muted-foreground break-words">
-                    {viaAgent(selected) && <span>Guest <span className="font-medium text-foreground">{selected.guestName}</span> · via </span>}
-                    <span className="font-medium text-foreground">{selected.name}</span>
-                    {viaAgent(selected) && selected.agentName && selected.agentName !== selected.name && <span> ({selected.agentName})</span>}
-                    {contact && <> · {contact}</>}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xl font-semibold tabular-nums">{value ? money(value.amount, value.currency) : '—'}</span>
-                    {value?.estimate && <span className="text-[11px] text-muted-foreground">budget estimate</span>}
-                    {selected.booking && (
-                      <button type="button" disabled={!onOpenBooking} onClick={() => onOpenBooking?.(selected.booking!.id)}
-                        className="ml-auto text-[11px] font-mono rounded bg-muted px-1.5 py-0.5 enabled:hover:bg-primary/15 enabled:hover:text-primary transition-colors"
-                        title="Open booking">
-                        {selected.booking.bookingCode} · {selected.booking.status.replace(/_/g, ' ')}
-                      </button>
+                      <div className="space-y-1">
+                        <p className="text-[11px] text-muted-foreground">Trip type</p>
+                        {closed && !isAdmin ? (
+                          <p className={cn('text-sm font-medium', !selected.tripType && 'text-muted-foreground font-normal')}>
+                            {selected.tripType ? TRIP_TYPE_LABEL[selected.tripType] : '—'}
+                          </p>
+                        ) : (
+                          <Select value={selected.tripType ?? undefined} onValueChange={v => setTripTypeOf(selected, v as DealTripType)} disabled={busy}>
+                            <SelectTrigger aria-label="Trip type" className={cn('w-full', !selected.tripType && 'border-warning text-warning')}>
+                              <SelectValue placeholder="Set trip type — Private Charter / Open Trip" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="PRIVATE_CHARTER">Private Charter</SelectItem>
+                              <SelectItem value="OPEN_TRIP">Open Trip</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        )}
+                        {!selected.tripType && !closed && (
+                          <p className="text-[11px] text-muted-foreground">Needed before In Active Communication.</p>
+                        )}
+                      </div>
+                      <dl className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3 text-sm">
+                        {([
+                          ['Destination', selected.booking?.destinationRef?.name ?? selected.destination?.name],
+                          ['Guests', selected.booking?.guestCount ?? selected.guestCount],
+                          ['Trip dates', selected.booking ? formatDate(selected.booking.startDate) : selected.travelStartDate ? formatDate(selected.travelStartDate) : selected.travelSeason],
+                          ['Quality', selected.leadQuality],
+                          ['Customer last wrote', selected.lastInboundAt ? relTime(selected.lastInboundAt) : null],
+                          ['We last wrote', selected.lastOutboundAt ? relTime(selected.lastOutboundAt) : null],
+                          ['Received', formatDate(selected.createdAt)],
+                        ] as [string, string | number | null | undefined][]).map(([k, v]) => (
+                          <div key={k} className="min-w-0">
+                            <dt className="text-[11px] text-muted-foreground">{k}</dt>
+                            <dd className={cn('font-medium truncate', v == null && 'text-muted-foreground font-normal')}>{v ?? '—'}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </section>
+
+                    {/* Tasks (Freshsales-style) — each one also sits in its owner's My Works */}
+                    <DealTasksSection key={selected.id} dealId={selected.id} dealName={cardTitle(selected)} dealOwnerId={selected.owner?.id ?? null} onChanged={load} />
+                  </div>
+
+                  {/* Right — what was said and what came before */}
+                  <div className="divide-y border-t md:border-t-0 md:border-l bg-muted/20 md:overflow-y-auto">
+                    {/* Channels */}
+                    <section className="px-5 py-4 space-y-2">
+                      <p className={SECTION_LABEL}>Channels</p>
+                      {selected._count.inquiries > 0 && (
+                        <button type="button" disabled={!selected.leadId}
+                          onClick={() => selected.leadId && setInfoLead({ leadId: selected.leadId, dealId: selected.id })}
+                          className="w-full text-left rounded-lg border bg-card p-2.5 text-xs flex items-center gap-1.5 enabled:hover:bg-muted/40 transition-colors">
+                          <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                          {selected._count.inquiries} website form{selected._count.inquiries === 1 ? '' : 's'} <span className="text-muted-foreground">— {selected.leadId ? 'view messages' : 'details in the Leads menu'}</span>
+                        </button>
+                      )}
+                      {selected.whatsappConversations.map(c => (
+                        <button key={c.id} type="button" onClick={() => onOpenChat(c.id)}
+                          className="w-full text-left rounded-lg border bg-card p-2.5 hover:bg-muted/40 transition-colors">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium flex items-center gap-1"><MessageCircle className="h-3.5 w-3.5" style={{ color: WA_GREEN }} /> WhatsApp {WHATSAPP_BRAND_LABELS[c.brand]}</span>
+                            <span className="flex items-center gap-1.5 text-muted-foreground">
+                              {c.unreadCount > 0 && <span className="rounded-full px-1.5 text-[10px] font-semibold text-white" style={{ backgroundColor: WA_GREEN }}>{c.unreadCount}</span>}
+                              {relTime(c.lastMessageAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{c.lastMessagePreview || '—'}</p>
+                        </button>
+                      ))}
+                      {selected.instagramConversations.map(c => {
+                        const Icon = c.platform === 'MESSENGER' ? Facebook : Instagram
+                        return (
+                          <button key={c.id} type="button" disabled={!onOpenMetaChat} onClick={() => onOpenMetaChat?.(c.id)}
+                            className="w-full text-left rounded-lg border bg-card p-2.5 enabled:hover:bg-muted/40 transition-colors">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-medium flex items-center gap-1">
+                                <Icon className="h-3.5 w-3.5" style={{ color: c.platform === 'MESSENGER' ? FB_BLUE : IG_PINK }} />
+                                {c.platform === 'MESSENGER' ? 'Messenger' : 'Instagram'}{c.brand ? ` ${WHATSAPP_BRAND_LABELS[c.brand]}` : ''}
+                              </span>
+                              <span className="text-muted-foreground">{relTime(c.lastMessageAt)}</span>
+                            </div>
+                            <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{c.lastMessagePreview || '—'}</p>
+                          </button>
+                        )
+                      })}
+                      {!hasChannel && <p className="text-xs text-muted-foreground">Manual entry — no form or chat yet.</p>}
+                    </section>
+
+                    {/* Deal timeline — enquiries that joined this deal, reopen notes (src/lib/deal-maker.ts).
+                        Clicking it opens the lead's details (messages, needs) in a popup. */}
+                    {(selected.notes.length > 0 || selected.leadId) && (() => {
+                      const openInfo = selected.leadId ? () => setInfoLead({ leadId: selected.leadId!, dealId: selected.id }) : null
+                      return (
+                        <section className="px-5 py-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className={SECTION_LABEL}>Deal timeline</p>
+                            {openInfo && (
+                              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={openInfo}>
+                                <FileText className="h-3.5 w-3.5" /> Lead details
+                              </Button>
+                            )}
+                          </div>
+                          {selected.notes.length > 0 ? (
+                            <ul className="space-y-1">
+                              {selected.notes.map(n => (
+                                <li key={n.id}>
+                                  <button type="button" disabled={!openInfo} onClick={openInfo ?? undefined}
+                                    title={openInfo ? 'View lead details' : undefined}
+                                    className="w-full text-left text-xs rounded-md -mx-1.5 px-1.5 py-1 enabled:hover:bg-muted/60 transition-colors">
+                                    <span className="text-muted-foreground">{formatDate(n.createdAt)}{n.createdBy?.name ? ` · ${n.createdBy.name}` : ''} — </span>
+                                    <span className="break-words">{n.body}</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">No timeline entries yet.</p>
+                          )}
+                        </section>
+                      )
+                    })()}
+
+                    {/* The same person's other deals — jump between the live one and the closed history */}
+                    {personDeals && personDeals.some(d => d.id !== selected.id) && (
+                      <section className="px-5 py-4 space-y-2">
+                        <p className={cn(SECTION_LABEL, 'flex items-center gap-1.5')}><History className="h-3 w-3" /> Other deals of this contact</p>
+                        <ul className="space-y-1">
+                          {personDeals.filter(d => d.id !== selected.id).map(d => {
+                            const onBoard = allLeads.some(l => l.id === d.id)
+                            return (
+                              <li key={d.id}>
+                                <button type="button" disabled={!onBoard} onClick={() => setSelectedId(d.id)}
+                                  title={onBoard ? 'Open this deal' : 'Not on the board with the current filters / period'}
+                                  className="w-full text-left rounded-md border bg-card px-2.5 py-2 text-xs flex items-start gap-2 enabled:hover:bg-muted/40 disabled:opacity-70 transition-colors">
+                                  <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium', LEAD_STAGE_COLOR[d.stage])}>{LEAD_STAGE_LABEL[d.stage]}</span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block font-medium break-words leading-snug">{d.name}</span>
+                                    <span className="block text-[11px] text-muted-foreground">
+                                      {WHATSAPP_BRAND_LABELS[d.brand]} · {isClosed(d.stage) && d.stageUpdatedAt ? `closed ${formatDate(d.stageUpdatedAt)}` : `opened ${formatDate(d.createdAt)}`}
+                                    </span>
+                                  </span>
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </section>
                     )}
-                    {selected.leadId && !isClosed(selected.stage) && (
-                      <Button size="sm" variant="outline" className={cn('h-7 px-2 text-xs', !selected.booking && 'ml-auto')} onClick={() => setNewDealFor(selected)}
-                        title="An agent asking for another client? Give that guest a deal of their own.">
-                        <Plus className="h-3.5 w-3.5" /> Another guest
-                      </Button>
+
+                    {/* Booking history (from the guest this lead became) */}
+                    <section className="px-5 py-4">
+                      <DealBookingHistory guestId={detailGuestId} currentBookingId={selected.booking?.id} onOpenBooking={onOpenBooking} onOpenGuest={onOpenGuest} />
+                    </section>
+
+                    {/* Stage history (parity C2) — when the deal entered each stage; uploads use the first time */}
+                    {selected.stageChanges.length > 0 && (
+                      <section className="px-5 py-4">
+                        <details className="text-xs">
+                          <summary className={cn(SECTION_LABEL, 'cursor-pointer select-none w-fit')}>Stage history ({selected.stageChanges.length})</summary>
+                          <ul className="mt-2 space-y-1 tabular-nums">
+                            {selected.stageChanges.map(c => (
+                              <li key={c.id} className="flex flex-wrap gap-x-1.5">
+                                <span className="text-muted-foreground">{STAMP.format(new Date(c.changedAt))}</span>
+                                <span>{c.fromStage ? `${LEAD_STAGE_LABEL[c.fromStage]} → ` : ''}<span className="font-medium">{LEAD_STAGE_LABEL[c.toStage]}</span></span>
+                                <span className="text-muted-foreground">· {c.source === 'MANUAL' ? 'by hand' : c.source === 'FRESHSALES' ? 'Freshsales' : 'automatic'}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      </section>
                     )}
-                    {!selected.booking && !isClosed(selected.stage) && (
-                      <Button size="sm" variant="outline" className={cn('h-7 px-2 text-xs', !selected.leadId && 'ml-auto')} onClick={() => setLinkDeal(selected)}
-                        title="Booked under another name (agent's guest, repeat guest)? Link the booking so it moves this deal.">
-                        <Link2 className="h-3.5 w-3.5" /> Link booking
-                      </Button>
+
+                    {/* Freshsales deals + history (the source of truth for this pipeline) */}
+                    {selected.leadId && (
+                      <section className="px-5 py-4 pb-6">
+                        <FreshsalesHistory leadId={selected.leadId} />
+                      </section>
                     )}
                   </div>
                 </div>
 
-                {/* Closed deal = history: say so up top and point to the guest's live deal, or start a new one */}
-                {isClosed(selected.stage) && (() => {
-                  const openOther = personDeals?.find(d => d.id !== selected.id && !isClosed(d.stage)) ?? null
-                  const onBoard = openOther && allLeads.some(l => l.id === openOther.id)
-                  return (
-                    <section className={cn('px-5 py-3.5 space-y-2', selected.stage === 'CLOSED_WON' ? 'bg-success/5' : 'bg-muted/50')}>
-                      <p className="text-xs flex items-start gap-1.5">
-                        <Lock className="h-3.5 w-3.5 mt-px shrink-0 text-muted-foreground" />
-                        <span>
-                          <span className="font-medium">{selected.stage === 'CLOSED_WON' ? 'Won' : 'Lost'}{selected.stageUpdatedAt ? ` on ${formatDate(selected.stageUpdatedAt)}` : ''}</span>
-                          {' '}— this deal is closed and kept as history{isAdmin ? ' (as admin you can still reopen it below)' : ''}.
-                        </span>
-                      </p>
-                      {openOther ? (
-                        <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={!onBoard}
-                          title={onBoard ? undefined : 'Not on the board with the current filters'}
-                          onClick={() => setSelectedId(openOther.id)}>
-                          <ChevronRight className="h-3.5 w-3.5" /> Open deal: <span className="truncate">{openOther.name}</span>
-                        </Button>
-                      ) : selected.leadId ? (
-                        <Button size="sm" variant="brand" className="h-8 w-full text-xs" disabled={personDeals === null} onClick={() => setNewDealFor(selected)}>
-                          <Plus className="h-3.5 w-3.5" /> New deal for {selected.name}
-                        </Button>
-                      ) : selected.customerId && onOpenGuest ? (
-                        <Button size="sm" variant="outline" className="h-8 w-full text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
-                          Open guest
-                        </Button>
-                      ) : null}
-                    </section>
-                  )
-                })()}
-
-                {/* Stage */}
-                <section className="px-5 py-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Stage</p>
-                    <Badge className={`${LEAD_STAGE_COLOR[selected.stage]} border-transparent`}>{LEAD_STAGE_LABEL[selected.stage]}</Badge>
+                {/* Phones: WhatsApp / Email always within thumb reach */}
+                {(showWa || showEmail) && (
+                  <div className="sm:hidden sticky bottom-0 z-10 mt-auto shrink-0 border-t bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] grid grid-flow-col auto-cols-fr gap-2">
+                    {waButton('h-11 text-sm')}
+                    {emailButton('h-11 text-sm')}
                   </div>
-                  <Select value={selected.stage} onValueChange={v => changeStage(selected, v as LeadStage)} disabled={busy || (isClosed(selected.stage) && !isAdmin)}>
-                    <SelectTrigger aria-label="Move to stage" className="w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {LEAD_STAGES.map(s => <SelectItem key={s} value={s}>{LEAD_STAGE_LABEL[s]}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  {isFollowUpDue(selected) && (
-                    <p className="text-[11px] text-destructive flex items-center gap-1"><BellRing className="h-3 w-3" /> No reply for {FOLLOW_UP_DUE_DAYS}+ days since your last message — time to follow up.</p>
-                  )}
-                  {!isClosed(selected.stage) && <details className="text-[11px] text-muted-foreground">
-                    <summary className="cursor-pointer select-none flex items-center gap-1 w-fit"><Zap className="h-3 w-3" /> How stages move on their own</summary>
-                    <p className="mt-1.5 pl-4">First reply from the ERP → Initial Message Sent; customer answers → In Active Communication (once the trip type is set); you write again {'≥'}24h later with no answer → 1st / 2nd Follow-Up; booking created → Booking Confirmation; invoice generated → Invoice; deposit (DP) confirmed → Won. Moving by hand into In Active Communication or later needs the trip type, and Won needs the payment status.</p>
-                  </details>}
-                </section>
-
-                {/* Owner */}
-                <section className="px-5 py-4 space-y-2">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</p>
-                  {isAdmin ? (
-                    <Select value={selected.owner?.id ?? UNOWNED} onValueChange={v => setOwnerOf(selected, v === UNOWNED ? null : v)} disabled={busy}>
-                      <SelectTrigger aria-label="Owner" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={UNOWNED}>No owner</SelectItem>
-                        {selected.owner && !salesUsers.some(u => u.id === selected.owner?.id) && (
-                          <SelectItem value={selected.owner.id}>{selected.owner.name ?? selected.owner.email}</SelectItem>
-                        )}
-                        {salesUsers.map(u => <SelectItem key={u.id} value={u.id}>{u.name ?? u.email}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  ) : selected.owner ? (
-                    <p className="text-sm font-medium">{selected.owner.id === myId ? 'You' : (selected.owner.name ?? selected.owner.email)}</p>
-                  ) : isClosed(selected.stage) ? (
-                    <p className="text-sm text-muted-foreground">No owner</p>
-                  ) : (
-                    <Button size="sm" variant="outline" disabled={busy} onClick={() => myId && setOwnerOf(selected, myId)}>
-                      <UserPlus className="h-3.5 w-3.5" /> Claim this deal
-                    </Button>
-                  )}
-                  {selected.owner && selected.ownerAssignedAt && !selected.stage.startsWith('CLOSED') && (
-                    <p className="text-[11px] text-muted-foreground">
-                      Assigned {relTime(selected.ownerAssignedAt)}{selected.leadId ? ' · this person’s chats and open deals follow the owner.' : ''}
-                    </p>
-                  )}
-                  {selected.assignmentLogs.length > 0 && (
-                    <details className="text-[11px] text-muted-foreground">
-                      <summary className="cursor-pointer select-none w-fit">Owner history ({selected.assignmentLogs.length})</summary>
-                      <ul className="mt-1.5 space-y-0.5 pl-3">
-                        {selected.assignmentLogs.map(log => (
-                          <li key={log.id}>
-                            {formatDate(log.createdAt)} · {log.fromUser ? (log.fromUser.name ?? log.fromUser.email) : '—'} → {log.toUser ? (log.toUser.name ?? log.toUser.email) : 'No owner'}
-                            <span className="ml-1 italic">({ASSIGN_REASON_LABEL[log.reason]})</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                </section>
-
-                {/* Tasks (Freshsales-style) — each one also sits in its owner's My Works */}
-                <DealTasksSection key={selected.id} dealId={selected.id} dealName={cardTitle(selected)} dealOwnerId={selected.owner?.id ?? null} onChanged={load} />
-
-                {/* Trip details */}
-                <section className="px-5 py-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Trip details</p>
-                    {selected.leadId && (
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { setEditLeadId(selected.leadId); setEditDealId(selected.id) }}>
-                        <Pencil className="h-3.5 w-3.5" /> Edit
-                      </Button>
-                    )}
-                    {!selected.leadId && selected.customerId && onOpenGuest && (
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onOpenGuest(selected.customerId!)}>
-                        Open guest
-                      </Button>
-                    )}
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground">Trip type</p>
-                    {isClosed(selected.stage) && !isAdmin ? (
-                      <p className={cn('text-sm font-medium', !selected.tripType && 'text-muted-foreground font-normal')}>
-                        {selected.tripType === 'PRIVATE_CHARTER' ? 'Private Charter' : selected.tripType === 'OPEN_TRIP' ? 'Open Trip' : '—'}
-                      </p>
-                    ) : (
-                    <Select value={selected.tripType ?? undefined} onValueChange={v => setTripTypeOf(selected, v as DealTripType)}
-                      disabled={busy}>
-                      <SelectTrigger aria-label="Trip type"
-                        className={cn('w-full', !selected.tripType && 'border-warning text-warning')}>
-                        <SelectValue placeholder="Set trip type — Private Charter / Open Trip" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="PRIVATE_CHARTER">Private Charter</SelectItem>
-                        <SelectItem value="OPEN_TRIP">Open Trip</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    )}
-                    {!selected.tripType && !isClosed(selected.stage) && (
-                      <p className="text-[11px] text-muted-foreground">Needed before In Active Communication.</p>
-                    )}
-                  </div>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                    {([
-                      ['Destination', selected.booking?.destinationRef?.name ?? selected.destination?.name],
-                      ['Guests', selected.booking?.guestCount ?? selected.guestCount],
-                      ['Trip dates', selected.booking ? formatDate(selected.booking.startDate) : selected.travelStartDate ? formatDate(selected.travelStartDate) : selected.travelSeason],
-                      ['Quality', selected.leadQuality],
-                      ['Customer last wrote', selected.lastInboundAt ? relTime(selected.lastInboundAt) : null],
-                      ['We last wrote', selected.lastOutboundAt ? relTime(selected.lastOutboundAt) : null],
-                      ['Received', formatDate(selected.createdAt)],
-                    ] as [string, string | number | null | undefined][]).map(([k, v]) => (
-                      <div key={k} className="min-w-0">
-                        <dt className="text-[11px] text-muted-foreground">{k}</dt>
-                        <dd className={cn('font-medium truncate', v == null && 'text-muted-foreground font-normal')}>{v ?? '—'}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-
-                {/* Deal timeline — enquiries that joined this deal, reopen notes (src/lib/deal-maker.ts).
-                    Clicking it opens the lead's details (messages, needs) in a popup. */}
-                {(selected.notes.length > 0 || selected.leadId) && (() => {
-                  const openInfo = selected.leadId ? () => setInfoLead({ leadId: selected.leadId!, dealId: selected.id }) : null
-                  return (
-                    <section className="px-5 py-4 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Deal timeline</p>
-                        {openInfo && (
-                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={openInfo}>
-                            <FileText className="h-3.5 w-3.5" /> Lead details
-                          </Button>
-                        )}
-                      </div>
-                      {selected.notes.length > 0 ? (
-                        <ul className="space-y-1">
-                          {selected.notes.map(n => (
-                            <li key={n.id}>
-                              <button type="button" disabled={!openInfo} onClick={openInfo ?? undefined}
-                                title={openInfo ? 'View lead details' : undefined}
-                                className="w-full text-left text-xs rounded-md -mx-1.5 px-1.5 py-1 enabled:hover:bg-muted/60 transition-colors">
-                                <span className="text-muted-foreground">{formatDate(n.createdAt)}{n.createdBy?.name ? ` · ${n.createdBy.name}` : ''} — </span>
-                                <span className="break-words">{n.body}</span>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">No timeline entries yet.</p>
-                      )}
-                    </section>
-                  )
-                })()}
-
-                {/* Stage history (parity C2) — when the deal entered each stage; uploads use the first time */}
-                {selected.stageChanges.length > 0 && (
-                  <section className="px-5 py-4 space-y-2">
-                    <details className="text-xs">
-                      <summary className="cursor-pointer select-none w-fit text-xs font-medium uppercase tracking-wide text-muted-foreground">Stage history ({selected.stageChanges.length})</summary>
-                      <ul className="mt-2 space-y-1 tabular-nums">
-                        {selected.stageChanges.map(c => (
-                          <li key={c.id} className="flex flex-wrap gap-x-1.5">
-                            <span className="text-muted-foreground">{STAMP.format(new Date(c.changedAt))}</span>
-                            <span>{c.fromStage ? `${LEAD_STAGE_LABEL[c.fromStage]} → ` : ''}<span className="font-medium">{LEAD_STAGE_LABEL[c.toStage]}</span></span>
-                            <span className="text-muted-foreground">· {c.source === 'MANUAL' ? 'by hand' : c.source === 'FRESHSALES' ? 'Freshsales' : 'automatic'}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  </section>
                 )}
-
-                {/* The same person's other deals — jump between the live one and the closed history */}
-                {personDeals && personDeals.some(d => d.id !== selected.id) && (
-                  <section className="px-5 py-4 space-y-2">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5"><History className="h-3 w-3" /> Other deals of this contact</p>
-                    <ul className="space-y-1">
-                      {personDeals.filter(d => d.id !== selected.id).map(d => {
-                        const onBoard = allLeads.some(l => l.id === d.id)
-                        return (
-                          <li key={d.id}>
-                            <button type="button" disabled={!onBoard} onClick={() => setSelectedId(d.id)}
-                              title={onBoard ? 'Open this deal' : 'Not on the board with the current filters / period'}
-                              className="w-full text-left rounded-md border px-2.5 py-2 text-xs flex items-start gap-2 enabled:hover:bg-muted/40 disabled:opacity-70 transition-colors">
-                              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium', LEAD_STAGE_COLOR[d.stage])}>{LEAD_STAGE_LABEL[d.stage]}</span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block font-medium break-words leading-snug">{d.name}</span>
-                                <span className="block text-[11px] text-muted-foreground">
-                                  {WHATSAPP_BRAND_LABELS[d.brand]} · {isClosed(d.stage) && d.stageUpdatedAt ? `closed ${formatDate(d.stageUpdatedAt)}` : `opened ${formatDate(d.createdAt)}`}
-                                </span>
-                              </span>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </section>
-                )}
-
-                {/* Booking history (from the guest this lead became) */}
-                <section className="px-5 py-4">
-                  <DealBookingHistory guestId={detailGuestId} currentBookingId={selected.booking?.id} onOpenBooking={onOpenBooking} onOpenGuest={onOpenGuest} />
-                </section>
-
-                {/* Freshsales deals + history (the source of truth for this pipeline) */}
-                <section className="px-5 py-4">
-                  {selected.leadId ? <FreshsalesHistory leadId={selected.leadId} /> : null}
-                </section>
-
-                {/* Channels */}
-                <section className="px-5 py-4 pb-6 space-y-2">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Channels</p>
-                  {selected._count.inquiries > 0 && (
-                    <button type="button" disabled={!selected.leadId}
-                      onClick={() => selected.leadId && setInfoLead({ leadId: selected.leadId, dealId: selected.id })}
-                      className="w-full text-left rounded-lg border p-2.5 text-xs flex items-center gap-1.5 enabled:hover:bg-muted/40 transition-colors">
-                      <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-                      {selected._count.inquiries} website form(s) <span className="text-muted-foreground">— {selected.leadId ? 'view messages' : 'details in the Leads menu'}</span>
-                    </button>
-                  )}
-                  {selected.whatsappConversations.map(c => (
-                    <button key={c.id} type="button" onClick={() => onOpenChat(c.id)}
-                      className="w-full text-left rounded-lg border p-2.5 hover:bg-muted/40 transition-colors">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium flex items-center gap-1"><MessageCircle className="h-3.5 w-3.5" style={{ color: WA_GREEN }} /> WhatsApp {WHATSAPP_BRAND_LABELS[c.brand]}</span>
-                        <span className="text-muted-foreground">{relTime(c.lastMessageAt)}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground truncate mt-1">{c.lastMessagePreview || '—'}</p>
-                    </button>
-                  ))}
-                  {selected.instagramConversations.map(c => {
-                    const Icon = c.platform === 'MESSENGER' ? Facebook : Instagram
-                    return (
-                      <button key={c.id} type="button" disabled={!onOpenMetaChat} onClick={() => onOpenMetaChat?.(c.id)}
-                        className="w-full text-left rounded-lg border p-2.5 enabled:hover:bg-muted/40 transition-colors">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium flex items-center gap-1">
-                            <Icon className="h-3.5 w-3.5" style={{ color: c.platform === 'MESSENGER' ? FB_BLUE : IG_PINK }} />
-                            {c.platform === 'MESSENGER' ? 'Messenger' : 'Instagram'}{c.brand ? ` ${WHATSAPP_BRAND_LABELS[c.brand]}` : ''}
-                          </span>
-                          <span className="text-muted-foreground">{relTime(c.lastMessageAt)}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground truncate mt-1">{c.lastMessagePreview || '—'}</p>
-                      </button>
-                    )
-                  })}
-                  {!hasChannel && <p className="text-xs text-muted-foreground">Manual entry — no form or chat yet.</p>}
-                </section>
-              </div>
+              </>
             )
           })()}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Follow up by WhatsApp (template — same form as Leads) ── */}
+      <Dialog open={!!waFollowUp} onOpenChange={open => { if (!open) setWaFollowUp(null) }}>
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Follow up by WhatsApp</DialogTitle>
+            <DialogDescription>First message must be an approved template — replies continue in Chat.</DialogDescription>
+          </DialogHeader>
+          {waFollowUp && (
+            <NewChatForm key={waFollowUp.id} onSubmit={sendWhatsappFollowUp} initialPhone={waFollowUp.phone ?? ''} initialName={waFollowUp.guestName || waFollowUp.name} leadId={waFollowUp.leadId ?? undefined} />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Follow up by Email ── */}
+      <EmailFollowUpDialog
+        recipient={emailFollowUp ? { key: emailFollowUp.id, name: emailFollowUp.name, email: emailFollowUp.email } : null}
+        onClose={() => setEmailFollowUp(null)}
+        onSent={id => { setEmailFollowUp(null); onOpenEmail?.(id) }}
+      />
+
+      {/* ── Every chat / email with this contact, read-only ── */}
+      <Dialog open={!!convoLeadId} onOpenChange={open => { if (!open) setConvoLeadId(null) }}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Conversations{selected ? ` · ${selected.name}` : ''}</DialogTitle>
+            <DialogDescription>Every chat and email between sales and this contact — open it in the inbox to reply.</DialogDescription>
+          </DialogHeader>
+          {convoLeadId && <LeadConversations leadId={convoLeadId} onOpen={openConversation} />}
+        </DialogContent>
+      </Dialog>
 
       <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)}
         onOpenConversation={t => {
@@ -1166,6 +1377,20 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
         busy={busy}
         onCancel={() => setReq(null)}
         onConfirm={v => req && changeStage(req.target, req.stage, { ...req.given, ...v })}
+      />
+      <LogFollowUpDialog
+        key={logFollowUpFor?.id ?? 'none'}
+        dealId={logFollowUpFor?.id ?? null}
+        dealName={logFollowUpFor ? cardTitle(logFollowUpFor) : undefined}
+        stage={logFollowUpFor?.stage}
+        onClose={() => setLogFollowUpFor(null)}
+        onLogged={async moveTo => {
+          const deal = logFollowUpFor
+          setLogFollowUpFor(null)
+          await load()
+          // Picked a stage → the usual move (Lost reason / Won payment / missing fields popups)
+          if (deal && moveTo) await changeStage(deal, moveTo)
+        }}
       />
       <LostReasonDialog
         open={!!lostTarget}

@@ -14,7 +14,7 @@ import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/c
 
 // Marketing › Meta Ads › one campaign — Ads-Manager-style tree on the left (campaign → ad sets → ads),
 // the selected node on the right: full funnel (Meta clicks → landing page views → ERP enquiries →
-// Active Communication → Booking won), results, video, per-day chart, its children and its enquiries.
+// Active Communication → Booking won), results, video, its children and its enquiries.
 // Data: /api/marketing/meta-ads/campaign/[id] (stats aggregated here per node).
 
 type Range = '7' | '30' | '90' | 'all'
@@ -69,7 +69,7 @@ const STAGE_LABEL: Record<string, string> = {
   NEW: 'New enquiry', INITIAL_MESSAGE_SENT: 'Initial message', ACTIVE_COMMUNICATION: 'Active communication', FOLLOW_UP_1: 'Follow-up 1',
   FOLLOW_UP_2: 'Follow-up 2', BOOKING_CONFIRMATION: 'Booking confirmation', INVOICE_SENT: 'Invoice sent', CLOSED_WON: 'Won', CLOSED_LOST: 'Lost',
 }
-const SOURCE_LABEL: Record<string, string> = { META_LEAD_AD: 'Instant form', CF7: 'Website form', WHATSAPP: 'WhatsApp', WHATSAPP_AD: 'WhatsApp ad', WHATSAPP_DIRECT: 'WhatsApp' }
+const SOURCE_LABEL: Record<string, string> = { LEAD_MAGNET: 'Lead magnet (PDF)', META_LEAD_AD: 'Instant form', CF7: 'Website form', WHATSAPP: 'WhatsApp', WHATSAPP_AD: 'WhatsApp ad', WHATSAPP_DIRECT: 'WhatsApp' }
 
 const SUM_KEYS = ['impressions', 'spend', 'clicks', 'linkClicks', 'landingPageViews', 'leads', 'registrations', 'messagingStarted', 'postEngagement', 'reactions', 'comments', 'saves', 'shares', 'p25', 'p50', 'p75', 'p95', 'p100', 'thruplays'] as const
 function sum(rows: Row[]): Totals {
@@ -90,7 +90,7 @@ function funnel(list: Enquiry[]) {
     if (e.won) won.add(k)
     for (const d of e.wonDeals) deals.set(d.id, d.usd)
   }
-  return { enquiries: list.length, ac: ac.size, won: won.size, revenueUsd: [...deals.values()].reduce((s, v) => s + v, 0) }
+  return { enquiries: list.length, leadMagnet: list.filter(e => e.source === 'LEAD_MAGNET').length, ac: ac.size, won: won.size, revenueUsd: [...deals.values()].reduce((s, v) => s + v, 0) }
 }
 
 function rangeSince(r: Range) {
@@ -103,7 +103,7 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [sel, setSel] = useState<Sel>({ level: 'campaign' })
-  const [tab, setTab] = useState<NodeTab>('overview')
+  const [tab, setTab] = useState<NodeTab>('funnel')
   const [q, setQ] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
 
@@ -206,14 +206,14 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
 
       <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start">
         {/* ── tree ── */}
-        <aside className="border rounded-xl bg-card overflow-hidden lg:sticky lg:top-4">
+        <aside className="border rounded-xl bg-card overflow-hidden flex flex-col lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)]">
           <div className="p-2 border-b">
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="pl-8 h-8 text-xs" />
             </div>
           </div>
-          <div className="py-1.5 max-h-[70vh] overflow-y-auto text-[12px]">
+          <div className="py-1.5 max-h-[70vh] lg:max-h-none flex-1 min-h-0 overflow-y-auto text-[12px]">
             <TreeRow
               depth={0} icon={<Folder className="h-3.5 w-3.5" />} name={c.name} on={campaignOn}
               active={sel.level === 'campaign'} onClick={() => setSel({ level: 'campaign' })}
@@ -375,7 +375,7 @@ function compactMoney(v: number, money: (v: number) => string) {
 
 // ── node view ─────────────────────────────────────────────────────────────────────────────────────
 
-type NodeTab = 'overview' | 'children' | 'enquiries' | 'details' | 'daily'
+type NodeTab = 'funnel' | 'overview' | 'children' | 'enquiries' | 'details'
 
 function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, info, extra, extraLabel, children, childLabel, childCount, showAdset, showAd, onUp, tab, onTab }: {
   kind: 'Campaign' | 'Ad set' | 'Ad'; title: string; status: string | null; rows: Row[]; enquiries: Enquiry[]
@@ -392,13 +392,13 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
   const roas = spendUsd && spendUsd > 0 ? f.revenueUsd / spendUsd : null
   const KindIcon = kind === 'Campaign' ? Folder : kind === 'Ad set' ? LayoutGrid : ImageIcon
   const tabs: [NodeTab, string, number?][] = [
+    ['funnel', 'Funnel'],
     ['overview', 'Overview'],
     ...(children ? [['children', childLabel ?? 'Items', childCount] as [NodeTab, string, number?]] : []),
     ['enquiries', 'Enquiries', enquiries.length],
     ...(extra ? [['details', extraLabel ?? 'Details'] as [NodeTab, string, number?]] : []),
-    ['daily', 'Per day'],
   ]
-  const current: NodeTab = tabs.some(x => x[0] === tab) ? tab : 'overview'
+  const current: NodeTab = tabs.some(x => x[0] === tab) ? tab : 'funnel'
 
   return (
     <>
@@ -431,6 +431,8 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
         ))}
       </div>
 
+      {current === 'funnel' && <FunnelView t={t} f={f} money={money} spendUsd={spendUsd} roas={roas} />}
+
       {current === 'overview' && <>
       {/* full funnel */}
       <div className="border rounded-xl bg-card p-4 sm:p-5">
@@ -445,8 +447,8 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
           <Step group="meta" label="Impressions" value={int(t.impressions)} sub={`CPM ${costPer(t.spend * 1000, t.impressions, money)}`} />
           <Step group="meta" label="Link clicks" value={int(t.linkClicks)} sub={`CTR ${ctr(t)}`} rate={pct(t.linkClicks, t.impressions)} />
-          <Step group="meta" label="Landing page views" value={int(t.landingPageViews)} sub={`${costPer(t.spend, t.landingPageViews, money)} each`} rate={pct(t.landingPageViews, t.linkClicks)} />
-          <Step group="erp" label="Enquiries" value={int(f.enquiries)} sub={`${costPer(t.spend, f.enquiries, money)} each`} rate={t.landingPageViews ? pct(f.enquiries, t.landingPageViews) : undefined} />
+          <Step group="meta" label="Landing page views" value={int(t.landingPageViews)} sub={`${costPer(t.spend, t.landingPageViews, money)} each`} rate={pct(t.landingPageViews, t.linkClicks)} warn={lpvLow(t)} />
+          <Step group="erp" label="Enquiries" value={int(f.enquiries)} sub={`${f.leadMagnet ? `incl. ${int(f.leadMagnet)} lead magnet · ` : ''}${costPer(t.spend, f.enquiries, money)} each`} rate={t.landingPageViews ? pct(f.enquiries, t.landingPageViews) : undefined} />
           <Step group="erp" label="Active communication" value={int(f.ac)} sub={`${costPer(t.spend, f.ac, money)} each`} rate={pct(f.ac, f.enquiries)} />
           <Step group="erp" label="Booking won" value={int(f.won)} sub={f.won ? `${costPer(t.spend, f.won, money)} each · ${usd(f.revenueUsd)}` : 'no booking yet'} rate={pct(f.won, f.ac)} highlight />
         </div>
@@ -497,18 +499,119 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
       {current === 'children' && children}
       {current === 'enquiries' && <EnquiryList list={enquiries} showAdset={showAdset} showAd={showAd} />}
       {current === 'details' && extra}
-      {current === 'daily' && <DailyChart rows={rows} enquiries={enquiries} money={money} />}
     </>
   )
 }
 
-function Step({ group, label, value, sub, rate, highlight }: { group: 'meta' | 'erp'; label: string; value: string; sub?: string; rate?: string; highlight?: boolean }) {
+function Step({ group, label, value, sub, rate, highlight, warn }: { group: 'meta' | 'erp'; label: string; value: string; sub?: string; rate?: string; highlight?: boolean; warn?: boolean }) {
   return (
     <div className={`relative rounded-lg border p-3 ${group === 'meta' ? 'bg-info/5 border-info/20' : highlight ? 'bg-success/10 border-success/30' : 'bg-success/5 border-success/20'}`}>
-      {rate && <span className="absolute -top-2 right-2 rounded-full bg-card border px-1.5 text-[9px] font-semibold text-muted-foreground inline-flex items-center gap-0.5"><ArrowRight className="h-2.5 w-2.5" />{rate}</span>}
+      {rate && <span className={`absolute -top-2 right-2 rounded-full border px-1.5 text-[9px] font-semibold inline-flex items-center gap-0.5 ${warn ? 'bg-warning/15 border-warning/40 text-warning' : 'bg-card text-muted-foreground'}`} title={warn ? 'Below 60% — check page speed, the pixel and the ad link' : undefined}><ArrowRight className="h-2.5 w-2.5" />{rate}</span>}
       <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
       <strong className="text-lg block leading-tight mt-0.5">{value}</strong>
       {sub && <span className="block text-[10px] text-muted-foreground truncate mt-0.5">{sub}</span>}
+    </div>
+  )
+}
+
+// ── funnel (stacked cone) ─────────────────────────────────────────────────────────────────────────
+// The same six steps as the Overview's "Full funnel", drawn as a cone: every layer is narrower than
+// the one above by position, not by value (impressions dwarf bookings), and the numbers sit on the right.
+
+const FUNNEL_COLORS = ['#E3B94C', '#B9AE62', '#8FA87F', '#649A8E', '#447F87', '#2F5F70']
+const F_W = 300, F_STEP = 74, F_H = 50, F_RY = 10, F_LINE = 70
+/** Landing page views per link click below this → slow page, broken pixel or a wrong link */
+const LPV_RATIO_WARN = 0.6
+const lpvLow = (t: Pick<Totals, 'linkClicks' | 'landingPageViews'>) => t.linkClicks > 0 && t.landingPageViews / t.linkClicks < LPV_RATIO_WARN
+
+function FunnelView({ t, f, money, spendUsd, roas }: {
+  t: Totals; f: ReturnType<typeof funnel>; money: (v: number) => string; spendUsd: number | null; roas: number | null
+}) {
+  const steps: { label: string; group: 'Meta' | 'ERP'; value: number; prev?: number; sub: string }[] = [
+    { label: 'Impressions', group: 'Meta', value: t.impressions, sub: `CPM ${costPer(t.spend * 1000, t.impressions, money)}` },
+    { label: 'Link clicks', group: 'Meta', value: t.linkClicks, prev: t.impressions, sub: `CPC ${costPer(t.spend, t.linkClicks, money)}` },
+    { label: 'Landing page views', group: 'Meta', value: t.landingPageViews, prev: t.linkClicks, sub: `${costPer(t.spend, t.landingPageViews, money)} each` },
+    { label: 'Enquiries', group: 'ERP', value: f.enquiries, prev: t.landingPageViews, sub: `${f.leadMagnet ? `incl. ${int(f.leadMagnet)} lead magnet · ` : ''}${costPer(t.spend, f.enquiries, money)} each` },
+    { label: 'Active communication', group: 'ERP', value: f.ac, prev: f.enquiries, sub: `${costPer(t.spend, f.ac, money)} each` },
+    { label: 'Booking won', group: 'ERP', value: f.won, prev: f.ac, sub: f.won ? `${costPer(t.spend, f.won, money)} each · ${usd(f.revenueUsd)}` : 'no booking yet' },
+  ]
+  const n = steps.length
+  const cx = F_W / 2
+  const topW = (i: number) => F_W - i * ((F_W - 90) / (n - 1))
+  const botW = (i: number) => (i === n - 1 ? 34 : topW(i + 1) - 14)
+  const svgW = F_W + F_LINE
+  const height = n * F_STEP + 34
+  const mid = (i: number) => i * F_STEP + F_RY + F_H / 2
+
+  return (
+    <div className="border rounded-xl bg-card p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+        <h3 className="text-sm font-semibold">Funnel — Meta to booking</h3>
+        <div className="flex items-center gap-3 text-xs">
+          <span><span className="text-muted-foreground">Spend</span> <strong>{money(t.spend)}</strong>{spendUsd != null && <span className="text-muted-foreground"> ≈ {usd(spendUsd)}</span>}</span>
+          <span><span className="text-muted-foreground">Revenue</span> <strong>{usd(f.revenueUsd)}</strong></span>
+          <span className={`rounded-full px-2 py-0.5 font-semibold ${roas == null ? 'bg-muted text-muted-foreground' : roas >= 1 ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'}`}>ROAS {roas == null ? '—' : `${roas.toFixed(1)}×`}</span>
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <div className="relative mx-auto" style={{ width: svgW + 260, height }}>
+          <svg width={svgW} height={height} viewBox={`0 0 ${svgW} ${height}`} className="absolute left-0 top-0" aria-hidden>
+            <defs>
+              <linearGradient id="funnel-shade" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0" stopColor="#000" stopOpacity="0.22" />
+                <stop offset="0.45" stopColor="#fff" stopOpacity="0.12" />
+                <stop offset="1" stopColor="#000" stopOpacity="0.28" />
+              </linearGradient>
+            </defs>
+            {/* spout */}
+            <path d={`M ${cx - 11} ${(n - 1) * F_STEP + F_RY + F_H} L ${cx - 9} ${height - 4} Q ${cx} ${height} ${cx + 9} ${height - 4} L ${cx + 11} ${(n - 1) * F_STEP + F_RY + F_H} Z`} fill={FUNNEL_COLORS[n - 1]} />
+            {steps.map((s, i) => {
+              const color = FUNNEL_COLORS[i]
+              const yT = i * F_STEP + F_RY, yB = yT + F_H
+              const wT = topW(i), wB = botW(i)
+              const xL = cx - wT / 2, xR = cx + wT / 2, bL = cx - wB / 2, bR = cx + wB / 2
+              const body = `M ${xL} ${yT} L ${bL} ${yB} A ${wB / 2} ${F_RY * (wB / wT)} 0 0 0 ${bR} ${yB} L ${xR} ${yT} Z`
+              const edge = cx + (wT + wB) / 4
+              return (
+                <g key={s.label}>
+                  <path d={body} fill={color} />
+                  <path d={body} fill="url(#funnel-shade)" />
+                  <ellipse cx={cx} cy={yT} rx={wT / 2} ry={F_RY} fill={color} />
+                  <ellipse cx={cx} cy={yT} rx={wT / 2} ry={F_RY} fill="#000" fillOpacity={0.18} />
+                  <ellipse cx={cx} cy={yT + 1} rx={wT / 2 - 4} ry={F_RY - 3} fill={color} fillOpacity={0.9} />
+                  <text x={cx} y={mid(i) + 8} textAnchor="middle" fontSize="22" fontWeight="700" fill="#fff" fillOpacity={0.55}>{i + 1}</text>
+                  <polyline points={`${edge + 4},${mid(i)} ${edge + 18},${mid(i)} ${svgW - 6},${mid(i)}`} fill="none" stroke={color} strokeWidth={1.5} />
+                  <circle cx={svgW - 5} cy={mid(i)} r={4} fill={color} />
+                </g>
+              )
+            })}
+          </svg>
+          {steps.map((s, i) => (
+            <div key={s.label} className="absolute -translate-y-1/2 pl-3" style={{ left: svgW, top: mid(i), width: 260 }}>
+              <div className="flex items-center gap-1.5">
+                <span className="h-4 w-4 rounded-full text-[9px] font-bold text-white inline-flex items-center justify-center shrink-0" style={{ background: FUNNEL_COLORS[i] }}>{i + 1}</span>
+                <span className="text-sm font-semibold">{s.label}</span>
+                <span className={`rounded px-1 text-[9px] font-semibold ${s.group === 'Meta' ? 'bg-info/10 text-info' : 'bg-success/10 text-success'}`}>{s.group}</span>
+              </div>
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <strong className="text-lg leading-tight tabular-nums">{int(s.value)}</strong>
+                {s.prev != null && (s.label === 'Landing page views' ? (
+                  <span
+                    className={`rounded-full px-1.5 py-px text-[10px] font-semibold ${!t.linkClicks ? 'bg-muted text-muted-foreground' : lpvLow(t) ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success'}`}
+                    title="Landing page views per link click — 70–90% is healthy; below 60% means a slow page, a broken pixel or a wrong ad link"
+                  >LPV / click {pct(s.value, s.prev)}</span>
+                ) : <span className="text-[11px] font-semibold text-muted-foreground inline-flex items-center gap-0.5"><ArrowRight className="h-3 w-3" />{pct(s.value, s.prev)}</span>)}
+              </div>
+              {s.label === 'Landing page views' && lpvLow(t) && <span className="block text-[10px] font-medium text-warning">Low — check page speed, the pixel and the ad link</span>}
+              <span className="block text-[10px] text-muted-foreground truncate">{s.sub}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="mt-3 text-[11px] text-muted-foreground">
+        Layers narrow by step, not by count. The % is the share of the step above.
+        Meta = Ads Manager numbers; ERP = enquiries matched by the ad&apos;s UTM / ID.
+      </p>
     </div>
   )
 }
@@ -519,58 +622,6 @@ function Metric({ label, value, sub }: { label: string; value: string; sub?: str
       <span className="block text-[10px] text-muted-foreground">{label}</span>
       <strong className="text-sm block truncate">{value}</strong>
       {sub && <span className="block text-[10px] text-muted-foreground truncate">{sub}</span>}
-    </div>
-  )
-}
-
-// ── per-day chart ─────────────────────────────────────────────────────────────────────────────────
-
-type DayMetric = 'enquiries' | 'linkClicks' | 'landingPageViews' | 'leads' | 'impressions' | 'plays' | 'spend'
-const DAY_LABEL: Record<DayMetric, string> = { enquiries: 'ERP enquiries', linkClicks: 'Link clicks', landingPageViews: 'Landing page views', leads: 'Meta leads', impressions: 'Impressions', plays: 'Video plays', spend: 'Spend' }
-
-function DailyChart({ rows, enquiries, money }: { rows: Row[]; enquiries: Enquiry[]; money: (v: number) => string }) {
-  const [m, setM] = useState<DayMetric>('linkClicks')
-  const days = useMemo(() => {
-    const byDay = new Map<string, Row[]>()
-    for (const r of rows) byDay.set(r.date, [...(byDay.get(r.date) ?? []), r])
-    const enq = new Map<string, number>()
-    for (const e of enquiries) { const d = e.createdAt.slice(0, 10); enq.set(d, (enq.get(d) ?? 0) + 1) }
-    const all = [...new Set([...byDay.keys(), ...enq.keys()])].sort()
-    if (!all.length) return []
-    const out: { date: string; t: Totals; enq: number }[] = []
-    for (let d = new Date(`${all[0]}T00:00:00Z`); d <= new Date(`${all.at(-1)}T00:00:00Z`); d = new Date(d.getTime() + 86_400_000)) {
-      const k = d.toISOString().slice(0, 10)
-      out.push({ date: k, t: sum(byDay.get(k) ?? []), enq: enq.get(k) ?? 0 })
-    }
-    return out
-  }, [rows, enquiries])
-  if (days.length < 2) return null
-  const val = (d: typeof days[number]) => (m === 'enquiries' ? d.enq : m === 'plays' ? d.t.plays : d.t[m])
-  const max = Math.max(1, ...days.map(val))
-  const fmt = (v: number) => (m === 'spend' ? money(v) : int(v))
-  return (
-    <div className="border rounded-xl bg-card p-4">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <h3 className="text-xs font-semibold">Per day</h3>
-        <Select value={m} onValueChange={v => setM(v as DayMetric)}>
-          <SelectTrigger className="h-7 w-44 text-xs"><SelectValue /></SelectTrigger>
-          <SelectContent>{(Object.keys(DAY_LABEL) as DayMetric[]).map(k => <SelectItem key={k} value={k}>{DAY_LABEL[k]}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-      <div className="flex items-end gap-px h-28">
-        {days.map(d => (
-          <div
-            key={d.date} className={`flex-1 min-w-[2px] rounded-t-sm ${m === 'enquiries' ? 'bg-success/70 hover:bg-success' : 'bg-info/70 hover:bg-info'}`}
-            style={{ height: `${val(d) ? Math.max(3, (val(d) / max) * 100) : 1}%` }}
-            title={`${formatDate(d.date)} — ${DAY_LABEL[m]}: ${fmt(val(d))} · ${int(d.t.linkClicks)} clicks · ${int(d.t.landingPageViews)} LPV · ${d.enq} enquiries · ${money(d.t.spend)}`}
-          />
-        ))}
-      </div>
-      <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
-        <span>{formatDate(days[0].date)}</span>
-        <span>max {fmt(max)} / day</span>
-        <span>{formatDate(days.at(-1)!.date)}</span>
-      </div>
     </div>
   )
 }
@@ -621,7 +672,7 @@ function ChildTable({ title, icon, items, money, unmatched, unmatchedLabel }: {
                 <td className="text-right px-2 tabular-nums">{int(i.t.linkClicks)}<span className="block text-[10px] text-muted-foreground">CTR {ctr(i.t)}</span></td>
                 <td className="text-right px-2 tabular-nums">{int(i.t.landingPageViews)}</td>
                 <td className="text-right px-2 tabular-nums">{int(i.t.plays)}</td>
-                <td className="text-right px-2 tabular-nums font-semibold">{int(i.f.enquiries)}</td>
+                <td className="text-right px-2 tabular-nums font-semibold">{int(i.f.enquiries)}{i.f.leadMagnet > 0 && <span className="block text-[10px] font-normal text-muted-foreground">incl. {int(i.f.leadMagnet)} lead magnet</span>}</td>
                 <td className="text-right px-2 tabular-nums">{int(i.f.ac)}</td>
                 <td className="text-right px-2 tabular-nums">{i.f.won ? <span className="font-semibold text-success">{i.f.won}</span> : '0'}{i.f.revenueUsd > 0 && <span className="block text-[10px] text-muted-foreground">{usd(i.f.revenueUsd)}</span>}</td>
                 <td className="text-right px-4 tabular-nums">{costPer(i.t.spend, i.f.enquiries, money)}</td>
@@ -726,7 +777,7 @@ function EnquiryList({ list, showAdset, showAd }: { list: Enquiry[]; showAdset?:
     <div className="border rounded-xl bg-card overflow-hidden">
       <div className="px-4 py-3 border-b flex items-center justify-between gap-2">
         <span className="text-sm font-semibold inline-flex items-center gap-1.5"><Users className="h-3.5 w-3.5" /> Enquiries <span className="text-xs text-muted-foreground font-normal">({list.length})</span></span>
-        <span className="text-[11px] text-muted-foreground">matched by the ad&apos;s UTM parameters / IDs</span>
+        <span className="text-[11px] text-muted-foreground">matched by the ad&apos;s UTM parameters / IDs{list.some(e => e.source === 'LEAD_MAGNET') && ` · ${list.filter(e => e.source === 'LEAD_MAGNET').length} lead magnet`}</span>
       </div>
       {list.length === 0 ? (
         <p className="text-xs text-muted-foreground px-4 py-6 text-center">No ERP enquiry traced to this {showAdset ? 'campaign' : showAd ? 'ad set' : 'ad'} in this period.</p>
@@ -750,7 +801,7 @@ function EnquiryList({ list, showAdset, showAd }: { list: Enquiry[]; showAdset?:
                   <td className="px-2 font-medium">{e.name ?? '—'}</td>
                   <td className="px-2">{SOURCE_LABEL[e.source] ?? label(e.source)}{e.utmSource && <span className="text-muted-foreground"> · {e.utmSource}</span>}</td>
                   {(showAdset || showAd) && <td className="px-2 text-muted-foreground">{e.adId ? 'matched' : e.adsetId ? 'ad set only' : 'campaign only'}</td>}
-                  <td className="px-2"><StagePill stage={e.stage} ac={e.ac} won={e.won} /></td>
+                  <td className="px-2">{e.source === 'LEAD_MAGNET' && !e.leadId ? <span className="text-muted-foreground">Subscriber, not a lead yet</span> : <StagePill stage={e.stage} ac={e.ac} won={e.won} />}</td>
                   <td className="text-right px-4 tabular-nums">{e.won ? <strong className="text-success">{usd(e.wonUsd)}</strong> : '—'}</td>
                 </tr>
               ))}
