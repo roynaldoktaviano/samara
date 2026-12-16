@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import { db, withRetry } from '@/lib/db'
 import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { getTenantSecret, getTenantSecretStatus } from '@/lib/tenant-secrets'
@@ -42,7 +42,9 @@ export async function GET(req: NextRequest) {
     if (capiOn) {
       const startedAt = new Date()
       try {
-        const r = await sendMetaCapi(client, brands, { dryRun })
+        // Retry a transient "Can't reach database server" (Neon compute waking/restarting). Safe to rerun whole:
+        // its throwing DB reads all happen before anything is posted to Meta (ledger writes swallow their errors).
+        const r = await withRetry(client, () => sendMetaCapi(client, brands, { dryRun }))
         await logMetaCapiRun(client, { trigger: 'DAILY', startedAt, result: r })
         results.push(r.ok
           ? { job: 'META_CAPI', tenant: t.slug, dryRun, sent: dryRun ? r.pending.length : r.results.filter(x => x.status !== 'FAILED').length, failed: r.results.filter(x => x.status === 'FAILED').length, alreadySent: r.alreadySent, skipped: r.skipped.length }

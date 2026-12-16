@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client'
+import { withConnectTimeout } from '@/lib/db-url'
 
 const MAX_CLIENTS = 20
 
@@ -37,7 +38,7 @@ export function getTenantDb(databaseUrl: string): PrismaClient {
   }
 
   const client = new PrismaClient({
-    datasources: { db: { url: databaseUrl } },
+    datasources: { db: { url: withConnectTimeout(databaseUrl) } },
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   })
   clientCache.set(databaseUrl, client)

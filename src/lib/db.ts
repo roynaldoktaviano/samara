@@ -1,10 +1,11 @@
 import { PrismaClient } from '@prisma/client'
+import { withConnectTimeout } from '@/lib/db-url'
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient | undefined }
 
 function makePrisma() {
   return new PrismaClient({
-    datasources: { db: { url: process.env.DATABASE_URL } },
+    datasources: { db: { url: withConnectTimeout(process.env.DATABASE_URL) } },
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   })
 }

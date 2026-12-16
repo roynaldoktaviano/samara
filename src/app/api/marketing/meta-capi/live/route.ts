@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { db } from '@/lib/db'
+import { db, withRetry } from '@/lib/db'
 import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { logMetaCapiRun, recentlyChangedDealIds, sendMetaCapi } from '@/lib/meta-capi'
@@ -28,9 +28,11 @@ export async function GET(req: NextRequest) {
     const client = t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl)
     const startedAt = new Date()
     try {
-      const dealIds = await recentlyChangedDealIds(client, WINDOW_MS)
+      // Retry a transient "Can't reach database server" (Neon compute waking/restarting) instead of logging a failed run.
+      const dealIds = await withRetry(client, () => recentlyChangedDealIds(client, WINDOW_MS))
       if (!dealIds.length) continue
-      const r = await sendMetaCapi(client, tenantBrands(t.slug), { dealIds })
+      // Same retry; safe to rerun whole: its throwing DB reads all happen before anything is posted to Meta.
+      const r = await withRetry(client, () => sendMetaCapi(client, tenantBrands(t.slug), { dealIds }))
       if (r.ok && !r.results.length) continue // nothing new for these deals
       await logMetaCapiRun(client, { trigger: 'LIVE', startedAt, result: r })
       results.push(r.ok
