@@ -392,9 +392,9 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
       ) : view === 'kanban' ? (
         <KanbanView todos={visible} onAdd={openCreate} onEdit={openEdit} onReorder={reorder} onSubtasks={changeSubtasks} onOpenDeal={onOpenDeal} />
       ) : view === 'calendar' ? (
-        <CalendarView todos={visible} onEdit={openEdit} onCreateOn={day => openCreate('TODO', day)} onMove={moveDates} onSubtasks={changeSubtasks} />
+        <CalendarView todos={visible} onEdit={openEdit} onCreateOn={day => openCreate('TODO', day)} onMove={moveDates} onSubtasks={changeSubtasks} onOpenDeal={onOpenDeal} />
       ) : (
-        <TimelineView todos={visible} onEdit={openEdit} />
+        <TimelineView todos={visible} onEdit={openEdit} onOpenDeal={onOpenDeal} />
       )}
 
       <Dialog open={modalOpen} onOpenChange={o => { if (!o) setModalOpen(false) }}>

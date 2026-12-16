@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { STATUSES, dayKey, todayKey, fmtRange, isOverdue, isSubOverdue, flattenWithDepth, PRIORITY_META, SubtaskCount, type Todo, type Status } from './shared'
+import { STATUSES, dayKey, todayKey, fmtRange, isOverdue, isSubOverdue, flattenWithDepth, PRIORITY_META, SubtaskCount, taskLabel, OpenDealIcon, type Todo, type Status } from './shared'
 import { formatDate, formatDateRange } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 
@@ -22,9 +22,10 @@ function mondayOf(ms: number) {
 interface Props {
   todos: Todo[]
   onEdit: (t: Todo) => void
+  onOpenDeal?: (dealId: string) => void
 }
 
-export default function TimelineView({ todos, onEdit }: Props) {
+export default function TimelineView({ todos, onEdit, onOpenDeal }: Props) {
   const today = todayKey()
   const todayMs = toUtc(today)
   // Start one week before the current week so a bit of recent history is visible.
@@ -143,9 +144,13 @@ export default function TimelineView({ todos, onEdit }: Props) {
                           ) : <span className="w-[18px] shrink-0" />}
                           <button onClick={() => onEdit(t)} className="flex-1 min-w-0 flex items-center gap-2 text-left text-sm hover:text-primary-strong">
                             <span className={`h-2 w-2 rounded-full shrink-0 ${PRIORITY_META[t.priority].dot}`} title={`${PRIORITY_META[t.priority].label} priority`} />
-                            <span className={`truncate ${t.status === 'DONE' ? 'line-through text-muted-foreground' : ''}`}>{t.title}</span>
+                            <span className="min-w-0 flex flex-col leading-tight" title={taskLabel(t)}>
+                              <span className={`truncate ${t.status === 'DONE' ? 'line-through text-muted-foreground' : ''}`}>{t.title}</span>
+                              {t.guestName && <span className="truncate text-xs text-muted-foreground">{t.guestName}</span>}
+                            </span>
                           </button>
                           <SubtaskCount subtasks={t.subtasks} className="shrink-0" />
+                          <OpenDealIcon todo={t} onOpenDeal={onOpenDeal} className="size-7 [&_svg]:size-4" />
                         </div>
                         <div className="relative" style={{ width }}>
                           {!b ? (
@@ -157,11 +162,11 @@ export default function TimelineView({ todos, onEdit }: Props) {
                               {b.offscreen === 'left' && <ChevronLeft className="h-3 w-3" />}{fmtRange(t)}{b.offscreen === 'right' && <ChevronRight className="h-3 w-3" />}
                             </span>
                           ) : (
-                            <button onClick={() => onEdit(t)} title={`${t.title} · ${fmtRange(t)}`}
+                            <button onClick={() => onEdit(t)} title={`${taskLabel(t)} · ${fmtRange(t)}`}
                               style={{ left: b.left + 2, width: Math.max(b.width - 4, 8) }}
                               className={`absolute top-2 bottom-2 z-[5] px-2 flex items-center text-xs font-medium text-background shadow-sm hover:brightness-110 transition
                                 ${s.bar} ${overdue ? 'ring-2 ring-destructive/70' : ''} ${b.clipLeft ? 'rounded-l-none' : 'rounded-l-md'} ${b.clipRight ? 'rounded-r-none' : 'rounded-r-md'}`}>
-                              <span className="truncate">{t.title}</span>
+                              <span className="truncate">{taskLabel(t)}</span>
                             </button>
                           )}
                         </div>
@@ -184,7 +189,7 @@ export default function TimelineView({ todos, onEdit }: Props) {
                                   {sb.offscreen === 'left' && <ChevronLeft className="h-3 w-3" />}{fmtRange(sub)}{sb.offscreen === 'right' && <ChevronRight className="h-3 w-3" />}
                                 </span>
                               ) : (
-                                <button onClick={() => onEdit(t)} title={`${t.title} › ${sub.title} · ${fmtRange(sub)}`}
+                                <button onClick={() => onEdit(t)} title={`${taskLabel(t)} › ${sub.title} · ${fmtRange(sub)}`}
                                   style={{ left: sb.left + 2, width: Math.max(sb.width - 4, 8) }}
                                   className={`absolute top-2 bottom-2 z-[5] px-2 flex items-center text-[11px] font-medium shadow-sm hover:brightness-105 transition border
                                     ${sub.done ? 'bg-success/15 text-success border-success/30' : 'bg-background text-foreground/80 border-dashed border-muted-foreground/50'}

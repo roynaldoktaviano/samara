@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown, CornerDownRight } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { STATUS_META, PRIORITY_META, dayKey, todayKey, isOverdue, isSubOverdue, fmtRange, flattenWithDepth, mapSubtaskTree, useWorks, canProgressTask, editableSubIds, type Todo, type Subtask, type Priority } from './shared'
+import { STATUS_META, PRIORITY_META, dayKey, todayKey, isOverdue, isSubOverdue, fmtRange, flattenWithDepth, mapSubtaskTree, useWorks, canProgressTask, editableSubIds, taskLabel, OpenDealIcon, type Todo, type Subtask, type Priority } from './shared'
 import { formatDate, formatDateRange } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 
@@ -25,6 +25,7 @@ interface Props {
   onMove: (t: Todo, startDate: string | null, dueDate: string | null) => void
   // Sub task edits (drag to another day) save the task's whole sub task tree.
   onSubtasks: (t: Todo, subtasks: Subtask[]) => void
+  onOpenDeal?: (dealId: string) => void
 }
 
 // One bar on the calendar: a task, or one of its (nested) sub tasks. Clicking a sub task opens its task.
@@ -36,7 +37,7 @@ interface Entry {
 
 function entriesOf(todos: Todo[], today: string): Entry[] {
   return todos.flatMap(t => [
-    { id: t.id, todo: t, sub: null, title: t.title, startDate: t.startDate, dueDate: t.dueDate, priority: t.priority, done: t.status === 'DONE', overdue: isOverdue(t, today) },
+    { id: t.id, todo: t, sub: null, title: taskLabel(t), startDate: t.startDate, dueDate: t.dueDate, priority: t.priority, done: t.status === 'DONE', overdue: isOverdue(t, today) },
     ...flattenWithDepth(t.subtasks).map(({ sub }) => ({
       id: sub.id, todo: t, sub, title: sub.title, startDate: sub.startDate, dueDate: sub.dueDate,
       priority: sub.priority, done: sub.done, overdue: isSubOverdue(sub, today),
@@ -53,7 +54,7 @@ function span(t: Pick<Entry, 'startDate' | 'dueDate'>): [number, number] | null 
   return [toUtc(dayKey(s)), toUtc(dayKey(e))]
 }
 
-export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubtasks }: Props) {
+export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubtasks, onOpenDeal }: Props) {
   const { meId } = useWorks()
   const today = todayKey()
   const todayMs = toUtc(today)
@@ -184,12 +185,15 @@ export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubt
                               {formatDate(d.ms, 'long', { utc: true })}
                             </p>
                             {d.all.map(p => (
-                              <button key={p.todo.id} onClick={() => onEdit(p.todo.todo)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-muted text-left text-sm">
+                              <div key={p.todo.id} className="flex items-center gap-1">
+                              <button onClick={() => onEdit(p.todo.todo)} className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-muted text-left text-sm">
                                 {p.todo.sub
                                   ? <CornerDownRight className="h-3 w-3 shrink-0 text-muted-foreground" />
                                   : <span className={`h-2 w-2 rounded-full shrink-0 ${STATUS_META[p.todo.todo.status].dot}`} />}
-                                <span className={`truncate ${p.todo.done ? 'line-through text-muted-foreground' : ''}`}>{p.todo.title}</span>
+                                <span title={p.todo.title} className={`truncate ${p.todo.done ? 'line-through text-muted-foreground' : ''}`}>{p.todo.title}</span>
                               </button>
+                              {!p.todo.sub && <OpenDealIcon todo={p.todo.todo} onOpenDeal={onOpenDeal} className="size-7 [&_svg]:size-4" />}
+                              </div>
                             ))}
                           </PopoverContent>
                         </Popover>
@@ -203,8 +207,10 @@ export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubt
                   {week.placed.filter(p => p.lane < maxLanes).map(p => {
                     const t = p.todo
                     const { done, overdue } = t
+                    const hasDeal = !t.sub && !!t.todo.dealId && !!onOpenDeal
                     return (
-                      <button key={t.id}
+                      <Fragment key={t.id}>
+                      <button
                         // Assignees may move the dates of what they're on (logged to the task's Activity).
                         draggable={t.sub ? editableSubIds(t.todo, meId).has(t.sub.id) : canProgressTask(t.todo, meId)}
                         onDragStart={e => {
@@ -214,8 +220,8 @@ export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubt
                         }}
                         onDragEnd={() => { setDragId(null); setDropDay(null) }}
                         onClick={e => { e.stopPropagation(); onEdit(t.todo) }}
-                        title={`${t.sub ? `${t.todo.title} › ` : ''}${t.title}${fmtRange(t) ? ` · ${fmtRange(t)}` : ''}`}
-                        className={`${dragId ? 'pointer-events-none' : 'pointer-events-auto'} absolute h-[20px] flex items-center gap-1.5 px-2 text-xs font-medium border truncate cursor-grab active:cursor-grabbing transition-opacity
+                        title={`${t.sub ? `${taskLabel(t.todo)} › ` : ''}${t.title}${fmtRange(t) ? ` · ${fmtRange(t)}` : ''}`}
+                        className={`${dragId ? 'pointer-events-none' : 'pointer-events-auto'} absolute h-[20px] flex items-center gap-1.5 pl-2 ${hasDeal ? 'pr-7' : 'pr-2'} text-xs font-medium border truncate cursor-grab active:cursor-grabbing transition-opacity
                           ${t.sub ? 'bg-background text-foreground/80' : STATUS_META[t.todo.status].soft} ${overdue ? 'border-destructive/50' : t.sub ? 'border-dashed border-muted-foreground/40' : 'border-transparent'} ${dragId === t.id ? 'opacity-40' : 'hover:brightness-95'}
                           ${p.clipLeft ? 'rounded-l-none' : 'rounded-l-md'} ${p.clipRight ? 'rounded-r-none' : 'rounded-r-md'}`}
                         style={{
@@ -227,6 +233,11 @@ export default function CalendarView({ todos, onEdit, onCreateOn, onMove, onSubt
                         {t.priority && <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${PRIORITY_META[t.priority].dot}`} />}
                         <span className={`truncate ${done ? 'line-through opacity-70' : ''}`}>{t.title}</span>
                       </button>
+                      {/* Beside the bar, not inside it: a button can't hold another button. Sits on the bar's right end. */}
+                      {hasDeal && <OpenDealIcon todo={t.todo} onOpenDeal={onOpenDeal}
+                        className={`${dragId ? 'pointer-events-none' : 'pointer-events-auto'} absolute size-5 [&_svg]:size-4`}
+                        style={{ top: p.lane * LANE_H, left: `calc(${((p.endCol + 1) / 7) * 100}% - ${(p.clipRight ? 0 : 4) + 20}px)` }} />}
+                      </Fragment>
                     )
                   })}
                 </div>

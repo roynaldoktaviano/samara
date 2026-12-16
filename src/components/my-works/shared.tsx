@@ -142,6 +142,24 @@ export function PriorityTag({ priority }: { priority: Priority }) {
   )
 }
 
+/** "Christopher Boykin · 1st follow up" for narrow calendar/timeline bars — guest first, so it survives truncation. */
+export const taskLabel = (t: Pick<Todo, 'title' | 'guestName'>) => t.guestName ? `${t.guestName} · ${t.title}` : t.title
+
+/** Icon-only "Open deal" for the tight Calendar / Timeline rows. Nothing without a deal or board access. */
+export function OpenDealIcon({ todo, onOpenDeal, className = '', style }: {
+  todo: Todo; onOpenDeal?: (dealId: string) => void; className?: string; style?: React.CSSProperties
+}) {
+  const { dealId } = todo
+  if (!dealId || !onOpenDeal) return null
+  return (
+    <button type="button" onClick={e => { e.stopPropagation(); onOpenDeal(dealId) }} style={style}
+      title="Open deal" aria-label={`Open deal of ${todo.guestName ?? todo.dealName ?? todo.title}`}
+      className={`shrink-0 inline-flex items-center justify-center rounded border bg-background text-foreground hover:bg-muted ${className}`}>
+      <ArrowUpRight className="h-3 w-3" />
+    </button>
+  )
+}
+
 /** Sales Pipeline task: who to follow up + a button straight to the deal. Nothing for other tasks. */
 export function DealGuest({ todo, onOpenDeal, className = '' }: { todo: Todo; onOpenDeal?: (dealId: string) => void; className?: string }) {
   const { dealId } = todo
