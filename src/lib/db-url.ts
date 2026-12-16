@@ -5,7 +5,7 @@
  * strings themselves: tenant.databaseUrl is compared with process.env.DATABASE_URL verbatim to find the
  * main tenant, so env and central DB stay as they are.
  */
-export function withConnectTimeout(url: string, seconds = 15): string
+export function withConnectTimeout(url: string, seconds?: number): string
 export function withConnectTimeout(url: string | undefined, seconds?: number): string | undefined
 export function withConnectTimeout(url: string | undefined, seconds = 15) {
   if (!url || /[?&]connect_timeout=/.test(url)) return url
