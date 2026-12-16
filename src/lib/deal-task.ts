@@ -34,6 +34,10 @@ export function dealTaskName(d: NamedDeal): string {
   })
 }
 
+/** The guest to follow up, same order as the deal name: typed on the deal (an agent's client) → booked guest → lead. */
+export const dealTaskGuest = (d: NamedDeal): string | null =>
+  [d.guestName, d.booking?.customer?.name, d.lead?.name, d.customer?.name].map(n => n?.trim()).find(Boolean) ?? null
+
 /** The deal, if this user may see it on the Sales Pipeline (ADMIN: any; SALES: their own). */
 export async function dealForTasks(db: PrismaClient, role: string, userId: string, dealId: string) {
   if (!roleMatches(role, ['ADMIN', 'SALES'])) return null
@@ -62,13 +66,13 @@ export async function notifyTaskOwner(db: PrismaClient, actor: { id: string; nam
   await sendPushToUser(db, todo.userId, { title, body, url: '/' }).catch(() => {})
 }
 
-// My Works rows: owner + the deal a task belongs to, named like on the board (`dealName`).
+// My Works rows: owner + the deal a task belongs to, named like on the board (`dealName`), and its guest (`guestName`).
 export const MY_WORKS_INCLUDE = {
   user: { select: { id: true, name: true, email: true } },
   deal: { select: DEAL_NAME_SELECT },
 } satisfies Prisma.TodoInclude
 
-export function withDealName<T extends { deal?: NamedDeal | null }>(t: T): Omit<T, 'deal'> & { dealName: string | null } {
+export function withDealName<T extends { deal?: NamedDeal | null }>(t: T): Omit<T, 'deal'> & { dealName: string | null; guestName: string | null } {
   const { deal, ...rest } = t
-  return { ...rest, dealName: deal ? dealTaskName(deal) : null }
+  return { ...rest, dealName: deal ? dealTaskName(deal) : null, guestName: deal ? dealTaskGuest(deal) : null }
 }

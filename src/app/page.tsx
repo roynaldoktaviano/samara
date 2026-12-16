@@ -1172,7 +1172,7 @@ export default function Home() {
       case 'marketing-meta-capi-log': return <MetaCapiLog />
       case 'marketing-meta-ads': return <MetaAdsPage />
       case 'marketing-settings': return <MarketingBrands />
-      case 'my-works':       return <MyWorksPage onOpenDeal={id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') }} />
+      case 'my-works':       return <MyWorksPage onOpenDeal={canOpen('sales-pipeline') ? id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') } : undefined} />
       case 'my-approvals':   return <MyApprovalsPage />
       case 'my-leave-requests': return <MyLeaveRequestsPage />
       case 'my-business-trips': return <MyBusinessTripsPage />

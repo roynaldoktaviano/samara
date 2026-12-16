@@ -6,7 +6,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub,
   DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { STATUSES, STATUS_META, isOverdue, todayKey, SubtaskCount, RecurrenceTag, useWorks, canProgressTask, isOwnTask, userLabel, type Todo, type Status, type Subtask } from './shared'
+import { STATUSES, STATUS_META, isOverdue, todayKey, SubtaskCount, RecurrenceTag, useWorks, canProgressTask, isOwnTask, userLabel, DealGuest, type Todo, type Status, type Subtask } from './shared'
 import AssigneePicker from './AssigneePicker'
 import { SubtaskTree, subtaskOps, PriorityPick, type SubtaskTreeState } from './SubtaskRows'
 import { TextCell, TypeCell, RangeCell } from './InlineCells'
@@ -22,9 +22,11 @@ interface Props {
   // Partial inline edit of one task's fields (List view cells).
   onPatch: (t: Todo, patch: Partial<Pick<Todo, 'title' | 'notes' | 'type' | 'startDate' | 'dueDate' | 'priority' | 'assigneeIds'>>) => void
   types: string[]
+  // Opens a task's Sales Pipeline deal; missing when the viewer has no access to that board.
+  onOpenDeal?: (dealId: string) => void
 }
 
-export default function ListView({ todos, onAdd, onEdit, onDelete, onStatus, onSubtasks, onPatch, types }: Props) {
+export default function ListView({ todos, onAdd, onEdit, onDelete, onStatus, onSubtasks, onPatch, types, onOpenDeal }: Props) {
   const [collapsed, setCollapsed] = useState<Partial<Record<Status, boolean>>>({ DONE: true })
   // Tasks whose sub task checklist is expanded under their row.
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -138,7 +140,8 @@ export default function ListView({ todos, onAdd, onEdit, onDelete, onStatus, onS
                             </div>
                           </td>
                           <td className="px-3 py-2 border-l text-muted-foreground">
-                            <TextCell value={t.notes} multiline readOnly={ro} onSave={notes => onPatch(t, { notes })} className="line-clamp-2 break-words whitespace-pre-line" />
+                            <DealGuest todo={t} onOpenDeal={onOpenDeal} className="mb-1" />
+                            {(t.notes || !t.dealId || !ro) && <TextCell value={t.notes} multiline readOnly={ro} placeholder={t.dealId ? 'Add note…' : '-'} onSave={notes => onPatch(t, { notes })} className="line-clamp-2 break-words whitespace-pre-line" />}
                           </td>
                           <td className="px-3 py-2 border-l"><AssigneePicker value={t.assigneeIds ?? []} readOnly={ro} onChange={assigneeIds => onPatch(t, { assigneeIds })} /></td>
                           <td className="px-3 py-2 border-l">

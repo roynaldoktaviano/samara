@@ -117,7 +117,7 @@ interface FollowUp {
 interface EscalationTarget { id: string; name: string | null }
 
 const STATUS_LABEL: Record<string, string> = {
-  PENDING_APPROVAL: 'Pending Manager Approval', DRAFT: 'Draft', WAREHOUSE: 'Warehouse Check', ON_PROCESS: 'On Process', CONVERTED: 'Converted', REJECTED: 'Rejected', CANCELLED: 'Cancelled',
+  PENDING_APPROVAL: 'Pending Manager Approval', DRAFT: 'Warehouse Check', WAREHOUSE: 'Warehouse Check', ON_PROCESS: 'On Process', CONVERTED: 'Converted', REJECTED: 'Rejected', CANCELLED: 'Cancelled',
 }
 const STATUS_TONE: Record<string, StatusTone> = {
   PENDING_APPROVAL: 'warning', DRAFT: 'info', ON_PROCESS: 'warning', CONVERTED: 'success',
@@ -145,8 +145,8 @@ function leastAdvancedPo(orders: PurchaseRequest['orders']): { po: NonNullable<P
 const FILTER_TABS = [
   { key: 'ALL', label: 'All' },
   { key: 'PENDING_APPROVAL', label: 'Pending Approval' },
-  { key: 'DRAFT', label: 'Draft' },
-  // Not a status: every PR Warehouse still has lines to check — DRAFT plus parallel ON_PROCESS ones.
+  // Not a status: every PR Warehouse still has lines to check — all DRAFT ones (shown as
+  // "Warehouse Check", so they have no tab of their own) plus parallel ON_PROCESS ones.
   { key: 'WAREHOUSE', label: 'Warehouse Check' },
   { key: 'ON_PROCESS', label: 'On Process' },
   // Not a status either: part of an item still waits for restock before it can be sent.

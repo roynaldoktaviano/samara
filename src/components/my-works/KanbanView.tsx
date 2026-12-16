@@ -10,7 +10,7 @@ import {
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Plus, CalendarDays, AlignLeft, Paperclip, ChevronDown } from 'lucide-react'
-import { STATUSES, fmtRange, isOverdue, todayKey, TypeTag, PriorityTag, RecurrenceTag, SubtaskCount, flattenSubtasks, mapSubtaskTree, isSubOverdue, fmtDay, useWorks, canProgressTask, canTickSub, isOwnTask, AvatarStack, userLabel, type Subtask, type Todo, type Status } from './shared'
+import { STATUSES, fmtRange, isOverdue, todayKey, TypeTag, PriorityTag, RecurrenceTag, SubtaskCount, flattenSubtasks, mapSubtaskTree, isSubOverdue, fmtDay, useWorks, canProgressTask, canTickSub, isOwnTask, AvatarStack, userLabel, DealGuest, type Subtask, type Todo, type Status } from './shared'
 
 type Columns = Record<Status, string[]>
 
@@ -21,6 +21,7 @@ interface Props {
   // Called once per drop with the destination column's full new top-to-bottom order.
   onReorder: (status: Status, ids: string[]) => void
   onSubtasks: (t: Todo, subtasks: Subtask[]) => void
+  onOpenDeal?: (dealId: string) => void
 }
 
 const buildColumns = (todos: Todo[]): Columns => {
@@ -29,7 +30,7 @@ const buildColumns = (todos: Todo[]): Columns => {
   return cols
 }
 
-export default function KanbanView({ todos, onAdd, onEdit, onReorder, onSubtasks }: Props) {
+export default function KanbanView({ todos, onAdd, onEdit, onReorder, onSubtasks, onOpenDeal }: Props) {
   const [cols, setCols] = useState<Columns>(() => buildColumns(todos))
   const [activeId, setActiveId] = useState<string | null>(null)
   const startCol = useRef<Status | null>(null)
@@ -101,13 +102,13 @@ export default function KanbanView({ todos, onAdd, onEdit, onReorder, onSubtasks
             <SortableContext items={cols[s.key]} strategy={verticalListSortingStrategy}>
               {cols[s.key].map(id => {
                 const t = byId.get(id)
-                return t ? <SortableCard key={id} todo={t} onEdit={openCard} onSubtasks={onSubtasks} /> : null
+                return t ? <SortableCard key={id} todo={t} onEdit={openCard} onSubtasks={onSubtasks} onOpenDeal={onOpenDeal} /> : null
               })}
             </SortableContext>
           </Column>
         ))}
       </div>
-      <DragOverlay>{active ? <Card todo={active} dragging /> : null}</DragOverlay>
+      <DragOverlay>{active ? <Card todo={active} dragging onOpenDeal={onOpenDeal} /> : null}</DragOverlay>
     </DndContext>
   )
 }
@@ -136,19 +137,19 @@ function Column({ status, label, bar, count, onAdd, children }: {
   )
 }
 
-function SortableCard({ todo, onEdit, onSubtasks }: { todo: Todo; onEdit: (t: Todo) => void; onSubtasks: Props['onSubtasks'] }) {
+function SortableCard({ todo, onEdit, onSubtasks, onOpenDeal }: { todo: Todo; onEdit: (t: Todo) => void; onSubtasks: Props['onSubtasks']; onOpenDeal: Props['onOpenDeal'] }) {
   const { meId } = useWorks()
   // On someone else's task only people on the task itself may move it between columns.
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: todo.id, disabled: !canProgressTask(todo, meId) })
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} {...attributes} {...listeners}
       className={isDragging ? 'opacity-30' : ''} onClick={() => onEdit(todo)}>
-      <Card todo={todo} onSubtasks={onSubtasks} />
+      <Card todo={todo} onSubtasks={onSubtasks} onOpenDeal={onOpenDeal} />
     </div>
   )
 }
 
-function Card({ todo, dragging, onSubtasks }: { todo: Todo; dragging?: boolean; onSubtasks?: Props['onSubtasks'] }) {
+function Card({ todo, dragging, onSubtasks, onOpenDeal }: { todo: Todo; dragging?: boolean; onSubtasks?: Props['onSubtasks']; onOpenDeal?: Props['onOpenDeal'] }) {
   const [showSubs, setShowSubs] = useState(false)
   const range = fmtRange(todo)
   const overdue = isOverdue(todo, todayKey())
@@ -165,6 +166,7 @@ function Card({ todo, dragging, onSubtasks }: { todo: Todo; dragging?: boolean; 
           {!isOwnTask(todo, meId) && todo.user && <p className="text-xs text-info">Assigned by {userLabel(todo.user)}</p>}
         </div>
       </div>
+      <DealGuest todo={todo} onOpenDeal={onOpenDeal} className="text-xs" />
       {todo.notes && (
         <p className="text-xs text-muted-foreground line-clamp-2 break-words flex gap-1"><AlignLeft className="h-3 w-3 mt-0.5 shrink-0" />{todo.notes}</p>
       )}

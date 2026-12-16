@@ -12,6 +12,7 @@ import AttachmentsField from './AttachmentsField'
 import SubtasksField from './SubtasksField'
 import AssigneePicker from './AssigneePicker'
 import ActivityField from './ActivityField'
+import DueDateFilter, { ALL_DATES, matchesDue, parseDueFilter, type DueFilter } from './DueDateFilter'
 import { STATUSES, PRIORITIES, RECURRENCES, dayKey, isOverdue, todayKey, type Todo, type Status, type Priority, type Recurrence, type Attachment, type Subtask, type WorkUser, WorksContext, canProgressTask, isOwnTask, userLabel } from './shared'
 import { formatDate } from '@/lib/format'
 import { toast } from 'sonner'
@@ -26,6 +27,8 @@ import { TASK_TYPES, TASK_OUTCOMES, TASK_SOURCE_LABEL, taskSourceMatches, type T
 
 type ViewMode = 'kanban' | 'timeline' | 'list' | 'calendar'
 const VIEW_KEY = 'my-works:view'
+// Kept for the browser tab only: opening a deal and coming back keeps the period.
+const DUE_KEY = 'my-works:due'
 
 const VIEWS: { key: ViewMode; label: string; icon: React.ElementType }[] = [
   { key: 'list', label: 'List', icon: List },
@@ -70,6 +73,7 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
   const [priorityFilter, setPriorityFilter] = useState<Priority[]>([])
   const [typeFilter, setTypeFilter] = useState<string[]>([])
   const [overdueOnly, setOverdueOnly] = useState(false)
+  const [due, setDue] = useState<DueFilter>(ALL_DATES)
   // Made in the ERP vs imported from Freshsales (Sales Pipeline tasks)
   const [origin, setOrigin] = useState<TaskSource>('all')
   // null until loaded — the toggle stays hidden rather than flashing the wrong state.
@@ -88,8 +92,13 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
     try {
       const v = localStorage.getItem(VIEW_KEY)
       if (v === 'kanban' || v === 'timeline' || v === 'list' || v === 'calendar') setView(v)
+      setDue(parseDueFilter(sessionStorage.getItem(DUE_KEY)))
     } catch { /* storage unavailable */ }
   }, [])
+  function changeDue(f: DueFilter) {
+    setDue(f)
+    try { sessionStorage.setItem(DUE_KEY, JSON.stringify(f)) } catch { /* ignore */ }
+  }
   function changeView(v: ViewMode) {
     setView(v)
     try { localStorage.setItem(VIEW_KEY, v) } catch { /* ignore */ }
@@ -138,13 +147,14 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
     return sorted.filter(t =>
-      (!q || t.title.toLowerCase().includes(q) || (t.notes ?? '').toLowerCase().includes(q) || (t.type ?? '').toLowerCase().includes(q)) &&
+      (!q || t.title.toLowerCase().includes(q) || (t.notes ?? '').toLowerCase().includes(q) || (t.guestName ?? '').toLowerCase().includes(q) || (t.dealName ?? '').toLowerCase().includes(q) || (t.type ?? '').toLowerCase().includes(q)) &&
       (!priorityFilter.length || priorityFilter.includes(t.priority)) &&
       (!typeFilter.length || (t.type && typeFilter.includes(t.type))) &&
       (!overdueOnly || isOverdue(t, today)) &&
+      matchesDue(t, due, today) &&
       taskSourceMatches(origin, t.freshsalesTaskId) &&
       (source === 'all' || (source === 'mine') === isOwnTask(t, meId)))
-  }, [sorted, search, priorityFilter, typeFilter, overdueOnly, today, source, meId, origin])
+  }, [sorted, search, priorityFilter, typeFilter, overdueOnly, due, today, source, meId, origin])
   const hasFreshsales = todos.some(t => t.freshsalesTaskId)
 
   const activeFilters = priorityFilter.length + typeFilter.length + (overdueOnly ? 1 : 0) + (source !== 'all' ? 1 : 0) + (origin !== 'all' ? 1 : 0)
@@ -293,6 +303,7 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
             <Input className="pl-9 w-full md:w-48" aria-label="Search tasks"
               placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
           </div>
+          <DueDateFilter value={due} onChange={changeDue} today={today} />
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="outline" className={activeFilters ? 'border-primary text-primary-strong' : ''}>
@@ -377,9 +388,9 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
           {[...Array(4)].map((_, i) => <div key={i} className="px-5 py-4 border-t first:border-t-0 flex gap-4"><div className="h-4 w-4 rounded bg-muted" /><div className="h-4 w-64 rounded bg-muted" /></div>)}
         </div>
       ) : view === 'list' ? (
-        <ListView todos={visible} onAdd={openCreate} onEdit={openEdit} onDelete={remove} onStatus={changeStatus} onSubtasks={changeSubtasks} onPatch={patchTodo} types={types} />
+        <ListView todos={visible} onAdd={openCreate} onEdit={openEdit} onDelete={remove} onStatus={changeStatus} onSubtasks={changeSubtasks} onPatch={patchTodo} types={types} onOpenDeal={onOpenDeal} />
       ) : view === 'kanban' ? (
-        <KanbanView todos={visible} onAdd={openCreate} onEdit={openEdit} onReorder={reorder} onSubtasks={changeSubtasks} />
+        <KanbanView todos={visible} onAdd={openCreate} onEdit={openEdit} onReorder={reorder} onSubtasks={changeSubtasks} onOpenDeal={onOpenDeal} />
       ) : view === 'calendar' ? (
         <CalendarView todos={visible} onEdit={openEdit} onCreateOn={day => openCreate('TODO', day)} onMove={moveDates} onSubtasks={changeSubtasks} />
       ) : (
@@ -413,6 +424,7 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] text-muted-foreground">Sales Pipeline deal{editing.freshsalesTaskId ? ' · task from Freshsales' : ''}</p>
                       <p className="text-sm font-medium break-words">{editing.dealName ?? 'Deal'}</p>
+                      {editing.guestName && <p className="text-xs text-muted-foreground break-words">Guest: <span className="font-medium text-foreground">{editing.guestName}</span></p>}
                     </div>
                     {onOpenDeal && <Button size="sm" variant="outline" className="h-7 px-2 text-xs shrink-0" onClick={() => { setModalOpen(false); onOpenDeal(editing.dealId!) }}>Open deal</Button>}
                   </div>

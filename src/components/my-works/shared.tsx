@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useContext } from 'react'
-import { ListChecks, Repeat } from 'lucide-react'
+import { ArrowUpRight, ListChecks, Repeat, UserRound } from 'lucide-react'
 
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH'
 export type Status = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'DONE'
@@ -45,6 +45,8 @@ export interface Todo {
   // Sales Pipeline task (src/components/leads/DealTasks.tsx): its deal, named like on the board.
   dealId?: string | null
   dealName?: string | null
+  // The guest to follow up on that deal.
+  guestName?: string | null
   taskType?: string | null
   outcome?: string | null
   // Set = imported from Freshsales (src/lib/freshsales-tasks.ts)
@@ -137,6 +139,28 @@ export function PriorityTag({ priority }: { priority: Priority }) {
     <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-medium whitespace-nowrap ${p.cls}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${p.dot}`} />{p.label}
     </span>
+  )
+}
+
+/** Sales Pipeline task: who to follow up + a button straight to the deal. Nothing for other tasks. */
+export function DealGuest({ todo, onOpenDeal, className = '' }: { todo: Todo; onOpenDeal?: (dealId: string) => void; className?: string }) {
+  const { dealId } = todo
+  if (!dealId) return null
+  const name = todo.guestName ?? todo.dealName ?? 'Deal'
+  return (
+    <div className={`flex items-center gap-2 min-w-0 ${className}`}>
+      <span className="flex items-center gap-1.5 min-w-0 flex-1 font-medium text-foreground" title={todo.dealName ?? name}>
+        <UserRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{name}</span>
+      </span>
+      {onOpenDeal && (
+        // Own click/pointer events: on a Kanban card this must not open the task or start a drag.
+        <button type="button" onClick={e => { e.stopPropagation(); onOpenDeal(dealId) }} onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
+          title="Open this deal on the Sales Pipeline" aria-label={`Open deal of ${name}`}
+          className="shrink-0 inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted">
+          Open deal<ArrowUpRight className="h-3 w-3" />
+        </button>
+      )}
+    </div>
   )
 }
 
