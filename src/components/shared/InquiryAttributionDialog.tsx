@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatDate } from '@/lib/format'
 import { MATCH_CONFIDENCES, MATCH_CONFIDENCE_LABEL, isMatchConfidence } from '@/lib/wa-match-confidence'
+import { MetaName } from '@/components/shared/MetaName'
 import { AdConsentBadge } from '@/components/shared/AdConsentBadge'
 
 // Everything the website / WhatsApp button told us about where one inquiry came from — shared
@@ -42,6 +43,8 @@ export function hasWaBadge(i: AttributionInquiry): boolean {
   return !!(i.waRef || i.matchConfidence || i.adSourceId || i.ctwaClid || i.adSourceUrl || i.source === 'WHATSAPP_DIRECT')
 }
 
+/** The ad that opened this chat: WhatsApp, or an Instagram / Messenger DM. */
+const adLabel = (i: AttributionInquiry) => i.source === 'INSTAGRAM_AD' ? 'Instagram DM ad' : i.source === 'MESSENGER_AD' ? 'Messenger ad' : 'Click-to-WhatsApp ad'
 const isPost = (i: AttributionInquiry) => (i.adSourceType ?? '').toLowerCase() === 'post'
 
 const CONFIDENCE_COLOR: Record<string, string> = {
@@ -53,7 +56,7 @@ const CONFIDENCE_COLOR: Record<string, string> = {
 /** Small "WhatsApp click · Ref SL-XXXXX · Medium" chip for an inquiry card. */
 export function WaMatchBadge({ inquiry }: { inquiry: AttributionInquiry }) {
   if (inquiry.adSourceId || inquiry.ctwaClid || inquiry.adSourceUrl) {
-    const label = isPost(inquiry) ? 'From FB/IG post' : 'Click-to-WhatsApp ad'
+    const label = isPost(inquiry) ? 'From FB/IG post' : adLabel(inquiry)
     return (
       <span title={inquiry.adHeadline ?? label} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 max-w-full truncate">
         {label}{inquiry.adHeadline ? ` · ${inquiry.adHeadline}` : ''}
@@ -79,7 +82,10 @@ export function WaMatchBadge({ inquiry }: { inquiry: AttributionInquiry }) {
   )
 }
 
-type Row = readonly [string, string | null | undefined]
+type Row = readonly [string, ReactNode]
+
+/** A UTM / ad id row value: the Meta name when it is a Meta id. */
+const named = (v: string | null | undefined) => v ? <MetaName value={v} /> : null
 
 function Section({ title, note, rows }: { title: string; note?: string; rows: readonly Row[] }) {
   const filled = rows.filter(([, v]) => v)
@@ -157,8 +163,8 @@ export function InquiryAttributionDialog({ inquiry, onClose, onUpdated }: {
             )}
             {(inquiry.adSourceId || inquiry.ctwaClid || inquiry.adSourceUrl) && (
               <div className="space-y-2">
-                <Section title={isPost(inquiry) ? 'Facebook / Instagram Post' : 'Click-to-WhatsApp Ad'} note="sent by Meta with the first message" rows={[
-                  ['Type', inquiry.adSourceType], [isPost(inquiry) ? 'Post ID' : 'Ad ID', inquiry.adSourceId],
+                <Section title={isPost(inquiry) ? 'Facebook / Instagram Post' : adLabel(inquiry)} note="sent by Meta with the first message" rows={[
+                  ['Type', inquiry.adSourceType], [isPost(inquiry) ? 'Post ID' : 'Ad ID', named(inquiry.adSourceId)],
                   ['Headline', inquiry.adHeadline], ['Text', inquiry.adBody], ['Link', inquiry.adSourceUrl],
                   ['Media', inquiry.adMediaType], ['CTWA Click ID', inquiry.ctwaClid],
                 ]} />
@@ -170,15 +176,15 @@ export function InquiryAttributionDialog({ inquiry, onClose, onUpdated }: {
             )}
             {inquiry.adConsent && <AdConsentBadge consent={inquiry.adConsent} region={inquiry.consentRegion} />}
             <Section title="First Touch" note="visitor's very first session" rows={[
-              ['Source', inquiry.utmSource], ['Medium', inquiry.utmMedium], ['Campaign', inquiry.utmCampaign],
-              ['Term', inquiry.utmTerm], ['Content', inquiry.utmContent],
+              ['Source', inquiry.utmSource], ['Medium', inquiry.utmMedium], ['Campaign', named(inquiry.utmCampaign)],
+              ['Term', named(inquiry.utmTerm)], ['Content', named(inquiry.utmContent)],
               ['Google Click ID', inquiry.gclid], ['Google Braid (app)', inquiry.gbraid], ['Google Braid (web)', inquiry.wbraid],
               ['Facebook Click ID', inquiry.fbclid], ['Microsoft Click ID', inquiry.msclkid],
               ['Landing page', inquiry.firstLandingUrl], ['Referrer', inquiry.firstReferrer],
             ]} />
             <Section title="Last Touch" note="this inquiry's own source" rows={[
-              ['Source', inquiry.lastSource], ['Medium', inquiry.lastMedium], ['Campaign', inquiry.lastCampaign],
-              ['Term', inquiry.lastTerm], ['Content', inquiry.lastContent],
+              ['Source', inquiry.lastSource], ['Medium', inquiry.lastMedium], ['Campaign', named(inquiry.lastCampaign)],
+              ['Term', named(inquiry.lastTerm)], ['Content', named(inquiry.lastContent)],
               ['Google Click ID', inquiry.lastGclid], ['Google Braid (app)', inquiry.lastGbraid], ['Google Braid (web)', inquiry.lastWbraid],
               ['Facebook Click ID', inquiry.lastFbclid], ['Microsoft Click ID', inquiry.lastMsclkid],
               ['Landing page', inquiry.landingUrl], ['Referrer', inquiry.referrer],

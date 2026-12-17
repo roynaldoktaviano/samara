@@ -17,6 +17,7 @@ import {
   isFollowUpDue, DEAL_PAYMENT_STATUS_LABEL, type LeadStage, type LeadLostReason, type DealPaymentStatus,
 } from '@/lib/lead-pipeline'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
+import { knownDealYacht } from '@/lib/deal-product-interest'
 import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
 import { WHATSAPP_CHAT_CATEGORY_LABEL, type WhatsappChatCategory } from '@/lib/whatsapp-chat-category'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
@@ -390,7 +391,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     if (stage === 'CLOSED_LOST' && !extra) { setLostTarget(lead); return }
     // Won is always confirmed with its payment status + amount (Won deals become read-only)
     if (stage === 'CLOSED_WON' && !extra) {
-      setReq({ target: lead, stage, missing: [...(!lead.tripType ? ['tripType' as const] : []), 'paymentStatus', 'amount'], given: {} })
+      setReq({ target: lead, stage, missing: [...(!lead.tripType ? ['tripType' as const] : []), ...(!knownDealYacht(lead) ? ['productInterest' as const] : []), 'paymentStatus', 'amount'], given: {} })
       return
     }
     setBusy(true)
@@ -577,6 +578,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           {l.leadQuality && <span className={`text-[10px] rounded px-1.5 py-0.5 ${QUALITY_COLOR[l.leadQuality]}`}>{l.leadQuality}</span>}
                           {!l.owner && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5">No owner</span>}
                           {!l.tripType && !isClosed(stage) && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5" title="Set Private Charter / Open Trip — needed before In Active Communication">Trip type?</span>}
+                          {!isClosed(stage) && !knownDealYacht(l) && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5" title="Set the yacht — needed for moves from In Active Communication on">Yacht?</span>}
                           {stage === 'CLOSED_WON' && l.paymentStatus && <span className="text-[10px] rounded bg-success/10 text-success px-1.5 py-0.5">{DEAL_PAYMENT_STATUS_LABEL[l.paymentStatus]}</span>}
                           {stage === 'CLOSED_LOST' && l.lostReason && <span className="text-[10px] rounded bg-muted px-1.5 py-0.5">{LEAD_LOST_REASON_LABEL[l.lostReason]}</span>}
                           {followUpDue && (
@@ -1374,6 +1376,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
         missing={req?.missing ?? []}
         amount={req?.target.tripAmount}
         currency={req?.target.tripAmountCurrency}
+        brand={req?.target.brand}
         busy={busy}
         onCancel={() => setReq(null)}
         onConfirm={v => req && changeStage(req.target, req.stage, { ...req.given, ...v })}

@@ -57,3 +57,13 @@ export function yachtFromFreshsales(pi: string | null | undefined): string | nul
   if (!t || /do not use|^tp\b/i.test(t)) return null
   return yachtFromText(t)
 }
+
+/**
+ * The yacht a deal is already known to be for, without asking sales: its own value, else the lead's
+ * Yacht field, else the only yacht it can be (Otium / Mischief brand, a Samara open trip = Samara I).
+ * Null = sales must pick it (in practice: a Samara private charter, Samara I or II).
+ */
+export function knownDealYacht(p: { productInterest?: string | null; leadProductInterest?: string | null; brand?: WhatsappBrand | null; tripType?: TripType | null }): string | null {
+  const lead = p.leadProductInterest?.trim() || null
+  return p.productInterest?.trim() || yachtFromText(lead) || lead || inferDealYacht({ brand: p.brand, tripType: p.tripType })
+}

@@ -24,17 +24,19 @@ export const CONTACT_CHANNEL_COLOR: Record<LeadContact['channel'], string> = {
 
 // A WhatsApp chat is logged twice: once as the LeadContact (the chat itself) and once as the
 // Inquiry carrying its attribution (ad referral / website tap / direct — src/lib/wa-tap.ts,
-// src/lib/wa-chat-attribution.ts). Pair them so the timeline shows one card per chat.
+// src/lib/wa-chat-attribution.ts) — as is an Instagram / Messenger DM opened from an ad, whose Inquiry is
+// recognised by its source (INSTAGRAM_AD / MESSENGER_AD, src/lib/meta-dm-attribution.ts). Pair them so the timeline shows one card per chat.
 const CONTACT_PAIR_WINDOW_MS = 24 * 60 * 60 * 1000
-export function pairChatInquiries<I extends { id: string; createdAt: string; whatsappConversationId?: string | null }>(contacts: LeadContact[], inquiries: I[]) {
+export function pairChatInquiries<I extends { id: string; createdAt: string; whatsappConversationId?: string | null; source?: string }>(contacts: LeadContact[], inquiries: I[]) {
   const used = new Set<string>()
   const chatEntries = contacts.map(chat => {
     let match: I | null = null
-    if (chat.whatsappConversationId) {
+    if (chat.whatsappConversationId || chat.instagramConversationId) {
       const at = new Date(chat.createdAt).getTime()
       let best = Infinity
       for (const inq of inquiries) {
-        if (used.has(inq.id) || inq.whatsappConversationId !== chat.whatsappConversationId) continue
+        if (used.has(inq.id)) continue
+        if (chat.whatsappConversationId ? inq.whatsappConversationId !== chat.whatsappConversationId : inq.source !== `${chat.channel}_AD`) continue
         const d = Math.abs(new Date(inq.createdAt).getTime() - at)
         if (d < CONTACT_PAIR_WINDOW_MS && d < best) { best = d; match = inq }
       }

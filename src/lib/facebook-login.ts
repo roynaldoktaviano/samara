@@ -15,10 +15,11 @@ import { WHATSAPP_BRAND_LABELS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } fro
 // instagram_basic, instagram_manage_messages → its id is "Facebook Login for Business Configuration ID".
 
 const GRAPH = `https://graph.facebook.com/${WHATSAPP_GRAPH_VERSION}`
+// messaging_referrals: someone with an open thread came back through an ad (src/lib/meta-dm-attribution.ts).
 // standby: messages + replies of a conversation another connected app (Freshchat) holds — see
 // MetaMessagingBody in src/lib/meta-dm.ts. Also re-applied to connected Pages by
 // scripts/meta-dm-subscribe.ts.
-export const PAGE_FIELDS = ['messages', 'message_echoes', 'message_reactions', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'standby']
+export const PAGE_FIELDS = ['messages', 'message_echoes', 'message_reactions', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'standby', 'messaging_referrals']
 
 /**
  * The fields to POST to /{page-id}/subscribed_apps: PAGE_FIELDS plus whatever THIS app already has on

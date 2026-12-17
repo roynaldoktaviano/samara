@@ -14,6 +14,7 @@ import type { JourneyPageView } from '@/components/shared/WebsiteJourney'
 import { AttributionView, DetailRows, EngagementBadges, EngagementRows, LinkValue, touchLabel } from '@/components/marketing/shared/AttributionDetails'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
 import { formatDate } from '@/lib/format'
+import { MetaName } from '@/components/shared/MetaName'
 import type { FormAttribution } from '@/lib/form-attribution'
 
 // Marketing › Lead Magnet (Roy, 9 Dec 2026; split on 10 Dec): every lead-magnet request — sent /
@@ -236,7 +237,7 @@ function SourceCell({ r }: { r: SendRow }) {
   return (
     <>
       <p className="truncate max-w-[180px]" title={touchLabel(r.tracking) ?? ''}>{touchLabel(r.tracking) ?? <span className="text-muted-foreground">{r.tracking ? 'Direct' : '—'}</span>}</p>
-      {r.tracking?.current.campaign && <p className="text-[11px] text-muted-foreground truncate max-w-[180px]" title={r.tracking.current.campaign}>{r.tracking.current.campaign}</p>}
+      {r.tracking?.current.campaign && <p className="text-[11px] text-muted-foreground truncate max-w-[180px]" title={r.tracking.current.campaign}><MetaName value={r.tracking.current.campaign} compact /></p>}
     </>
   )
 }

@@ -457,6 +457,8 @@ enum LeadLostReason {
   DATES
   COMPETITOR
   NO_RESPONSE
+  FUTURE // not now — wants a later season
+  JUNK // spam, wrong number, not a real enquiry
   OTHER
 }
 

@@ -10,6 +10,8 @@ import { formatDate, formatMoney } from '@/lib/format'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
 import MetaCampaignPage from './MetaCampaignPage'
+import { EnquiryBreakdown } from './EnquiryBreakdown'
+import type { EnquiryChannels } from '@/lib/enquiry-channels'
 
 // Marketing › Meta Ads — every campaign of the connected Meta ad account(s), Active and Paused in
 // their own sections (Paused greyed out), tagged by status / brand / funnel / objective / video, with
@@ -22,8 +24,8 @@ interface Item {
   brand: string | null; funnel: string | null; ads: number; videoAds: number
   erpCampaign: { id: string; name: string } | null
   totals: Totals
-  /** ERP funnel of the enquiries traced to this campaign (leadMagnet: how many are PDF requests) */
-  erp: { enquiries: number; leadMagnet: number; ac: number; won: number; revenueUsd: number }
+  /** ERP funnel of the enquiries traced to this campaign (channels: lead form / lead magnet / WA, IG, FB) */
+  erp: { enquiries: number; channels: EnquiryChannels; ac: number; won: number; revenueUsd: number }
 }
 interface ListResponse { lastSyncedAt: string | null; currency: string | null; usdPerUnit: number | null; campaigns: Item[] }
 
@@ -266,7 +268,7 @@ function CampaignTable({ rows, money, onOpen, view, grey }: { rows: Item[]; mone
                         <td className="text-right px-2 tabular-nums">{int(t.linkClicks)}{sub(`CTR ${ctr(t)}`)}</td>
                         <td className="text-right px-2 tabular-nums">{int(t.landingPageViews)}{sub(`${costPer(t.spend, t.landingPageViews, money)} each`)}</td>
                         <td className="text-right px-2 tabular-nums">{int(t.leads)}{sub(`${costPer(t.spend, t.leads, money)} / lead`)}</td>
-                        <td className="text-right px-2 tabular-nums font-semibold">{int(c.erp.enquiries)}{c.erp.leadMagnet > 0 && sub(`incl. ${int(c.erp.leadMagnet)} lead magnet`)}{sub(`${costPer(t.spend, c.erp.enquiries, money)} each`)}</td>
+                        <td className="text-right px-2 tabular-nums font-semibold">{int(c.erp.enquiries)}<EnquiryBreakdown channels={c.erp.channels} stacked /></td>
                         <td className="text-right px-2 tabular-nums">{int(c.erp.ac)}</td>
                         <td className="text-right px-2 tabular-nums">{c.erp.won ? <span className="font-semibold text-success">{c.erp.won}</span> : '0'}{c.erp.revenueUsd > 0 && sub(formatMoney(c.erp.revenueUsd, { currency: 'USD', decimals: 0 }))}</td>
                       </>

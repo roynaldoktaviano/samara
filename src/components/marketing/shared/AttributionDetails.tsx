@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react'
 import { Download, Eye, MessageSquareReply, MousePointerClick } from 'lucide-react'
 import { StatusBadge } from '@/components/ui/status-badge'
+import { MetaName } from '@/components/shared/MetaName'
 import { formatDate } from '@/lib/format'
 import type { FormAttribution } from '@/lib/form-attribution'
 
@@ -68,7 +69,7 @@ export function AttributionView({ a, note }: { a: FormAttribution | null; note?:
       <div className="space-y-1.5">
         <p className="text-xs font-medium">This request</p>
         <DetailRows rows={[
-          ['UTM source', c.source], ['UTM medium', c.medium], ['UTM campaign', c.campaign], ['UTM term', c.term], ['UTM content', c.content],
+          ['UTM source', c.source], ['UTM medium', c.medium], ['UTM campaign', c.campaign && <MetaName key="c-campaign" value={c.campaign} />], ['UTM term', c.term && <MetaName key="c-term" value={c.term} />], ['UTM content', c.content && <MetaName key="c-content" value={c.content} />],
           ['Click IDs', clickIds.length ? <span className="font-mono text-[11px] break-all">{clickIds.join(' · ')}</span> : null],
           ['Form page', <LinkValue key="p" href={a.pageUrl} />],
           ['Landing page', a.landingUrl && a.landingUrl !== a.pageUrl ? <LinkValue key="l" href={a.landingUrl} /> : null],
@@ -81,7 +82,7 @@ export function AttributionView({ a, note }: { a: FormAttribution | null; note?:
           <p className="text-xs font-medium">First touch <span className="font-normal text-muted-foreground">(visitor’s first visit)</span></p>
           <DetailRows rows={[
             ['First visit', ft.at ? formatDate(ft.at, 'datetime') : null],
-            ['UTM source', ft.source], ['UTM medium', ft.medium], ['UTM campaign', ft.campaign], ['UTM term', ft.term], ['UTM content', ft.content],
+            ['UTM source', ft.source], ['UTM medium', ft.medium], ['UTM campaign', ft.campaign && <MetaName key="ft-campaign" value={ft.campaign} />], ['UTM term', ft.term && <MetaName key="ft-term" value={ft.term} />], ['UTM content', ft.content && <MetaName key="ft-content" value={ft.content} />],
             ['Click IDs', [ft.gclid && `gclid ${ft.gclid}`, ft.fbclid && `fbclid ${ft.fbclid}`].filter(Boolean).join(' · ') || null],
             ['Landing page', <LinkValue key="fl" href={ft.landingUrl} />],
             ['Referrer', <LinkValue key="fr" href={ft.referrer} />],

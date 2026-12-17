@@ -542,6 +542,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
         missing={req?.missing ?? []}
         amount={Number(form.tripAmount) > 0 ? Number(form.tripAmount) : null}
         currency={form.tripAmountCurrency}
+        brand={deals.find(d => d.id === (pickedDealId ?? dealId))?.brand}
         busy={stageBusy}
         onCancel={() => setReq(null)}
         onConfirm={v => { if (req) void moveStage(req.stage, { ...req.given, ...v }) }}

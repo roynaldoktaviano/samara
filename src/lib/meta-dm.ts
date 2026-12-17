@@ -16,6 +16,7 @@ import { IG_GRAPH, getIgLoginToken } from '@/lib/instagram-login'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
 import { adminUserIds, chatHolderState, handBackTarget } from '@/lib/chat-notice'
 import { setLeadOwner } from '@/lib/whatsapp-lead'
+import { isAdReferral, recordMetaDmAd, type MetaDmReferral } from '@/lib/meta-dm-attribution'
 
 // Facebook Messenger + Instagram Direct, both through the Messenger Platform (one Meta
 // App, each brand's Facebook Page with its linked Instagram account). Inbound events come
@@ -182,6 +183,19 @@ function claimMid(key: string): boolean {
   return true
 }
 
+// The ad of someone who opened the DM but has no message / Lead here yet — used when they write.
+const heldAds = new Map<string, { referral: MetaDmReferral & { ad_id: string }; at: number }>()
+function holdAd(key: string, referral: MetaDmReferral & { ad_id: string }) {
+  const now = Date.now()
+  for (const [k, v] of heldAds) if (now - v.at > DAY_MS) heldAds.delete(k)
+  heldAds.set(key, { referral, at: now })
+}
+function takeHeldAd(key: string) {
+  const held = heldAds.get(key)
+  heldAds.delete(key)
+  return held && Date.now() - held.at <= DAY_MS ? held.referral : null
+}
+
 /**
  * The stored message a reply_to.mid points at — exact id first, else the same message stored
  * under Meta's other mid encoding (see canonicalMetaMid).
@@ -253,8 +267,12 @@ export interface MetaMessagingEvent {
     is_unsupported?: boolean
     reply_to?: { mid?: string; story?: { url?: string; id?: string } }
     quick_reply?: { payload?: string }
+    /** The ad this chat was opened from (src/lib/meta-dm-attribution.ts). */
+    referral?: MetaDmReferral
   }
-  postback?: { mid?: string; title?: string; payload?: string }
+  postback?: { mid?: string; title?: string; payload?: string; referral?: MetaDmReferral }
+  /** An event of its own: someone with an existing thread reopened it through an ad, nothing written yet. */
+  referral?: MetaDmReferral
   reaction?: { mid?: string; action?: string; emoji?: string; reaction?: string }
   read?: { mid?: string; watermark?: number }
   delivery?: { mids?: string[]; watermark?: number }
@@ -389,6 +407,11 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
 
         const msg = event.message
         if (msg?.is_deleted) continue
+        const heldKey = `${tenantId}:${platform}:${customerId}`
+        const referral = isEcho ? null : msg?.referral ?? event.postback?.referral ?? event.referral
+        const adReferral = isAdReferral(referral) ? referral : null
+        // Opened from an ad, nothing written yet — counts once they write.
+        if (adReferral && !msg && !event.postback) { holdAd(heldKey, adReferral); continue }
         let described: { text: string | null; media: { url: string; mediaType: string }[] }
         let mid: string | null = msg?.mid ?? null
         if (msg) described = describeMessage(msg)
@@ -400,12 +423,21 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         if (mid) {
           const canon = canonicalMetaMid(mid)
           const claimKey = `${tenantId}:${platform}:${canon}`
-          if (!claimMid(claimKey)) continue
+          // Stored already — but the copy we have may be the Messenger poller's, which never names the ad.
+          const adOfStored = async () => {
+            if (!adReferral) return
+            const conv = await db.instagramConversation.findUnique({ where: key, select: { id: true } })
+            const at = event.timestamp ? new Date(event.timestamp) : new Date()
+            const saved = conv && await recordMetaDmAd(db, { platform, conversationId: conv.id, referral: adReferral, text: described.text, at })
+              .catch(e => { console.error('[meta-dm] ad enquiry failed', e); return null })
+            if (!saved) holdAd(heldKey, adReferral)
+          }
+          if (!claimMid(claimKey)) { await adOfStored(); continue }
           claimed.push(claimKey)
-          if (await db.instagramMessage.findUnique({ where: { providerMessageId: mid }, select: { id: true } })) continue
+          if (await db.instagramMessage.findUnique({ where: { providerMessageId: mid }, select: { id: true } })) { await adOfStored(); continue }
           // Same message already stored under its other encoding (second webhook subscription,
           // or the echo of a reply whose Send API id was saved) — see canonicalMetaMid.
-          if (await hasMessageWithCanonicalMid(db, key, canon)) continue
+          if (await hasMessageWithCanonicalMid(db, key, canon)) { await adOfStored(); continue }
         }
 
         const brand = await resolveMetaDmBrand(tenantId, platform, ourAccountId)
@@ -560,12 +592,19 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         try {
           const { leadId, created } = await ensureLeadForMetaDm(db, conversation.id)
           const justLinked = !!leadId && !before?.leadId
+          // Opened from an ad → an enquiry of that ad's campaign (also mid-session: an open thread's
+          // customer can click an ad). Best-effort, like everything here.
+          const ad = adReferral ?? takeHeldAd(heldKey)
+          const adInquiryId = ad && leadId
+            ? await recordMetaDmAd(db, { platform, conversationId: conversation.id, referral: ad, text: described.text, at: now })
+              .catch(e => { console.error('[meta-dm] ad enquiry failed', e); return null })
+            : null
           if (leadId && (justLinked || (before && isNewContactSession(before.lastInboundAt, now)))) {
             await recordLeadContact(db, { leadId, channel: platform, brand, instagramConversationId: conversation.id, message: preview, isFirstContact: created })
             // Deal rules: a note on this brand's open deal only — DMs never open a deal by themselves;
             // sales use the chat panel's "Create deal" (src/lib/deal-chat.ts).
             if (!stale) {
-              await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', text: preview, at: now, tenantId, skipPushFor: conversation.assignedToId ? [conversation.assignedToId] : [] })
+              await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', origin: adInquiryId ? { kind: 'AD', inquiryId: adInquiryId } : undefined, text: preview, at: now, tenantId, skipPushFor: conversation.assignedToId ? [conversation.assignedToId] : [] })
                 .catch(e => console.error('[meta-dm] deal maker failed', e))
             }
           }

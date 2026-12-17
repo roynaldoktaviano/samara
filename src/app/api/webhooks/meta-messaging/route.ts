@@ -14,6 +14,7 @@ import { IG_LOGIN_APP_SECRET_KEYS } from '@/lib/instagram-login'
 //   Verify token:  "Meta DM Webhook Verify Token" in Super Admin → Secrets
 //   Fields:        messages, message_echoes, message_reactions, messaging_postbacks,
 //                  message_deliveries + message_reads (Page) / messaging_seen (Instagram)
+//                  messaging_referrals (Page) / messaging_referral (Instagram): open thread reopened via an ad
 // Each brand's Page must also have the app installed (POST /{page-id}/subscribed_apps).
 //
 // If the Page object already points at /api/webhooks/meta-leads (same Meta App — one URL

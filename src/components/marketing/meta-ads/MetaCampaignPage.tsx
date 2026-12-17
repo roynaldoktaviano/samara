@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Film, Folder, Image as ImageIcon, Instagram, LayoutGrid, Link2,
   Loader2, Play, RefreshCw, Search, Target, Users, Facebook, MousePointerClick, ArrowRight,
@@ -11,6 +11,8 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatDate, formatMoney } from '@/lib/format'
 import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
+import { EnquiryBreakdown } from '@/components/marketing/meta-ads/EnquiryBreakdown'
+import { countEnquiryChannels } from '@/lib/enquiry-channels'
 
 // Marketing › Meta Ads › one campaign — Ads-Manager-style tree on the left (campaign → ad sets → ads),
 // the selected node on the right: full funnel (Meta clicks → landing page views → ERP enquiries →
@@ -69,7 +71,7 @@ const STAGE_LABEL: Record<string, string> = {
   NEW: 'New enquiry', INITIAL_MESSAGE_SENT: 'Initial message', ACTIVE_COMMUNICATION: 'Active communication', FOLLOW_UP_1: 'Follow-up 1',
   FOLLOW_UP_2: 'Follow-up 2', BOOKING_CONFIRMATION: 'Booking confirmation', INVOICE_SENT: 'Invoice sent', CLOSED_WON: 'Won', CLOSED_LOST: 'Lost',
 }
-const SOURCE_LABEL: Record<string, string> = { LEAD_MAGNET: 'Lead magnet (PDF)', META_LEAD_AD: 'Instant form', CF7: 'Website form', WHATSAPP: 'WhatsApp', WHATSAPP_AD: 'WhatsApp ad', WHATSAPP_DIRECT: 'WhatsApp' }
+const SOURCE_LABEL: Record<string, string> = { LEAD_MAGNET: 'Lead magnet (PDF)', META_LEAD_AD: 'Instant form', CF7: 'Website form', WHATSAPP: 'WhatsApp', WHATSAPP_AD: 'WhatsApp ad', WHATSAPP_DIRECT: 'WhatsApp', INSTAGRAM_AD: 'Instagram DM', MESSENGER_AD: 'Messenger' }
 
 const SUM_KEYS = ['impressions', 'spend', 'clicks', 'linkClicks', 'landingPageViews', 'leads', 'registrations', 'messagingStarted', 'postEngagement', 'reactions', 'comments', 'saves', 'shares', 'p25', 'p50', 'p75', 'p95', 'p100', 'thruplays'] as const
 function sum(rows: Row[]): Totals {
@@ -90,7 +92,7 @@ function funnel(list: Enquiry[]) {
     if (e.won) won.add(k)
     for (const d of e.wonDeals) deals.set(d.id, d.usd)
   }
-  return { enquiries: list.length, leadMagnet: list.filter(e => e.source === 'LEAD_MAGNET').length, ac: ac.size, won: won.size, revenueUsd: [...deals.values()].reduce((s, v) => s + v, 0) }
+  return { enquiries: list.length, channels: countEnquiryChannels(list), ac: ac.size, won: won.size, revenueUsd: [...deals.values()].reduce((s, v) => s + v, 0) }
 }
 
 function rangeSince(r: Range) {
@@ -448,7 +450,7 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
           <Step group="meta" label="Impressions" value={int(t.impressions)} sub={`CPM ${costPer(t.spend * 1000, t.impressions, money)}`} />
           <Step group="meta" label="Link clicks" value={int(t.linkClicks)} sub={`CTR ${ctr(t)}`} rate={pct(t.linkClicks, t.impressions)} />
           <Step group="meta" label="Landing page views" value={int(t.landingPageViews)} sub={`${costPer(t.spend, t.landingPageViews, money)} each`} rate={pct(t.landingPageViews, t.linkClicks)} warn={lpvLow(t)} />
-          <Step group="erp" label="Enquiries" value={int(f.enquiries)} sub={`${f.leadMagnet ? `incl. ${int(f.leadMagnet)} lead magnet · ` : ''}${costPer(t.spend, f.enquiries, money)} each`} rate={t.landingPageViews ? pct(f.enquiries, t.landingPageViews) : undefined} />
+          <Step group="erp" label="Enquiries" value={int(f.enquiries)} sub={<EnquiryBreakdown channels={f.channels} />} wrap rate={t.landingPageViews ? pct(f.enquiries, t.landingPageViews) : undefined} />
           <Step group="erp" label="Active communication" value={int(f.ac)} sub={`${costPer(t.spend, f.ac, money)} each`} rate={pct(f.ac, f.enquiries)} />
           <Step group="erp" label="Booking won" value={int(f.won)} sub={f.won ? `${costPer(t.spend, f.won, money)} each · ${usd(f.revenueUsd)}` : 'no booking yet'} rate={pct(f.won, f.ac)} highlight />
         </div>
@@ -503,13 +505,13 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
   )
 }
 
-function Step({ group, label, value, sub, rate, highlight, warn }: { group: 'meta' | 'erp'; label: string; value: string; sub?: string; rate?: string; highlight?: boolean; warn?: boolean }) {
+function Step({ group, label, value, sub, rate, highlight, warn, wrap }: { group: 'meta' | 'erp'; label: string; value: string; sub?: ReactNode; wrap?: boolean; rate?: string; highlight?: boolean; warn?: boolean }) {
   return (
     <div className={`relative rounded-lg border p-3 ${group === 'meta' ? 'bg-info/5 border-info/20' : highlight ? 'bg-success/10 border-success/30' : 'bg-success/5 border-success/20'}`}>
       {rate && <span className={`absolute -top-2 right-2 rounded-full border px-1.5 text-[9px] font-semibold inline-flex items-center gap-0.5 ${warn ? 'bg-warning/15 border-warning/40 text-warning' : 'bg-card text-muted-foreground'}`} title={warn ? 'Below 60% — check page speed, the pixel and the ad link' : undefined}><ArrowRight className="h-2.5 w-2.5" />{rate}</span>}
       <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
       <strong className="text-lg block leading-tight mt-0.5">{value}</strong>
-      {sub && <span className="block text-[10px] text-muted-foreground truncate mt-0.5">{sub}</span>}
+      {sub && <span className={`block text-[10px] text-muted-foreground mt-0.5 ${wrap ? '' : 'truncate'}`}>{sub}</span>}
     </div>
   )
 }
@@ -527,11 +529,11 @@ const lpvLow = (t: Pick<Totals, 'linkClicks' | 'landingPageViews'>) => t.linkCli
 function FunnelView({ t, f, money, spendUsd, roas }: {
   t: Totals; f: ReturnType<typeof funnel>; money: (v: number) => string; spendUsd: number | null; roas: number | null
 }) {
-  const steps: { label: string; group: 'Meta' | 'ERP'; value: number; prev?: number; sub: string }[] = [
+  const steps: { label: string; group: 'Meta' | 'ERP'; value: number; prev?: number; sub: ReactNode }[] = [
     { label: 'Impressions', group: 'Meta', value: t.impressions, sub: `CPM ${costPer(t.spend * 1000, t.impressions, money)}` },
     { label: 'Link clicks', group: 'Meta', value: t.linkClicks, prev: t.impressions, sub: `CPC ${costPer(t.spend, t.linkClicks, money)}` },
     { label: 'Landing page views', group: 'Meta', value: t.landingPageViews, prev: t.linkClicks, sub: `${costPer(t.spend, t.landingPageViews, money)} each` },
-    { label: 'Enquiries', group: 'ERP', value: f.enquiries, prev: t.landingPageViews, sub: `${f.leadMagnet ? `incl. ${int(f.leadMagnet)} lead magnet · ` : ''}${costPer(t.spend, f.enquiries, money)} each` },
+    { label: 'Enquiries', group: 'ERP', value: f.enquiries, prev: t.landingPageViews, sub: <EnquiryBreakdown channels={f.channels} /> },
     { label: 'Active communication', group: 'ERP', value: f.ac, prev: f.enquiries, sub: `${costPer(t.spend, f.ac, money)} each` },
     { label: 'Booking won', group: 'ERP', value: f.won, prev: f.ac, sub: f.won ? `${costPer(t.spend, f.won, money)} each · ${usd(f.revenueUsd)}` : 'no booking yet' },
   ]
@@ -603,7 +605,7 @@ function FunnelView({ t, f, money, spendUsd, roas }: {
                 ) : <span className="text-[11px] font-semibold text-muted-foreground inline-flex items-center gap-0.5"><ArrowRight className="h-3 w-3" />{pct(s.value, s.prev)}</span>)}
               </div>
               {s.label === 'Landing page views' && lpvLow(t) && <span className="block text-[10px] font-medium text-warning">Low — check page speed, the pixel and the ad link</span>}
-              <span className="block text-[10px] text-muted-foreground truncate">{s.sub}</span>
+              <span className={`block text-[10px] text-muted-foreground ${s.label === 'Enquiries' ? '' : 'truncate'}`}>{s.sub}</span>
             </div>
           ))}
         </div>
@@ -672,7 +674,7 @@ function ChildTable({ title, icon, items, money, unmatched, unmatchedLabel }: {
                 <td className="text-right px-2 tabular-nums">{int(i.t.linkClicks)}<span className="block text-[10px] text-muted-foreground">CTR {ctr(i.t)}</span></td>
                 <td className="text-right px-2 tabular-nums">{int(i.t.landingPageViews)}</td>
                 <td className="text-right px-2 tabular-nums">{int(i.t.plays)}</td>
-                <td className="text-right px-2 tabular-nums font-semibold">{int(i.f.enquiries)}{i.f.leadMagnet > 0 && <span className="block text-[10px] font-normal text-muted-foreground">incl. {int(i.f.leadMagnet)} lead magnet</span>}</td>
+                <td className="text-right px-2 tabular-nums font-semibold">{int(i.f.enquiries)}<EnquiryBreakdown channels={i.f.channels} stacked /></td>
                 <td className="text-right px-2 tabular-nums">{int(i.f.ac)}</td>
                 <td className="text-right px-2 tabular-nums">{i.f.won ? <span className="font-semibold text-success">{i.f.won}</span> : '0'}{i.f.revenueUsd > 0 && <span className="block text-[10px] text-muted-foreground">{usd(i.f.revenueUsd)}</span>}</td>
                 <td className="text-right px-4 tabular-nums">{costPer(i.t.spend, i.f.enquiries, money)}</td>

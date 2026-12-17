@@ -52,7 +52,9 @@ export const LEAD_ORIGIN_COLOR: Record<LeadOrigin, string> = {
 // "came from the website" filters and counts leave them out (WEBSITE_INQUIRY_WHERE).
 export const WA_AD_INQUIRY_SOURCE = 'WHATSAPP_AD'
 export const WA_DIRECT_INQUIRY_SOURCE = 'WHATSAPP_DIRECT'
-export const CHAT_ONLY_INQUIRY_SOURCES = [WA_AD_INQUIRY_SOURCE, WA_DIRECT_INQUIRY_SOURCE]
+// An Instagram / Messenger DM opened from an ad (src/lib/meta-dm-attribution.ts).
+export const DM_AD_INQUIRY_SOURCE = { INSTAGRAM: 'INSTAGRAM_AD', MESSENGER: 'MESSENGER_AD' } as const
+export const CHAT_ONLY_INQUIRY_SOURCES: string[] = [WA_AD_INQUIRY_SOURCE, WA_DIRECT_INQUIRY_SOURCE, ...Object.values(DM_AD_INQUIRY_SOURCE)]
 export const WEBSITE_INQUIRY_WHERE = { source: { notIn: CHAT_ONLY_INQUIRY_SOURCES } }
 
 export const INQUIRY_FORM_LABEL: Record<string, string> = {
@@ -65,6 +67,8 @@ export const INQUIRY_FORM_LABEL: Record<string, string> = {
   WHATSAPP: 'WhatsApp button',
   WHATSAPP_AD: 'Click-to-WhatsApp',
   WHATSAPP_DIRECT: 'WhatsApp direct chat',
+  INSTAGRAM_AD: 'Instagram DM ad',
+  MESSENGER_AD: 'Messenger ad',
   freshsales: 'Freshsales Import',
 }
 

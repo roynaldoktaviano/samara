@@ -76,7 +76,9 @@ export async function runChatDealMaker(db: PrismaClient, p: {
   // Messenger DMs get at most a note on an open deal — sales use "Create deal".
   const opensDeal = p.channel === 'WHATSAPP'
   if (!opensDeal && (p.ensureOnly || !openDeal)) return
-  const originLabel = p.origin ? ORIGIN_LABEL[p.origin.kind] : null
+  const originLabel = !p.origin ? null
+    : p.origin.kind === 'AD' && p.channel !== 'WHATSAPP' ? (p.channel === 'INSTAGRAM' ? 'Instagram DM ad' : 'Messenger ad')
+    : ORIGIN_LABEL[p.origin.kind]
   // A lead just made from a chat staff already answered (its first deal) starts at Initial Message
   // Sent — ensureLeadForConversation set that stage on the lead. Any later deal starts at New Enquiry.
   const hasDeals = !!(await db.deal.findFirst({ where: personDeal, select: { id: true } }))

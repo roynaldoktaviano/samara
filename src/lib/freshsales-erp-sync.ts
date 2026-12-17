@@ -95,6 +95,8 @@ const LOST_MAP: Record<string, LeadLostReason> = {
   'no inventory (no date available)': 'DATES',
   'price is too high': 'PRICE',
   'no response': 'NO_RESPONSE',
+  'need only in future': 'FUTURE',
+  'junk lead': 'JUNK',
 }
 // FS user email → ERP user email where they differ (Efrinda logs into Freshsales as indah@)
 

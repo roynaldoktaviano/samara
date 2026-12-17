@@ -5,6 +5,7 @@
 // whether an ad acquired or only assisted it.
 import { useEffect, useState } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { MetaName } from '@/components/shared/MetaName'
 import { formatDate } from '@/lib/format'
 import { LEAD_STAGE_LABEL } from '@/lib/lead-pipeline'
 import { DEAL_BOOKING_TYPE_LABEL, DEAL_ENQUIRY_CHANNEL_LABEL } from '@/lib/deal-classify'
@@ -35,7 +36,7 @@ const ROLE_STYLE: Record<string, string> = {
   ACQUIRED: 'bg-success/15 text-success', ASSISTED: 'bg-warning/15 text-warning', NONE: 'bg-muted text-muted-foreground',
 }
 
-function Row({ label, value, mono }: { label: string; value: string | null | undefined; mono?: boolean }) {
+function Row({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   if (!value) return null
   return (
     <div className="flex gap-2 min-w-0">
@@ -72,8 +73,8 @@ function DealCard({ d }: { d: DealRow }) {
             <>
               <Row label="When" value={`${when(a.firstAt)}${a.firstOrigin ? ` · ${origin(a.firstOrigin)}` : ''}`} />
               <Row label="Source / medium" value={a.firstSource || a.firstMedium ? `${a.firstSource ?? '—'} / ${a.firstMedium ?? '—'}` : 'Direct (no campaign)'} />
-              <Row label="Campaign" value={a.firstCampaign} />
-              <Row label="Term" value={a.firstTerm} />
+              <Row label="Campaign" value={a.firstCampaign && <MetaName value={a.firstCampaign} />} />
+              <Row label="Term" value={a.firstTerm && <MetaName value={a.firstTerm} />} />
               <Row label="Landing page" value={a.firstLandingUrl} />
               <Row label="Referrer" value={a.firstReferrer} />
               <Row label="Click ids" value={clickIds(a.firstGclid, a.firstGbraid, a.firstWbraid, a.firstFbclid && 'fbclid')} mono />
@@ -88,8 +89,8 @@ function DealCard({ d }: { d: DealRow }) {
               <Row label="When" value={`${when(a.lastPaidAt)}${a.lastPaidOrigin ? ` · ${origin(a.lastPaidOrigin)}` : ''}`} />
               <Row label="Network" value={a.lastPaidNetwork} />
               <Row label="Source / medium" value={`${a.lastPaidSource ?? '—'} / ${a.lastPaidMedium ?? '—'}`} />
-              <Row label="Campaign" value={a.lastPaidCampaign} />
-              <Row label="Term" value={a.lastPaidTerm} />
+              <Row label="Campaign" value={a.lastPaidCampaign && <MetaName value={a.lastPaidCampaign} />} />
+              <Row label="Term" value={a.lastPaidTerm && <MetaName value={a.lastPaidTerm} />} />
               <Row label="Landing page" value={a.lastPaidLandingUrl} />
               <Row label="Click ids" value={clickIds(a.lastPaidGclid, a.lastPaidGbraid, a.lastPaidWbraid, a.lastPaidCtwaClid && 'ctwa')} mono />
               <Row label="Brand" value={cap(a.lastPaidBrand)} />

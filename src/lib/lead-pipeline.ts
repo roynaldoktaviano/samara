@@ -50,6 +50,10 @@ export const BOOKING_STAGES: readonly LeadStage[] = ['BOOKING_CONFIRMATION', 'IN
 // enters In Active Communication — Google's AC upload is per PC / OT — and every booking stage after it.
 // The follow-up stages don't need it (an unresponsive guest may never say).
 export const TRIP_TYPE_REQUIRED_STAGES: readonly LeadStage[] = ['ACTIVE_COMMUNICATION', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON']
+// Funnel dashboard (Jay, Dec 2026): every deal is reported per yacht, so a manual move into the same
+// stages also needs the yacht. The automatic move (guest answered) doesn't wait for it: the AC upload
+// to Google / Meta only needs PC / OT, and holding it back would lose ad signal — the card shows "Yacht?".
+export const YACHT_REQUIRED_STAGES: readonly LeadStage[] = TRIP_TYPE_REQUIRED_STAGES
 
 // Freshsales "Payment status". Won = deposit (DP) received (Roy, 20 Nov), so entering Won needs
 // Deposit paid or Paid.
@@ -65,7 +69,7 @@ export function isClosedStage(stage: LeadStage): boolean {
   return stage === 'CLOSED_WON' || stage === 'CLOSED_LOST'
 }
 
-export const LEAD_LOST_REASONS = ['PRICE', 'DATES', 'COMPETITOR', 'NO_RESPONSE', 'OTHER'] as const
+export const LEAD_LOST_REASONS = ['PRICE', 'DATES', 'COMPETITOR', 'NO_RESPONSE', 'FUTURE', 'JUNK', 'OTHER'] as const
 export type LeadLostReason = typeof LEAD_LOST_REASONS[number]
 
 export const LEAD_LOST_REASON_LABEL: Record<LeadLostReason, string> = {
@@ -73,6 +77,8 @@ export const LEAD_LOST_REASON_LABEL: Record<LeadLostReason, string> = {
   DATES: 'Dates not available',
   COMPETITOR: 'Chose a competitor',
   NO_RESPONSE: 'No response',
+  FUTURE: 'Future / next season',
+  JUNK: 'Junk',
   OTHER: 'Other',
 }
 

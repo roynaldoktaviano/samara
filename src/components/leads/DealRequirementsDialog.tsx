@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Loader2 } from 'lucide-react'
 import { DEAL_PAYMENT_STATUS_LABEL, LEAD_STAGE_LABEL, WON_PAYMENT_STATUSES, type DealPaymentStatus, type LeadStage } from '@/lib/lead-pipeline'
 import { DEAL_BOOKING_TYPES, DEAL_BOOKING_TYPE_LABEL, DEAL_ENQUIRY_CHANNELS, DEAL_ENQUIRY_CHANNEL_LABEL } from '@/lib/deal-classify'
+import { YACHT_S1, YACHT_S2, YACHT_S1_S2, knownDealYacht } from '@/lib/deal-product-interest'
+import type { WhatsappBrand } from '@/lib/whatsapp-brands'
 import type { DealRequirement } from '@/lib/deal-stage'
 
 export type { DealRequirement }
@@ -18,6 +20,7 @@ const TRIP_TYPES = [{ value: 'PRIVATE_CHARTER', label: 'Private Charter' }, { va
 /** Values the popup collects — sent along with the stage move (PATCH …/stage). */
 export interface DealRequirementValues {
   tripType?: string
+  productInterest?: string
   enquiryChannel?: string
   bookingType?: string
   guestName?: string
@@ -40,21 +43,25 @@ export function missingFrom(body: unknown): DealRequirement[] {
   return Array.isArray(m) ? m.filter((x): x is DealRequirement => typeof x === 'string') : []
 }
 
-// One popup for everything a stage move still needs (trip type, enquiry channel, booking type,
+// One popup for everything a stage move still needs (trip type, yacht, enquiry channel, booking type,
 // Won payment status / amount) — only the missing fields are shown; filled in, the move is resent
 // with them and saved together (src/lib/deal-stage.ts changeDealStage).
-export default function DealRequirementsDialog({ open, dealName, stage, missing, amount, currency, busy, onCancel, onConfirm }: {
+export default function DealRequirementsDialog({ open, dealName, stage, missing, amount, currency, brand, busy, onCancel, onConfirm }: {
   open: boolean
   dealName?: string
   stage: LeadStage | null
   missing: DealRequirement[]
   amount?: number | null
   currency?: string | null
+  /** Deal's brand — skips the yacht question when the trip type picked here already answers it. */
+  brand?: WhatsappBrand | null
   busy?: boolean
   onCancel: () => void
   onConfirm: (values: DealRequirementValues) => void
 }) {
   const [tripType, setTripType] = useState('')
+  const [yacht, setYacht] = useState('')
+  const [yachtNames, setYachtNames] = useState<string[]>([])
   const [channel, setChannel] = useState('')
   const [bookingType, setBookingType] = useState('')
   const [guestName, setGuestName] = useState('')
@@ -64,17 +71,26 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
 
   useEffect(() => {
     if (!open) return
-    setTripType(''); setChannel(''); setBookingType(''); setGuestName(''); setPayment('')
+    setTripType(''); setYacht(''); setChannel(''); setBookingType(''); setGuestName(''); setPayment('')
     setAmt(amount && amount > 0 ? String(amount) : '')
     setCur(currency && (WON_CURRENCY_OPTIONS as readonly string[]).includes(currency) ? currency : 'USD')
   }, [open, amount, currency])
 
   const need = (k: DealRequirement) => missing.includes(k)
+  const needYacht = need('productInterest')
+  useEffect(() => {
+    if (!open || !needYacht) return
+    fetch('/api/yachts').then(r => (r.ok ? r.json() : [])).then((y: { name: string }[]) => setYachtNames(y.map(x => x.name))).catch(() => {})
+  }, [open, needYacht])
+  // A Samara open trip is always Samara I: picking Open Trip here fills the yacht (still changeable)
+  const impliedYacht = brand && tripType ? knownDealYacht({ brand, tripType: tripType as 'PRIVATE_CHARTER' | 'OPEN_TRIP' }) ?? '' : ''
+  const yachtValue = yacht || impliedYacht
+  const yachtOptions = yachtNames.includes(YACHT_S1) && yachtNames.includes(YACHT_S2) ? [...yachtNames, YACHT_S1_S2] : yachtNames
   // An agent deal is named after the guest: asked when the server says so, or when Agent is picked here
   const askGuest = need('guestName') || (need('bookingType') && bookingType === 'AGENT')
   const n = Number(amt)
   const amountOk = amt.trim() !== '' && Number.isFinite(n) && n > 0
-  const ready = (!need('tripType') || !!tripType) && (!need('enquiryChannel') || !!channel) && (!need('bookingType') || !!bookingType)
+  const ready = (!need('tripType') || !!tripType) && (!needYacht || !!yachtValue) && (!need('enquiryChannel') || !!channel) && (!need('bookingType') || !!bookingType)
     && (!askGuest || !!guestName.trim())
     && (!need('paymentStatus') || !!payment) && (!need('amount') || amountOk)
   const won = stage === 'CLOSED_WON'
@@ -83,6 +99,7 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
     if (!ready) return
     onConfirm({
       ...(need('tripType') && { tripType }),
+      ...(needYacht && { productInterest: yachtValue }),
       ...(need('enquiryChannel') && { enquiryChannel: channel }),
       ...(need('bookingType') && { bookingType }),
       ...(askGuest && { guestName: guestName.trim() }),
@@ -108,6 +125,15 @@ export default function DealRequirementsDialog({ open, dealName, stage, missing,
               <Select value={tripType} onValueChange={setTripType}>
                 <SelectTrigger id="req-trip-type" className="w-full"><SelectValue placeholder="Private Charter / Open Trip" /></SelectTrigger>
                 <SelectContent>{TRIP_TYPES.map(t => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          )}
+          {needYacht && (
+            <div className="space-y-1.5">
+              <Label htmlFor="req-yacht">Yacht *</Label>
+              <Select value={yachtValue} onValueChange={setYacht}>
+                <SelectTrigger id="req-yacht" className="w-full"><SelectValue placeholder="Which yacht is this for?" /></SelectTrigger>
+                <SelectContent>{yachtOptions.map(y => <SelectItem key={y} value={y}>{y === YACHT_S1_S2 ? 'Samara I or II — not decided yet' : y}</SelectItem>)}</SelectContent>
               </Select>
             </div>
           )}
