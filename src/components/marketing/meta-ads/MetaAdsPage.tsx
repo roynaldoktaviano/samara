@@ -10,6 +10,7 @@ import { formatDate, formatMoney } from '@/lib/format'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
 import MetaCampaignPage from './MetaCampaignPage'
+import type { EnquiryLinks } from './EnquiryChatDialog'
 import { EnquiryBreakdown } from './EnquiryBreakdown'
 import type { EnquiryChannels } from '@/lib/enquiry-channels'
 
@@ -62,7 +63,7 @@ function rangeSince(r: Range) {
   return new Date(Date.now() - (Number(r) - 1) * 86_400_000).toISOString().slice(0, 10)
 }
 
-export default function MetaAdsPage() {
+export default function MetaAdsPage({ links }: { links?: EnquiryLinks }) {
   const [range, setRange] = useState<Range>('30')
   const [data, setData] = useState<ListResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -111,7 +112,7 @@ export default function MetaAdsPage() {
 
   const brands = [...new Set((data?.campaigns ?? []).map(c => c.brand).filter(Boolean))] as string[]
 
-  if (openId) return <MetaCampaignPage id={openId} onBack={() => { setOpenId(null); load() }} />
+  if (openId) return <MetaCampaignPage id={openId} links={links} onBack={() => { setOpenId(null); load() }} />
 
   return (
     <div className="p-4 md:p-6 space-y-5">

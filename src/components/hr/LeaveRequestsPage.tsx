@@ -13,8 +13,9 @@ import { FreelanceRecommendationsField, type FreelanceRecommendation } from './F
 import { MultiFilePicker } from '@/components/ui/file-preview'
 import { countLeaveDays, holidaySetFor, type LeaveHolidayLite } from '@/lib/hr/leave-days'
 import { LEAVE_TYPE_OPTIONS, LeaveTypeBadge, SickLetterButton, leaveDaysHint, fetchLeaveAttachments, type LeaveType } from './leave-shared'
+import { LeaveWhosOut } from './LeaveWhosOut'
 
-interface EmployeeLite { id: string; fullName: string; employeeNumber: string; leaveBalance: number | null; employmentStatus: string | null; isCrew: boolean; locationId?: string | null }
+interface EmployeeLite { id: string; fullName: string; employeeNumber: string; leaveBalance: number | null; employmentStatus: string | null; isCrew: boolean; locationId?: string | null; location?: { name: string } | null }
 interface Trip { bookingCode: string; destination: string | null; startDate: string; endDate: string }
 interface LeaveRequest {
   id: string
@@ -385,6 +386,8 @@ export default function LeaveRequestsPage() {
               <Plus /> New Leave Request
             </Button>
           </div>
+
+          {(!loading || requests.length > 0) && <LeaveWhosOut requests={requests} onSelect={setSelected} />}
 
           <div className="flex gap-1 border-b overflow-x-auto">
             {(['All', 'PENDING', 'APPROVED', 'REJECTED'] as const).map(s => (

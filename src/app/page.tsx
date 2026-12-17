@@ -133,6 +133,7 @@ import LeadMagnetPage from '@/components/marketing/lead-magnet/LeadMagnetPage'
 import LeadMagnetTemplatePage from '@/components/marketing/lead-magnet/LeadMagnetTemplatePage'
 import SubscriberTemplatePage from '@/components/marketing/subscribers/SubscriberTemplatePage'
 import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
+import WorkflowsPage from '@/components/marketing/workflows/WorkflowsPage'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
 import CollaborationBooksReport from '@/components/marketing/reports/CollaborationBooksReport'
@@ -1155,6 +1156,7 @@ export default function Home() {
       case 'marketing-campaigns': return <CampaignsPage />
       case 'marketing-calendar': return <MarketingComingSoon title="Content Calendar" desc="See every campaign, email send, and scheduled post in one calendar." icon={Calendar} />
       case 'marketing-automations': return <AutomationsPage />
+      case 'marketing-workflows': return <WorkflowsPage />
       case 'marketing-audiences': return <AudiencesPage />
       case 'marketing-subscribers': return <SubscribersPage />
       case 'marketing-lead-magnet': return <LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />
@@ -1170,7 +1172,15 @@ export default function Home() {
       case 'marketing-reports': return <CollaborationBooksReport />
       case 'marketing-sheet-sync-log': return <SheetSyncLog />
       case 'marketing-meta-capi-log': return <MetaCapiLog />
-      case 'marketing-meta-ads': return <MetaAdsPage />
+      case 'marketing-meta-ads': return <MetaAdsPage links={{
+        // Email-only or chat-only access doesn't exist: both menus go to the same roles
+        onOpenConversation: canOpen('chat-inbox') && canOpen('chat-email') ? t => {
+          if (t.type === 'email') { setEmailDeepLinkId(t.id); setCurrentView('chat-email') }
+          else { (t.type === 'whatsapp' ? setWhatsappDeepLinkId : setInstagramDeepLinkId)(t.id); setCurrentView('chat-inbox') }
+        } : undefined,
+        onOpenLead: canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined,
+        onOpenLeadMagnet: canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined,
+      }} />
       case 'marketing-settings': return <MarketingBrands />
       case 'my-works':       return <MyWorksPage onOpenDeal={canOpen('sales-pipeline') ? id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') } : undefined} />
       case 'my-approvals':   return <MyApprovalsPage />

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Film, Folder, Image as ImageIcon, Instagram, LayoutGrid, Link2,
-  Loader2, Play, RefreshCw, Search, Target, Users, Facebook, MousePointerClick, ArrowRight,
+  Loader2, MessageCircle, Play, RefreshCw, Search, Target, Users, Facebook, MousePointerClick, ArrowRight,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatDate, formatMoney } from '@/lib/format'
 import { formatWatch, costPer, ctr, type Totals } from '@/components/marketing/campaign/MetaAdsVideoStats'
 import { EnquiryBreakdown } from '@/components/marketing/meta-ads/EnquiryBreakdown'
+import EnquiryChatDialog, { type EnquiryLead, type EnquiryLinks } from '@/components/marketing/meta-ads/EnquiryChatDialog'
 import { countEnquiryChannels } from '@/lib/enquiry-channels'
 
 // Marketing › Meta Ads › one campaign — Ads-Manager-style tree on the left (campaign → ad sets → ads),
@@ -99,7 +100,7 @@ function rangeSince(r: Range) {
   return r === 'all' ? null : new Date(Date.now() - (Number(r) - 1) * 86_400_000).toISOString().slice(0, 10)
 }
 
-export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: () => void }) {
+export default function MetaCampaignPage({ id, onBack, links }: { id: string; onBack: () => void; links?: EnquiryLinks }) {
   const [range, setRange] = useState<Range>('all')
   const [data, setData] = useState<Data | null>(null)
   const [loading, setLoading] = useState(true)
@@ -263,7 +264,7 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
           {sel.level === 'campaign' && (
             <NodeView
               kind="Campaign" title={c.name} status={c.effectiveStatus ?? c.status} rows={data.rows} enquiries={data.enquiries}
-              money={money} usdPerUnit={data.usdPerUnit} showAdset showAd tab={tab} onTab={setTab}
+              money={money} usdPerUnit={data.usdPerUnit} showAdset showAd tab={tab} onTab={setTab} links={links}
               info={c.objective ? [['Objective', label(c.objective)]] : []}
               childLabel="Ad sets" childCount={tree.sets.length}
             >
@@ -287,7 +288,7 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
             return (
               <NodeView
                 kind="Ad set" title={a.name} status={campaignOn ? a.effectiveStatus : 'PAUSED'} rows={rows} enquiries={data.enquiries.filter(e => e.adsetId === a.id)}
-                money={money} usdPerUnit={data.usdPerUnit} showAd tab={tab} onTab={setTab}
+                money={money} usdPerUnit={data.usdPerUnit} showAd tab={tab} onTab={setTab} links={links}
                 childLabel="Ads" childCount={tree.adsOf(a.id).length}
                 info={[
                   ...(a.optimizationGoal ? [['Optimization', label(a.optimizationGoal)] as [string, string]] : []),
@@ -321,7 +322,7 @@ export default function MetaCampaignPage({ id, onBack }: { id: string; onBack: (
               <NodeView
                 kind="Ad" title={ad.name ?? ad.adId} status={on ? 'ACTIVE' : (ad.effectiveStatus === 'ACTIVE' ? 'PAUSED' : ad.effectiveStatus)}
                 rows={tree.rowsByAd.get(ad.adId) ?? []} enquiries={data.enquiries.filter(e => e.adId === ad.adId)}
-                money={money} usdPerUnit={data.usdPerUnit} tab={tab} onTab={setTab}
+                money={money} usdPerUnit={data.usdPerUnit} tab={tab} onTab={setTab} links={links}
                 info={[
                   ...(a ? [['Ad set', a.name] as [string, string]] : []),
                   ...(ad.createdTime ? [['Created', formatDate(ad.createdTime)] as [string, string]] : []),
@@ -379,13 +380,14 @@ function compactMoney(v: number, money: (v: number) => string) {
 
 type NodeTab = 'funnel' | 'overview' | 'children' | 'enquiries' | 'details'
 
-function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, info, extra, extraLabel, children, childLabel, childCount, showAdset, showAd, onUp, tab, onTab }: {
+function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, info, extra, extraLabel, children, childLabel, childCount, showAdset, showAd, onUp, tab, onTab, links }: {
   kind: 'Campaign' | 'Ad set' | 'Ad'; title: string; status: string | null; rows: Row[]; enquiries: Enquiry[]
   money: (v: number) => string; usdPerUnit: number | null; info: [string, string][]
   extra?: React.ReactNode; extraLabel?: string; children?: React.ReactNode; childLabel?: string; childCount?: number
   showAdset?: boolean; showAd?: boolean; onUp?: () => void
   /** kept by the page, so the same tab stays open while moving through the tree */
   tab: NodeTab; onTab: (t: NodeTab) => void
+  links?: EnquiryLinks
 }) {
   const t = useMemo(() => sum(rows), [rows])
   const f = useMemo(() => funnel(enquiries), [enquiries])
@@ -499,7 +501,7 @@ function NodeView({ kind, title, status, rows, enquiries, money, usdPerUnit, inf
       </>}
 
       {current === 'children' && children}
-      {current === 'enquiries' && <EnquiryList list={enquiries} showAdset={showAdset} showAd={showAd} />}
+      {current === 'enquiries' && <EnquiryList list={enquiries} showAdset={showAdset} showAd={showAd} links={links} />}
       {current === 'details' && extra}
     </>
   )
@@ -772,8 +774,16 @@ function LinkBtn({ href, icon, children }: { href: string; icon: React.ReactNode
 
 // ── enquiries ─────────────────────────────────────────────────────────────────────────────────────
 
-function EnquiryList({ list, showAdset, showAd }: { list: Enquiry[]; showAdset?: boolean; showAd?: boolean }) {
+function EnquiryList({ list, showAdset, showAd, links }: { list: Enquiry[]; showAdset?: boolean; showAd?: boolean; links?: EnquiryLinks }) {
   const [all, setAll] = useState(false)
+  const [chat, setChat] = useState<EnquiryLead | null>(null)
+  // A lead opens its conversations; a PDF request that isn't a lead yet has none, so it opens the request
+  const openerOf = (e: Enquiry): (() => void) | undefined => {
+    const { leadId } = e
+    if (leadId) return () => setChat({ leadId, name: e.name, via: `${SOURCE_LABEL[e.source] ?? label(e.source)} · ${formatDate(e.createdAt)}` })
+    const openRequest = links?.onOpenLeadMagnet
+    return e.source === 'LEAD_MAGNET' && openRequest ? () => openRequest(e.id) : undefined
+  }
   const shown = all ? list : list.slice(0, 15)
   return (
     <div className="border rounded-xl bg-card overflow-hidden">
@@ -797,16 +807,21 @@ function EnquiryList({ list, showAdset, showAd }: { list: Enquiry[]; showAdset?:
               </tr>
             </thead>
             <tbody className="divide-y">
-              {shown.map(e => (
-                <tr key={e.id}>
+              {shown.map(e => {
+                const open = openerOf(e)
+                return (
+                <tr key={e.id} onClick={open} className={open && 'cursor-pointer hover:bg-muted/40'}>
                   <td className="py-2 px-4 whitespace-nowrap text-muted-foreground">{formatDate(e.createdAt)}</td>
-                  <td className="px-2 font-medium">{e.name ?? '—'}</td>
+                  <td className="px-2 font-medium">{open
+                    ? <button type="button" onClick={ev => { ev.stopPropagation(); open() }} title={e.leadId ? 'Open chat' : 'Open lead magnet request'} className="inline-flex items-center gap-1.5 text-left hover:underline">{e.name ?? '—'}{e.leadId && <MessageCircle className="h-3 w-3 shrink-0 text-muted-foreground" />}</button>
+                    : e.name ?? '—'}</td>
                   <td className="px-2">{SOURCE_LABEL[e.source] ?? label(e.source)}{e.utmSource && <span className="text-muted-foreground"> · {e.utmSource}</span>}</td>
                   {(showAdset || showAd) && <td className="px-2 text-muted-foreground">{e.adId ? 'matched' : e.adsetId ? 'ad set only' : 'campaign only'}</td>}
                   <td className="px-2">{e.source === 'LEAD_MAGNET' && !e.leadId ? <span className="text-muted-foreground">Subscriber, not a lead yet</span> : <StagePill stage={e.stage} ac={e.ac} won={e.won} />}</td>
                   <td className="text-right px-4 tabular-nums">{e.won ? <strong className="text-success">{usd(e.wonUsd)}</strong> : '—'}</td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
           {list.length > 15 && (
@@ -814,6 +829,7 @@ function EnquiryList({ list, showAdset, showAd }: { list: Enquiry[]; showAdset?:
           )}
         </div>
       )}
+      <EnquiryChatDialog enquiry={chat} onClose={() => setChat(null)} onOpenConversation={links?.onOpenConversation} onOpenLead={links?.onOpenLead} />
     </div>
   )
 }

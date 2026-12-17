@@ -28,7 +28,7 @@ import { countEnquiryChannels, type EnquiryChannels } from '@/lib/enquiry-channe
 // one enquiry per request either way, never both. Funnel.channels says how many of them they are.
 //
 // AC = a deal of the enquiry (its own deal, else its lead's deals) reached In Active Communication or
-// later (stage history, or its current stage); Won = a deal is Closed Won; revenue = its amountUsd.
+// a booking stage (stage history, or its current stage; 1st / 2nd Follow-Up alone isn't AC); Won = a deal is Closed Won; revenue = its amountUsd.
 // Test deals are left out. Counts: enquiries; AC and Won per distinct lead; revenue per distinct deal.
 
 /** = LEAD_MAGNET_INQUIRY_SOURCE (src/lib/lead-magnet-lead.ts — not imported: it pulls in the form intake) */
@@ -294,7 +294,8 @@ export async function attributedEnquiries(db: PrismaClient, opts: { since?: Date
   for (const d of deals) if (d.leadId) dealsByLead.set(d.leadId, [...(dealsByLead.get(d.leadId) ?? []), d])
   const acAt = await firstReachedAt(db, deals.map(d => d.id), 'AC')
 
-  const STAGE_RANK: LeadStage[] = ['NEW', 'INITIAL_MESSAGE_SENT', 'ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', 'FOLLOW_UP_2', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_LOST', 'CLOSED_WON']
+  // In Active (customer answered) outranks the follow-ups (customer silent)
+  const STAGE_RANK: LeadStage[] = ['NEW', 'INITIAL_MESSAGE_SENT', 'FOLLOW_UP_1', 'FOLLOW_UP_2', 'ACTIVE_COMMUNICATION', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_LOST', 'CLOSED_WON']
   const out: AttributedEnquiry[] = []
   for (const { inq, m } of matched) {
     const own = inq.dealId ? dealById.get(inq.dealId) : undefined

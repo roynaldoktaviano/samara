@@ -415,6 +415,33 @@ export async function startNodeInstrumentation() {
     setInterval(rescueTick, 60_000)
   }
 
+  // Marketing › Workflows (src/lib/workflow-engine.ts): enrol new people into published workflows and
+  // run the steps that are due. Every minute, every tenant, production only; WORKFLOWS_TICK=off disables it.
+  if (process.env.NODE_ENV === 'production' && process.env.WORKFLOWS_TICK !== 'off') {
+    let running = false
+    const workflowsTick = async () => {
+      if (running) return
+      running = true
+      try {
+        const { runWorkflowsTick } = await import('@/lib/workflow-engine')
+        const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { id: true, slug: true, databaseUrl: true } })
+        for (const t of tenants) {
+          await runWorkflowsTick(t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl), t.id)
+            .catch(err => {
+              if ((err as { code?: string })?.code === 'P2021') return // tenant without the tables yet (scripts/migrate-workflows.ts)
+              console.error(`[scheduler] workflows (${t.slug}) failed:`, err)
+            })
+        }
+      } catch (err) {
+        console.error('[scheduler] workflows failed:', err)
+      } finally {
+        running = false
+      }
+    }
+    setTimeout(workflowsTick, 75_000)
+    setInterval(workflowsTick, 60_000)
+  }
+
   // Daily website-form report, 09:00 WITA (src/lib/form-leak-report.ts) → bell + push to ADMIN /
   // OWNER: forms the ERP had to save from the browser copy, sites still on the old plugin, and —
   // while Freshsales is connected — its form contacts with no ERP form enquiry. FORM_LEAK_REPORT=off

@@ -124,6 +124,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Marketing › Workflows: the open / click also answers the "opened the last email?" splits
+  const workflowLog = campaignRecipient || newsletterRecipient ? null : await db.workflowLog.findFirst({ where: { resendId: emailId }, include: { enrollment: { select: { email: true } } } })
+    .catch(err => { console.error('[resend webhook] workflow lookup failed:', err); return null }) // never lose the bounce handling below
+  if (workflowLog) {
+    const now = new Date()
+    await db.workflowLog.update({
+      where: { id: workflowLog.id },
+      data: event.type === 'email.opened' ? { openedAt: workflowLog.openedAt ?? now, openCount: { increment: 1 } }
+        : event.type === 'email.clicked' ? { clickedAt: workflowLog.clickedAt ?? now, clickCount: { increment: 1 } }
+        : { bouncedAt: now, message: bounceMessage },
+    })
+    if (suppress && workflowLog.enrollment.email) toAddresses.push(workflowLog.enrollment.email)
+  }
+
   // Lead-magnet PDF emails aren't counted here: they carry their own open pixel and tracked links
   // (src/lib/lead-magnet-tracking.ts), which work whatever the sender domain's Resend tracking
   // setting is — counting Resend's opens too would double them.

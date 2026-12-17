@@ -22,6 +22,7 @@ const KEEP = '__keep__'
 // Where a chased deal usually goes next — marked "suggested" in the list, never picked for them
 const NEXT_STAGE: Partial<Record<LeadStage, LeadStage>> = {
   NEW: 'INITIAL_MESSAGE_SENT',
+  INITIAL_MESSAGE_SENT: 'FOLLOW_UP_1',
   ACTIVE_COMMUNICATION: 'FOLLOW_UP_1',
   FOLLOW_UP_1: 'FOLLOW_UP_2',
 }

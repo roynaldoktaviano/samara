@@ -6637,3 +6637,90 @@ model LeadMagnetClick {
 
   @@index([sendId])
 }
+
+// ── Marketing › Workflows (Roy, 17 Dec 2026) ───────────────────────────────────────────────────
+// Visual journeys marketing builds themselves: one trigger (lead magnet, new deal, deal stage, trip
+// date …) → steps (send email, wait, if / else, task, notify …). Definition + validation:
+// src/lib/workflow-def.ts; engine: src/lib/workflow-engine.ts (every minute, instrumentation-node.ts).
+model Workflow {
+  id            String    @id @default(cuid())
+  name          String
+  // DRAFT (nothing runs, people already inside are frozen) | ACTIVE
+  status        String    @default("DRAFT")
+  trigger       Json? // { type, ...filters }
+  steps         Json      @default("[]") // step tree; an IF step holds its yes / no branches
+  settings      Json      @default("{}") // { allowReentry, stopOnReply, stopOnEnquiry, stopOnBooking }
+  // Only events after this enrol someone — publishing never mails old contacts
+  activatedAt   DateTime?
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  enrollments WorkflowEnrollment[]
+  logs        WorkflowLog[]
+
+  @@index([status])
+}
+
+// One person going through one workflow.
+model WorkflowEnrollment {
+  id               String    @id @default(cuid())
+  workflowId       String
+  workflow         Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  // The event that brought them in ("DEAL:<id>", "MAGNET:<id>" …) — never enrolled twice for it
+  eventKey         String
+  // Same person across events: lower-case email, else "lead:<id>" / "guest:<id>"
+  personKey        String
+  email            String?
+  name             String?
+  leadId           String?
+  customerId       String?
+  dealId           String?
+  bookingId        String?
+  isTest           Boolean   @default(false)
+  // ACTIVE | COMPLETED | STOPPED
+  status           String    @default("ACTIVE")
+  stopReason       String?
+  currentStepId    String?
+  // Set while a WAIT step is running
+  waitingStepId    String?
+  nextRunAt        DateTime  @default(now())
+  wakeOnReply      Boolean   @default(false)
+  attempts         Int       @default(0) // temporary send errors on the current step
+  lockedUntil      DateTime?
+  unsubscribeToken String    @unique @default(cuid())
+  startedAt        DateTime  @default(now())
+  finishedAt       DateTime?
+
+  logs WorkflowLog[]
+
+  @@unique([workflowId, eventKey])
+  @@index([workflowId, personKey])
+  @@index([status, nextRunAt])
+}
+
+// Each step a person went through. Unique per step: a step never runs twice for the same person.
+model WorkflowLog {
+  id           String             @id @default(cuid())
+  workflowId   String
+  workflow     Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  enrollmentId String
+  enrollment   WorkflowEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  stepId       String
+  stepType     String
+  // RUNNING | DONE | SENT | SKIPPED | FAILED
+  status       String
+  message      String?
+  resendId     String?
+  openedAt     DateTime?
+  openCount    Int                @default(0)
+  clickedAt    DateTime?
+  clickCount   Int                @default(0)
+  bouncedAt    DateTime?
+  createdAt    DateTime           @default(now())
+
+  @@unique([enrollmentId, stepId])
+  @@index([workflowId, createdAt])
+  @@index([resendId])
+}

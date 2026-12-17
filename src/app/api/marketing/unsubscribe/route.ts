@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { resolveTenantByLookup } from '@/lib/resolve-tenant'
 import { markEmailUnsubscribed } from '@/lib/subscribers'
 import { WHATSAPP_BRAND_LABELS } from '@/lib/whatsapp-brands'
+import { readSteps, walkSteps } from '@/lib/workflow-def'
 
 // Public, unauthenticated — reached from a link in a sent email, so there's no
 // staff session and no tenant context. Same lookup-by-token pattern as guest-form.
-// The token can belong to a one-off EmailCampaign send, a recurring Automation send or a
-// subscriber welcome email — all feed the same unsubscribeToken-keyed lookup here.
+// The token can belong to a one-off EmailCampaign send, a recurring Automation send, a
+// subscriber welcome email or a Workflow — all feed the same unsubscribeToken-keyed lookup here.
 
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')
@@ -53,6 +54,18 @@ export async function GET(req: NextRequest) {
       campaignName: `${brandName} welcome email`,
       fromName: template?.senderName || `The ${brandName} Team`,
     })
+  }
+
+  // Marketing › Workflows email (src/lib/workflow-engine.ts)
+  const workflowMatch = await resolveTenantByLookup(client =>
+    client.workflowEnrollment.findUnique({ where: { unsubscribeToken: token }, include: { workflow: { select: { name: true, steps: true } } } })
+  )
+  if (workflowMatch?.record.email) {
+    const { db: tenantDb, record } = workflowMatch
+    const unsub = await tenantDb.emailUnsubscribe.findFirst({ where: { email: { equals: record.email!, mode: 'insensitive' } }, select: { id: true } })
+    let fromName = 'us'
+    walkSteps(readSteps(record.workflow.steps), s => { if (fromName === 'us' && s.type === 'EMAIL') fromName = s.fromName || s.fromEmail || fromName })
+    return NextResponse.json({ email: record.email, alreadyUnsubscribed: !!unsub, campaignName: `${fromName} updates`, fromName })
   }
 
   return NextResponse.json({ error: 'Invalid or expired link' }, { status: 404 })
@@ -108,6 +121,17 @@ export async function POST(req: NextRequest) {
     })
     await markEmailUnsubscribed(tenantDb, record.email).catch(() => {})
     return NextResponse.json({ ok: true, email: record.email })
+  }
+
+  const workflowMatch = await resolveTenantByLookup(client =>
+    client.workflowEnrollment.findUnique({ where: { unsubscribeToken: token } })
+  )
+  if (workflowMatch?.record.email) {
+    const { db: tenantDb, record } = workflowMatch
+    const email = record.email!
+    await tenantDb.emailUnsubscribe.upsert({ where: { email }, update: {}, create: { email } })
+    await markEmailUnsubscribed(tenantDb, email).catch(() => {})
+    return NextResponse.json({ ok: true, email })
   }
 
   return NextResponse.json({ error: 'Invalid or expired link' }, { status: 404 })

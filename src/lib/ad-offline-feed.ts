@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import type { LeadStage, Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
+import { CONVERSION_STAGE_GROUPS } from '@/lib/deal-stage-history'
 import { CONSENT_BANNER_REGIONS, isEeaUkChNationality, isRealGrant, manualConsentRows } from '@/lib/ad-consent'
 
 // Offline conversion feeds for Google (Data Manager via Sheets) and Meta (Conversions API) —
@@ -8,8 +9,8 @@ import { CONSENT_BANNER_REGIONS, isEeaUkChNationality, isRealGrant, manualConsen
 // Data Manager connections keep working during dual-write.
 //
 // Rows (one per deal + action, ever):
-//   AC_PC / AC_OT    deal first reaches In Active Communication or any later stage (FU1/FU2, booking,
-//                    invoice, won) — fixed value IDR 18,167,000 (PC) / 5,087,000 (OT)
+//   AC_PC / AC_OT    deal first reaches In Active Communication (customer answered) or a booking stage
+//                    (booking, invoice, won) — not FU1/FU2 alone, see deal-stage-history.ts — fixed value IDR 18,167,000 (PC) / 5,087,000 (OT)
 //   INV_PC / INV_OT  deal reaches Send Invoice 1 — deal amount + currency. Only that stage: a deal
 //                    that goes Booking Confirmation → Won without an invoice stage gets no INV row (Roy, 23 Nov)
 //   BOOKING          deal first reaches Send Booking Confirmation or later — booking value
@@ -44,7 +45,7 @@ const AC_DEFAULT_VALUE = { PRIVATE_CHARTER: 18167000, OPEN_TRIP: 5087000 } as co
 /** Freshsales never_upload.json (handover §6) — also Deal.neverUpload. */
 export const NEVER_UPLOAD_ORDER_IDS = new Set(['113001507993', '113001505078'])
 
-const AC_STAGES: LeadStage[] = ['ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', 'FOLLOW_UP_2', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON']
+const AC_STAGES: LeadStage[] = [...CONVERSION_STAGE_GROUPS.AC]
 const INV_STAGES: LeadStage[] = ['INVOICE_SENT']
 const BOOKING_STAGES: LeadStage[] = ['BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON']
 

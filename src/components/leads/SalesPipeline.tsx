@@ -1091,7 +1091,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                       <div className="flex flex-wrap gap-x-4 gap-y-1">
                         {!closed && <details className="text-[11px] text-muted-foreground">
                           <summary className="cursor-pointer select-none flex items-center gap-1 w-fit"><Zap className="h-3 w-3" /> How stages move on their own</summary>
-                          <p className="mt-1.5 pl-4">First reply from the ERP → Initial Message Sent; customer answers → In Active Communication (once the trip type is set); you write again {'≥'}24h later with no answer → 1st / 2nd Follow-Up; booking created → Booking Confirmation; invoice generated → Invoice; deposit (DP) confirmed → Won. Moving by hand into In Active Communication or later needs the trip type, and Won needs the payment status.</p>
+                          <p className="mt-1.5 pl-4">First reply from the ERP → Initial Message Sent; customer answers → In Active Communication (once the trip type is set); you write again (any channel) {'≥'}24h after your last message with no answer → 1st, then 2nd Follow-Up, even if they never answered; booking created → Booking Confirmation; invoice generated → Invoice; deposit (DP) confirmed → Won. Moving by hand into In Active Communication or later needs the trip type, and Won needs the payment status.</p>
                         </details>}
                         {selected.assignmentLogs.length > 0 && (
                           <details className="text-[11px] text-muted-foreground">

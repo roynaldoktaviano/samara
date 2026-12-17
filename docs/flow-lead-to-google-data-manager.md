@@ -74,7 +74,7 @@ Sumber lain: webhook Freshsales (mode log) dan workflow lama 113000001696 (masih
 ## 4. Stage → upload
 | Stage | Row | Action ID | Nilai |
 |---|---|---|---|
-| In Active Communication (atau lebih jauh) | AC_PC / AC_OT | 7893494089 / 7893494092 | IDR 18.167.000 / 5.087.000 |
+| In Active Communication atau stage booking (sejak 17 Des 2026: 1st / 2nd Follow-Up saja tidak dihitung) | AC_PC / AC_OT | 7893494089 / 7893494092 | IDR 18.167.000 / 5.087.000 |
 | Send Booking Confirmation (atau lebih jauh, termasuk Deposit Received) | Booking | 7883614721 | nilai booking |
 | Send Invoice 1 | INV_PC / INV_OT | 7894047821 / 7894047824 | deal amount |
 | Won (lunas) | tidak ada row baru | — | — |

@@ -22,7 +22,7 @@ async function moveDealStage(db: PrismaClient, dealId: string, from: LeadStage, 
 const conversationDeals = async (db: PrismaClient, leadId: string) => {
   const open = await db.deal.findMany({
     where: { leadId, deletedAt: null, stage: { notIn: ['CLOSED_WON', 'CLOSED_LOST'] } },
-    select: { id: true, stage: true, tripType: true, guestName: true },
+    select: { id: true, stage: true, tripType: true, guestName: true, stageUpdatedAt: true, createdAt: true },
   })
   if (open.length > 1 && open.some(d => d.guestName)) return []
   return open.filter(d => (CONVERSATION_STAGES as readonly LeadStage[]).includes(d.stage))
@@ -51,8 +51,10 @@ export async function recordLeadInbound(db: PrismaClient, leadId: string, at = n
 /**
  * Staff wrote to the customer from the ERP (or from the Instagram app — Meta echoes those).
  * First message → Initial Message Sent. Writing again ≥ FOLLOW_UP_GAP_HOURS after our last
- * message with no answer in between → 1st Follow-Up, then 2nd Follow-Up — only from In Active
- * Communication; a deal at Initial Message Sent (customer never answered) stays put.
+ * message with no answer in between → 1st Follow-Up, then 2nd Follow-Up, whether or not the
+ * customer ever answered (Roy, 2026-12-17 — replaces the 24 Nov "only from In Active" rule). Any
+ * channel counts: an email, then WhatsApp the next day is a follow-up. So a follow-up stage alone
+ * no longer proves the customer answered — see CONVERSION_STAGE_GROUPS.AC in deal-stage-history.ts.
  */
 export async function recordLeadOutbound(db: PrismaClient, leadId: string, userId: string | null, at = new Date()): Promise<void> {
   const lead = await db.lead.findUnique({ where: { id: leadId }, select: { lastInboundAt: true, lastOutboundAt: true } })
@@ -66,9 +68,11 @@ export async function recordLeadOutbound(db: PrismaClient, leadId: string, userI
   for (const d of await conversationDeals(db, leadId)) {
     if (d.stage === 'NEW') { await moveDealStage(db, d.id, 'NEW', 'INITIAL_MESSAGE_SENT', userId); continue }
     if (!unanswered || !gapReached) continue
-    // Follow-ups only count once the customer has answered (Roy, 2026-11-24): a deal still at
-    // Initial Message Sent stays there however often we chase — the customer never replied.
-    if (d.stage === 'ACTIVE_COMMUNICATION') await moveDealStage(db, d.id, 'ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', userId)
+    // The customer answered at this stage but the deal waits for its trip type (recordLeadInbound):
+    // leave it, so setting the trip type still moves it to In Active Communication (and the AC
+    // conversion isn't lost).
+    if (!d.tripType && lead.lastInboundAt && lead.lastInboundAt > (d.stageUpdatedAt ?? d.createdAt)) continue
+    if (d.stage === 'INITIAL_MESSAGE_SENT' || d.stage === 'ACTIVE_COMMUNICATION') await moveDealStage(db, d.id, d.stage, 'FOLLOW_UP_1', userId)
     else if (d.stage === 'FOLLOW_UP_1') await moveDealStage(db, d.id, 'FOLLOW_UP_1', 'FOLLOW_UP_2', userId)
   }
 }
@@ -175,7 +179,7 @@ export async function runLeadFollowUpReminders(db: PrismaClient): Promise<number
       data: { followUpRemindedAt: new Date() },
     })
     if (count === 0) continue
-    const next = l.stage === 'FOLLOW_UP_2' ? 'another follow-up or mark it Lost' : l.stage === 'FOLLOW_UP_1' ? 'the 2nd follow-up' : l.stage === 'ACTIVE_COMMUNICATION' ? 'the 1st follow-up' : 'a follow-up'
+    const next = l.stage === 'FOLLOW_UP_2' ? 'another follow-up or mark it Lost' : l.stage === 'FOLLOW_UP_1' ? 'the 2nd follow-up' : 'the 1st follow-up'
     const title = `Follow-up due: ${l.name}`
     const body = `No reply for ${FOLLOW_UP_DUE_DAYS} days since your last message — time for ${next}.`
     await db.notification.create({ data: { userId: l.ownerId, type: 'LEAD_FOLLOW_UP', title, body, link: leadLink(l.id) } }).catch(() => {})

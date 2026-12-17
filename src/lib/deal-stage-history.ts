@@ -4,14 +4,16 @@ import type { LeadStage, PrismaClient } from '@prisma/client'
 // by DB trigger deal_stage_history (any writer: sales, ERP automation, Freshsales sync) plus the
 // Freshsales timeline for deals that came from Freshsales (importFreshsalesStageHistory).
 // The conversion time of an offline upload is when a deal FIRST reached a stage group:
-//   AC       In Active Communication — the follow-ups count as past AC (handover: "1st / 2nd
-//            Follow-Up counts as past AC"), and so does every booking stage after them
+//   AC       In Active Communication (the customer answered), or any booking stage. The follow-ups do
+//            NOT count by themselves: since 2026-12-17 a deal goes there without any answer (Roy —
+//            replaces the handover's "1st / 2nd Follow-Up counts as past AC"). A follow-up after a
+//            real answer still counts through its earlier In Active Communication entry.
 //   BOOKING  Send Booking Confirmation (Google "CRM Booking won" starts here) or later
 //   INVOICE  Send Invoice 1 or Won
 //   WON      Won (= deposit received)
 
 export const CONVERSION_STAGE_GROUPS = {
-  AC: ['ACTIVE_COMMUNICATION', 'FOLLOW_UP_1', 'FOLLOW_UP_2', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON'],
+  AC: ['ACTIVE_COMMUNICATION', 'BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON'],
   BOOKING: ['BOOKING_CONFIRMATION', 'INVOICE_SENT', 'CLOSED_WON'],
   INVOICE: ['INVOICE_SENT', 'CLOSED_WON'],
   WON: ['CLOSED_WON'],
