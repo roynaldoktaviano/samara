@@ -612,9 +612,12 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           // Skipped for old history the Messenger poll back-fills.
           if (leadId && !stale) await recordLeadInbound(db, leadId, now)
           // Email / phone typed in the DM → onto the lead (Meta doesn't share them otherwise).
-          if (leadId) await fillLeadContactFromText(db, leadId, described.text)
+          // An email that already belongs to another lead folds this DM's lead into it (src/lib/lead-email-merge.ts).
+          const finalLeadId = leadId ? await fillLeadContactFromText(db, leadId, described.text, { chat: { channel: 'instagram', conversationId: conversation.id } }) : leadId
+          const mergedAway = finalLeadId !== leadId
+          if (mergedAway) conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
           // Brand-new Lead from this DM → "New lead" notice + Leads badge (src/lib/lead-notify.ts).
-          if (created && leadId && !quiet) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
+          if (created && leadId && !quiet && !mergedAway) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
           // Linking to an existing lead may have handed the chat to that lead's owner.
           if (justLinked && !created) {
             conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })

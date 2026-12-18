@@ -2,6 +2,8 @@ import type { LeadContactChannel, PrismaClient, WhatsappBrand } from '@prisma/cl
 import { recordLeadOwner } from '@/lib/whatsapp-lead'
 import { isSalesUserStillEmployed } from '@/lib/sales-availability'
 import { findChatLeadByName } from '@/lib/lead-name-match'
+import { mergeChatLeadByEmail } from '@/lib/lead-email-merge'
+import type { ChatLinkChannel } from '@/lib/chat-link'
 
 // Every chat that reaches us becomes (or joins) a Lead, and each time that person contacts us
 // again it's logged as a LeadContact so the lead's history shows when — and on which channel —
@@ -112,9 +114,24 @@ export function extractContactFromText(text: string | null | undefined): { email
   return { email, phone }
 }
 
-/** Fills the lead's empty email / phone from a customer message. Never overwrites what's there. */
-export async function fillLeadContactFromText(db: PrismaClient, leadId: string, text: string | null | undefined): Promise<void> {
+/**
+ * Fills the lead's empty email / phone from a customer message. Never overwrites what's there.
+ * An email that already belongs to another lead folds this chat's lead into that one
+ * (src/lib/lead-email-merge.ts) — returns the lead the chat belongs to from now on.
+ */
+export async function fillLeadContactFromText(
+  db: PrismaClient,
+  leadId: string,
+  text: string | null | undefined,
+  opts: { chat?: { channel: ChatLinkChannel; conversationId: string } } = {},
+): Promise<string> {
   const { email, phone } = extractContactFromText(text)
-  if (email) await db.lead.updateMany({ where: { id: leadId, email: null }, data: { email } })
-  if (phone) await db.lead.updateMany({ where: { id: leadId, phone: null }, data: { phone } })
+  if (email) {
+    const res = await mergeChatLeadByEmail(db, leadId, email, opts)
+      .catch(e => { console.error('[lead-contact] email merge failed', e); return { leadId, merged: false } })
+    if (res.leadId !== leadId) leadId = res.leadId
+    else await db.lead.updateMany({ where: { id: leadId, OR: [{ email: null }, { email: '' }] }, data: { email } })
+  }
+  if (phone) await db.lead.updateMany({ where: { id: leadId, OR: [{ phone: null }, { phone: '' }] }, data: { phone } })
+  return leadId
 }

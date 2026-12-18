@@ -445,8 +445,13 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
             }
             // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts)
             if (leadId) await recordLeadInbound(db, leadId)
-            // Email typed in the chat → onto the lead (phone is already the WA number).
-            if (leadId) await fillLeadContactFromText(db, leadId, text)
+            // Email typed in the chat → onto the lead (phone is already the WA number). An email that
+            // already belongs to another lead folds this chat into that lead (src/lib/lead-email-merge.ts)
+            // — the deal maker below then works on that lead, and no "New lead" notice goes out.
+            if (leadId) {
+              const merged = await fillLeadContactFromText(db, leadId, text, { chat: { channel: 'whatsapp', conversationId: conversation.id } })
+              if (merged !== leadId) { chatLeadId = merged; leadCreated = false }
+            }
           } catch (e) {
             console.error('[whatsapp webhook] lead history failed', e)
           }
