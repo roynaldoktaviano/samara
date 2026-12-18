@@ -805,7 +805,7 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
       const fresh = await retryDb(db, () => db.lead.findMany({ where: { freshsalesContactId: { in: recovered }, deletedAt: null }, select: { id: true, freshsalesContactId: true, ownerId: true } }))
       // Freshsales owner assignment is switched off (Roy, 8 Dec 2026: "matikan salesowner di
       // Freshsales") — a form lead that arrives with no owner is shared out by the ERP's own
-      // Leads Distribution (WEBSITE pool of the deal's brand, else Samara's), like the deal maker
+      // Leads Distribution (WEBSITE pool of the deal's brand only), like the deal maker
       // does for forms reaching the ERP directly. A Freshsales owner, when there is one, still wins.
       const rrDealIds = new Set(made.map(d => d.id))
       for (const l of fresh) {
@@ -813,7 +813,6 @@ export async function reconcileFreshsalesToErp(db: PrismaClient, opts: { apply: 
         const deals = await retryDb(db, () => db.deal.findMany({ where: { leadId: l.id, id: { in: [...rrDealIds] } }, select: { id: true, brand: true, ownerId: true } }))
         const brand: WhatsappBrand = deals.find(d => d.brand)?.brand ?? 'SAMARA'
         const pick = await pickNextSalesUserId(db, brand, 'WEBSITE')
-          ?? (brand !== 'SAMARA' ? await pickNextSalesUserId(db, 'SAMARA', 'WEBSITE') : null)
         if (!pick) { log(`  ${l.id}: no owner in Freshsales and the ${brand} WEBSITE pool is empty — left unassigned (admins told)`); continue }
         const at = new Date()
         const { count } = await retryDb(db, () => db.lead.updateMany({ where: { id: l.id, ownerId: null }, data: { ownerId: pick, ownerAssignedAt: at } }))

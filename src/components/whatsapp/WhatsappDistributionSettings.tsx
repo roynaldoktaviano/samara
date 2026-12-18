@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
-import { Save, Shuffle, Percent, MessageCircle, Instagram, Globe } from 'lucide-react'
+import { Save, Shuffle, Percent, MessageCircle, Instagram, Globe, Mail } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { useTenantBrands, useKeepBrandInTenant } from '@/hooks/useTenantBrands'
@@ -19,10 +19,12 @@ import DealMakerSwitches from '@/components/whatsapp/DealMakerSwitches'
 type Method = 'ROUND_ROBIN' | 'PERCENTAGE'
 type Channel = 'WHATSAPP' | 'EMAIL' | 'INSTAGRAM' | 'WEBSITE'
 
-const CHANNELS: { id: Channel; label: string; icon: typeof MessageCircle; hasBrands: boolean; noun: string }[] = [
-  { id: 'WHATSAPP',  label: 'WhatsApp',     icon: MessageCircle, hasBrands: true,  noun: 'WhatsApp chats' },
-  { id: 'INSTAGRAM', label: 'Instagram',    icon: Instagram,     hasBrands: false, noun: 'Instagram DMs' },
-  { id: 'WEBSITE',   label: 'Website Form', icon: Globe,         hasBrands: true,  noun: 'website form leads' },
+// Every channel × brand has its own pool, method and counter — nothing borrows another's.
+const CHANNELS: { id: Channel; label: string; icon: typeof MessageCircle; noun: string }[] = [
+  { id: 'WHATSAPP',  label: 'WhatsApp',             icon: MessageCircle, noun: 'WhatsApp chats' },
+  { id: 'INSTAGRAM', label: 'Instagram / Messenger', icon: Instagram,     noun: 'Instagram / Messenger DMs' },
+  { id: 'WEBSITE',   label: 'Website Form',         icon: Globe,         noun: 'website form leads' },
+  { id: 'EMAIL',     label: 'Email',                icon: Mail,          noun: 'email leads' },
 ]
 
 interface SalesUser { id: string; name: string | null; email: string; salesAway: boolean; unavailable: string | null }
@@ -33,7 +35,7 @@ export default function WhatsappDistributionSettings() {
   const brands = useTenantBrands()
   const [brand, setBrand] = useState<WhatsappBrand>(brands[0])
   useKeepBrandInTenant(brands, brand, setBrand)
-  const [borrowsWhatsapp, setBorrowsWhatsapp] = useState(false)
+  const [notConfigured, setNotConfigured] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [salesUsers, setSalesUsers] = useState<SalesUser[]>([])
@@ -42,16 +44,16 @@ export default function WhatsappDistributionSettings() {
   const [percentages, setPercentages] = useState<Record<string, number>>({})
 
   const channelInfo = CHANNELS.find(c => c.id === channel)!
-  const poolLabel = channelInfo.hasBrands ? `${channelInfo.label} · ${WHATSAPP_BRAND_LABELS[brand]}` : channelInfo.label
+  const poolLabel = `${channelInfo.label} · ${WHATSAPP_BRAND_LABELS[brand]}`
 
   const load = useCallback(async (forChannel: Channel, forBrand: WhatsappBrand) => {
     setLoading(true)
     try {
       const res = await fetch(`/api/whatsapp/distribution?channel=${forChannel}&brand=${forBrand}`)
       if (res.ok) {
-        const data: { method: Method; salesUsers: SalesUser[]; participants: Participant[]; borrowsWhatsapp?: boolean } = await res.json()
+        const data: { method: Method; salesUsers: SalesUser[]; participants: Participant[]; notConfigured?: boolean } = await res.json()
         setSalesUsers(data.salesUsers)
-        setBorrowsWhatsapp(!!data.borrowsWhatsapp)
+        setNotConfigured(!!data.notConfigured)
         setMethod(data.method)
         setSelected(new Set(data.participants.map(p => p.userId)))
         setPercentages(Object.fromEntries(data.participants.map(p => [p.userId, p.percentage])))
@@ -136,15 +138,13 @@ export default function WhatsappDistributionSettings() {
         </TabsList>
       </Tabs>
 
-      {channelInfo.hasBrands && (
-        <Tabs value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
-          <TabsList>
-            {brands.map(b => (
-              <TabsTrigger key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
+      <Tabs value={brand} onValueChange={v => setBrand(v as WhatsappBrand)}>
+        <TabsList>
+          {brands.map(b => (
+            <TabsTrigger key={b} value={b}>{WHATSAPP_BRAND_LABELS[b]}</TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {loading ? (
         <div className="p-6 text-sm text-muted-foreground">Loading…</div>
@@ -154,9 +154,9 @@ export default function WhatsappDistributionSettings() {
             <CardHeader>
               <CardTitle className="text-base">Distribution Method — {poolLabel}</CardTitle>
               <CardDescription>Pick one.</CardDescription>
-              {borrowsWhatsapp && (
+              {notConfigured && (
                 <p className="text-xs text-warning pt-1">
-                  Not set up yet — new {channelInfo.noun} currently use the WhatsApp {channelInfo.hasBrands ? WHATSAPP_BRAND_LABELS[brand] : 'Samara'} pool (with their own counter). Save here to give this channel its own pool.
+                  No sales reps set for {poolLabel} — new {channelInfo.noun} for {WHATSAPP_BRAND_LABELS[brand]} stay unassigned (admins are notified) until you save a rotation here.
                 </p>
               )}
             </CardHeader>

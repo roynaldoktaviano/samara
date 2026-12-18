@@ -483,6 +483,9 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
 
         const brand = await resolveMetaDmBrand(tenantId, platform, ourAccountId)
         if (!brand) console.error('[meta-dm] no brand configured for', platform, 'account', ourAccountId, 'in tenant', tenantId)
+        // Instagram + Messenger share the INSTAGRAM pool of the brand the DM came in on (Chat ›
+        // Leads Distribution). Unknown account → no pool → unassigned, admins told.
+        const pickFromPool = () => brand ? pickNextSalesUserId(db, brand, 'INSTAGRAM') : Promise.resolve(null)
         const firstMediaType = described.media[0]?.mediaType ?? null
         const preview = previewOf(described.text, firstMediaType)
         // When the message was actually sent — the Messenger poller hands in older messages.
@@ -553,7 +556,7 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         // copied over with nobody to hold it — the customer's first message to the ERP is when it
         // enters the distribution pool, same as a thread they started.
         if (conversation && !isEcho && (!before?.lastInboundAt || adoptedThread) && !conversation.assignedToId) {
-          const pick = await pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM')
+          const pick = await pickFromPool()
           if (pick) {
             await db.instagramConversation.updateMany({ where: { id: conversation.id, assignedToId: null }, data: { assignedToId: pick } })
             conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
@@ -567,8 +570,7 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
                 igUsername: profile?.username ?? null, displayName: profile?.displayName ?? event.customerName ?? null, profilePicUrl: profile?.profilePicUrl ?? null,
                 lastMessagePreview: preview, lastMessageAt: now,
                 ...(!isEcho && { lastInboundAt: now, unreadCount: 1 }),
-                // Instagram and Messenger share the INSTAGRAM pool (Chat › Leads Distribution).
-                assignedToId: isEcho ? null : await pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM'),
+                assignedToId: isEcho ? null : await pickFromPool(),
               },
             })
             isNew = true
@@ -682,7 +684,8 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
           if (state === 'gone') {
             const gone = holder
             const leadId = conversation.leadId
-            const { to, moveLead } = await handBackTarget(db, leadId, gone, () => pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM'))
+            const poolBrand = conversation.brand ?? brand
+            const { to, moveLead } = await handBackTarget(db, leadId, gone, () => poolBrand ? pickNextSalesUserId(db, poolBrand, 'INSTAGRAM') : Promise.resolve(null))
             // Guarded on the gone holder (concurrent deliveries); the lead (+ its other chats) only
             // follows when the pool picked — an active lead owner keeps their lead and chats.
             const { count } = await db.instagramConversation.updateMany({ where: { id: convId, assignedToId: gone }, data: { assignedToId: to } })

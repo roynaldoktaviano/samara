@@ -54,7 +54,6 @@ export async function subscriberReplyRouting(db: PrismaClient, fromEmail: string
     : welcome ? { brand: welcome.brand, kind: 'WELCOME' as const, destinationName: null } : null
   if (!latest) return null
   const ownerId = await pickNextSalesUserId(db, latest.brand, 'WEBSITE')
-    ?? (latest.brand !== 'SAMARA' ? await pickNextSalesUserId(db, 'SAMARA', 'WEBSITE') : null)
   // Nobody in the pool → the thread stays unassigned and the admins are told, as for any email.
   if (!ownerId) return null
   return { ownerId, ...latest }

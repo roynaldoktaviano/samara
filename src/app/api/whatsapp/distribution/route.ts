@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { getWhatsappDistributionMethod, setWhatsappDistributionMethod, LEAD_DISTRIBUTION_CHANNELS, CHANNELS_WITH_BRANDS, type WhatsappDistributionMethod, type LeadDistributionChannel } from '@/lib/whatsapp-distribution'
+import { getWhatsappDistributionMethod, setWhatsappDistributionMethod, LEAD_DISTRIBUTION_CHANNELS, type WhatsappDistributionMethod, type LeadDistributionChannel } from '@/lib/whatsapp-distribution'
 import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { unavailableSalesUsers } from '@/lib/sales-availability'
 
 // Admin-only settings screen (Chat > Leads Distribution) for how new leads get handed out
 // to sales — either round-robin across a chosen pool, or a fixed percentage split.
-// Configured separately per channel (WhatsApp/Email/Instagram/Website form) and, for
-// WhatsApp + Website, per brand. See src/lib/whatsapp-distribution.ts for the logic.
+// Configured separately per channel (WhatsApp/Instagram+Messenger/Website form/Email) and
+// per brand — every combination has its own pool, nothing falls back to another. See src/lib/whatsapp-distribution.ts for the logic.
 
 function parseBrand(value: string | null): WhatsappBrand | null {
   return (WHATSAPP_BRANDS as readonly string[]).includes(value ?? '') ? (value as WhatsappBrand) : null
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
 
   const channel = parseChannel(req.nextUrl.searchParams.get('channel'))
   if (!channel) return NextResponse.json({ error: 'Invalid channel' }, { status: 400 })
-  const brand = CHANNELS_WITH_BRANDS.includes(channel) ? parseBrand(req.nextUrl.searchParams.get('brand')) : 'SAMARA'
+  const brand = parseBrand(req.nextUrl.searchParams.get('brand'))
   if (!brand) return NextResponse.json({ error: 'Invalid or missing brand' }, { status: 400 })
 
   const db = await getDb(session)
@@ -37,12 +37,10 @@ export async function GET(req: NextRequest) {
     getWhatsappDistributionMethod(db, brand, channel),
   ])
 
-  // An unconfigured non-WhatsApp pool borrows the WhatsApp pool (see getDistributionPool).
-  const borrowsWhatsapp = channel !== 'WHATSAPP' && participants.length === 0
   // Who round-robin skips today (Away switch / resigned / on approved leave) — src/lib/sales-availability.ts
   const out = await unavailableSalesUsers(db, salesUsers.map(u => u.id))
   const users = salesUsers.map(u => ({ ...u, unavailable: out.get(u.id) ?? null }))
-  return NextResponse.json({ method, salesUsers: users, participants, borrowsWhatsapp })
+  return NextResponse.json({ method, salesUsers: users, participants, notConfigured: participants.length === 0 })
 }
 
 export async function PUT(req: NextRequest) {
@@ -53,7 +51,7 @@ export async function PUT(req: NextRequest) {
   const body = await req.json()
   const channel = parseChannel(typeof body.channel === 'string' ? body.channel : null)
   if (!channel) return NextResponse.json({ error: 'Invalid channel' }, { status: 400 })
-  const brand = CHANNELS_WITH_BRANDS.includes(channel) ? parseBrand(typeof body.brand === 'string' ? body.brand : null) : 'SAMARA'
+  const brand = parseBrand(typeof body.brand === 'string' ? body.brand : null)
   if (!brand) return NextResponse.json({ error: 'Invalid or missing brand' }, { status: 400 })
 
   const method: string = body.method

@@ -292,7 +292,7 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
         try {
           let holder = (await db.instagramConversation.findUnique({ where: { id: t.id }, select: { assignedToId: true } }))?.assignedToId ?? null
           if (!holder) {
-            holder = await pickNextSalesUserId(db, 'SAMARA', 'INSTAGRAM')
+            holder = await pickNextSalesUserId(db, t.brand, 'INSTAGRAM')
             if (holder) await db.instagramConversation.updateMany({ where: { id: t.id, assignedToId: null }, data: { assignedToId: holder } })
           }
           // Customer still waiting (their messages are the newest) → unread, so the rep sees it

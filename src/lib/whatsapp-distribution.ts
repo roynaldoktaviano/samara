@@ -5,8 +5,9 @@ export type WhatsappDistributionMethod = 'ROUND_ROBIN' | 'PERCENTAGE'
 export type { LeadDistributionChannel }
 
 export const LEAD_DISTRIBUTION_CHANNELS: LeadDistributionChannel[] = ['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'WEBSITE']
-// Email and Instagram have one inbox each, so their pool is stored under brand SAMARA only.
-export const CHANNELS_WITH_BRANDS: LeadDistributionChannel[] = ['WHATSAPP', 'WEBSITE']
+// Every channel has its own pool + method + counter per brand (Roy 2026-12-18) — no channel
+// or brand borrows another's pool. Instagram + Messenger DMs share the INSTAGRAM pool of the
+// brand whose account/Page the DM came in on.
 
 // WhatsApp keeps its original keys so existing settings/counters carry over.
 const methodKey = (channel: LeadDistributionChannel, brand: WhatsappBrand) =>
@@ -39,22 +40,18 @@ function pickWeighted(participants: { userId: string; percentage: number }[]): s
   return participants[participants.length - 1].userId
 }
 
-// The pool + method a channel/brand actually uses. A non-WhatsApp channel nobody has set up
-// yet borrows that brand's WhatsApp pool and method (but still keeps its own counter), so
-// leads don't go unassigned before the admin configures it.
+// The pool + method of exactly this channel + brand. Not set up → empty pool → the lead/chat
+// stays unassigned and admins are told (no borrowing from another channel or brand).
 export async function getDistributionPool(db: PrismaClient, brand: WhatsappBrand, channel: LeadDistributionChannel = 'WHATSAPP') {
-  const pool = (c: LeadDistributionChannel) => db.whatsappDistributionParticipant.findMany({
-    where: { brand, channel: c },
-    orderBy: { createdAt: 'asc' },
-    select: { userId: true, percentage: true },
-  })
-  let participants = await pool(channel)
-  let methodChannel = channel
-  if (participants.length === 0 && channel !== 'WHATSAPP') {
-    participants = await pool('WHATSAPP')
-    methodChannel = 'WHATSAPP'
-  }
-  return { participants, method: await getWhatsappDistributionMethod(db, brand, methodChannel) }
+  const [participants, method] = await Promise.all([
+    db.whatsappDistributionParticipant.findMany({
+      where: { brand, channel },
+      orderBy: { createdAt: 'asc' },
+      select: { userId: true, percentage: true },
+    }),
+    getWhatsappDistributionMethod(db, brand, channel),
+  ])
+  return { participants, method }
 }
 
 // Picks who a brand-new lead/chat on `channel` gets assigned to, per whatever the admin

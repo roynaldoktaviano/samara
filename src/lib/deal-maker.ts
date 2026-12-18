@@ -296,8 +296,8 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
   }
   if (!ownerId) {
     const ch = DISTRIBUTION_CHANNEL[input.channel]
+    // That channel + brand's own pool only (Leads Distribution) — no fallback to another brand.
     ownerId = await pickNextSalesUserId(db as PrismaClient, input.brand, ch)
-      ?? (input.brand !== 'SAMARA' ? await pickNextSalesUserId(db as PrismaClient, 'SAMARA', ch) : null)
   }
   const deal = await db.deal.create({
     data: {

@@ -97,18 +97,12 @@ export async function runLeadStagnantCheck(db: PrismaClient): Promise<{ reassign
   return { reassigned, escalated }
 }
 
-// Next rep from the channel/brand's pool (falling back to Samara's if empty) who isn't
-// excluded. Walks the rotation on its own STAGNANT counter so reassignments don't use up the
+// Next rep from the channel/brand's own pool who isn't excluded. Walks the rotation on its own STAGNANT counter so reassignments don't use up the
 // channel's normal turns; gives up after one full lap.
 async function pickFromPoolExcluding(db: PrismaClient, brand: WhatsappBrand, channel: LeadDistributionChannel, exclude: Set<string>): Promise<string | null> {
-  let poolBrand = brand
-  let size = (await getDistributionPool(db, brand, channel)).participants.length
-  if (size === 0 && brand !== 'SAMARA') {
-    poolBrand = 'SAMARA'
-    size = (await getDistributionPool(db, 'SAMARA', channel)).participants.length
-  }
+  const size = (await getDistributionPool(db, brand, channel)).participants.length
   for (let i = 0; i < size; i++) {
-    const candidate = await pickNextSalesUserId(db, poolBrand, channel, 'STAGNANT')
+    const candidate = await pickNextSalesUserId(db, brand, channel, 'STAGNANT')
     if (candidate && !exclude.has(candidate)) return candidate
   }
   return null
