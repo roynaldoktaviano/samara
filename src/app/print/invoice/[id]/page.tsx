@@ -49,6 +49,7 @@ interface PaymentDetail {
   history?: Array<{ id: string; amount: number; paymentDate: string | null; createdAt: string; status: string; currency: string; exchangeRate: number | null }>
   booking: {
     bookingCode: string
+    createdAt?: string
     tripType: string
     startDate: string
     endDate: string
@@ -303,13 +304,20 @@ export default function InvoicePage() {
   // guest list) stays untouched. Remove after this invoice is issued.
   const customerBillToNameOverride = b.bookingCode === 'SL1-ST-0148' ? 'PT. Behong Bali Invest' : null
 
-  // Bookings listed here use the "Otium Yacht Private Charter Rates & T&C 2027" PDF instead of the
-  // standard T&C pages — pre-rendered to page images in public/tnc/otium-pc-2027/. Opt-in per
-  // booking on purpose: older Otium 2027 bookings were sold under the previous T&C.
+  // Otium Private Charter bookings CREATED from 18 Dec 2026 (Bali time) use the "Otium Private
+  // Rates & T&C 2027 V4.1" PDF instead of the standard T&C pages — pre-rendered to page images in
+  // public/tnc/otium-pc-2027-v4.1/ (8 pages). Bookings created before that keep the T&C they were
+  // sold under: OT-PC-0031/0032 the earlier 10-page Otium PDF, the rest the standard pages.
+  // Invoices render live, so this date cut is what keeps re-opened old invoices unchanged.
+  const OTIUM_PC_V41_FROM = new Date('2026-12-18T00:00:00+08:00')
   const OTIUM_PC_2027_TNC_BOOKINGS = ['OT-PC-0031', 'OT-PC-0032']
-  const tncImagesOverride = OTIUM_PC_2027_TNC_BOOKINGS.includes(b.bookingCode)
-    ? Array.from({ length: 10 }, (_, i) => `/tnc/otium-pc-2027/page-${i + 1}.jpg`)
-    : null
+  const isOtiumPrivateCharter = b.tripType === 'PRIVATE_CHARTER' && /otium/i.test(b.yacht?.name ?? '')
+  const tncImagesOverride =
+    isOtiumPrivateCharter && b.createdAt && new Date(b.createdAt) >= OTIUM_PC_V41_FROM
+      ? Array.from({ length: 8 }, (_, i) => `/tnc/otium-pc-2027-v4.1/page-${i + 1}.jpg`)
+      : OTIUM_PC_2027_TNC_BOOKINGS.includes(b.bookingCode)
+        ? Array.from({ length: 10 }, (_, i) => `/tnc/otium-pc-2027/page-${i + 1}.jpg`)
+        : null
 
   return (
     <>
