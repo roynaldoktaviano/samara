@@ -258,9 +258,15 @@ export default function InvoicePage() {
 
   const guestsWithCabin = b.guests.filter(g => g.cabin)
   const hasCabins = guestsWithCabin.length > 0
-  const namedGuestsWithCabin = guestsWithCabin.filter(g => g.customer?.name && !g.customer.name.toLowerCase().includes('tbd'))
+  const isNamedGuest = (g: (typeof b.guests)[number]) => !!g.customer?.name && !g.customer.name.toLowerCase().includes('tbd')
+  const namedGuestsWithCabin = guestsWithCabin.filter(isNamedGuest)
+  // Private Charters have no cabins, so fall back to the booking's guest list (lead guest first)
+  // instead of the customer — on agent bookings the customer is often the agency itself.
+  const namedGuestsForBillTo = namedGuestsWithCabin.length > 0
+    ? namedGuestsWithCabin
+    : b.guests.filter(isNamedGuest).sort((x, y) => Number(!!y.isLead) - Number(!!x.isLead))
   // One guest can occupy several cabins (one guest row per cabin) — list each name only once.
-  const uniqueGuestNames = [...new Map(namedGuestsWithCabin.map(g => [g.customer!.name.trim().toLowerCase(), g.customer!.name.trim()])).values()]
+  const uniqueGuestNames = [...new Map(namedGuestsForBillTo.map(g => [g.customer!.name.trim().toLowerCase(), g.customer!.name.trim()])).values()]
   const paxCount = b.guestCount || b.guests.length
 
   // Cabin booking summary for the invoice, grouped by named guest — a "pending" pax (cabin
