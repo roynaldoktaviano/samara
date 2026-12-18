@@ -309,11 +309,14 @@ export default function InvoicePage() {
   // public/tnc/otium-pc-2027-v4.1/ (8 pages). Bookings created before that keep the T&C they were
   // sold under: OT-PC-0031/0032 the earlier 10-page Otium PDF, the rest the standard pages.
   // Invoices render live, so this date cut is what keeps re-opened old invoices unchanged.
+  // OTIUM_PC_V41_BOOKINGS: older bookings explicitly moved onto V4.1 (created before the cut).
   const OTIUM_PC_V41_FROM = new Date('2026-12-18T00:00:00+08:00')
+  const OTIUM_PC_V41_BOOKINGS = ['OT-PC-0033']
   const OTIUM_PC_2027_TNC_BOOKINGS = ['OT-PC-0031', 'OT-PC-0032']
   const isOtiumPrivateCharter = b.tripType === 'PRIVATE_CHARTER' && /otium/i.test(b.yacht?.name ?? '')
   const tncImagesOverride =
-    isOtiumPrivateCharter && b.createdAt && new Date(b.createdAt) >= OTIUM_PC_V41_FROM
+    OTIUM_PC_V41_BOOKINGS.includes(b.bookingCode) ||
+    (isOtiumPrivateCharter && b.createdAt && new Date(b.createdAt) >= OTIUM_PC_V41_FROM)
       ? Array.from({ length: 8 }, (_, i) => `/tnc/otium-pc-2027-v4.1/page-${i + 1}.jpg`)
       : OTIUM_PC_2027_TNC_BOOKINGS.includes(b.bookingCode)
         ? Array.from({ length: 10 }, (_, i) => `/tnc/otium-pc-2027/page-${i + 1}.jpg`)
