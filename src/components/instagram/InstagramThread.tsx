@@ -3,10 +3,10 @@
 import { ChatText } from '@/components/chat/ChatText'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { uploadToR2 } from '@/lib/r2-client'
-import { Loader2, Image as ImageIcon, Heart, Reply, X, ArrowLeft, AlertCircle, Clock, RotateCcw, PanelRight, UserPlus } from 'lucide-react'
+import { Loader2, Image as ImageIcon, Heart, Reply, X, ArrowLeft, AlertCircle, Clock, RotateCcw, PanelRight, UserPlus, MessageSquareReply } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import type { SalesUserOption } from '@/components/whatsapp/WhatsAppThread'
@@ -20,6 +20,7 @@ import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { useChatPresence } from '@/lib/use-chat-presence'
 import { useMessageJump, flashRowClass, flashBubbleClass } from '@/components/chat/useMessageJump'
+import { commentChatState } from '@/lib/meta-comment-chat'
 
 const IG_BLUE = '#3897F0'
 const MESSENGER_BLUE = '#0866FF'
@@ -108,7 +109,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
   onBack?: () => void
 }) {
   const { data: session } = useSession()
-  const isAdmin = chatRole((session?.user as { role?: string })?.role) === 'ADMIN'
+  const isAdmin = chatInboxRole((session?.user as { role?: string })?.role) === 'ADMIN'
   const [assigning, setAssigning] = useState(false)
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(true)
@@ -148,6 +149,11 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
   // through, old failures just keep their small "Not sent" tag.
   const lastOut = thread.findLast(m => m.direction === 'OUT')
   const sendError = lastOut?.status === 'FAILED' ? lastOut.errorMessage ?? 'Message could not be sent.' : null
+  // Messenger chat Facebook opened from a post comment (src/lib/meta-comment-chat.ts) — the
+  // next message goes out as the one Private Reply to that comment. A #551 from before this
+  // existed is explained by the comment banner instead.
+  const commentState = isMessenger ? commentChatState(messages) : null
+  const showSendError = !!sendError && !(commentState === 'needs-private-reply' && /#551/.test(sendError))
 
   const loadDetail = useCallback(async () => {
     try {
@@ -500,10 +506,22 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
                 : <>Reply window closed — the customer last messaged {detail?.lastInboundAt ? <>on <b className="font-semibold">{formatDate(detail.lastInboundAt, 'datetime')}</b></> : 'more than 7 days ago'}. Meta only allows replies up to 7 days after their last message, so wait for them to message again.</>}
             </span>
           </div>
-        ) : sendError ? (
+        ) : showSendError && sendError ? (
           <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive" title={sendError}>
             <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-px" />
             <span>{friendlySendError(sendError, isMessenger)}</span>
+          </div>
+        ) : commentState === 'needs-private-reply' ? (
+          <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-primary/10 px-3 py-2 text-xs text-primary">
+            <MessageSquareReply className="h-3.5 w-3.5 shrink-0 mt-px" />
+            <span>
+              <b className="font-semibold">{contactName}</b> commented on your Facebook post but hasn't messaged the Page. Your next message is sent as a <b className="font-semibold">private reply</b> to that comment — Facebook allows only <b className="font-semibold">one</b>, <b className="font-semibold">text only</b>, within 7 days of the comment. End it with a question so they reply; the chat continues normally once they do.
+            </span>
+          </div>
+        ) : commentState === 'awaiting-answer' ? (
+          <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
+            <Clock className="h-3.5 w-3.5 shrink-0 mt-px" />
+            <span>Private reply sent to <b className="font-semibold">{contactName}</b>'s comment. Facebook won't deliver another message until they answer in Messenger.</span>
           </div>
         ) : replyWindow === 'tagged' && (
           <p className="flex items-center gap-1.5 px-4 pt-2 text-xs text-warning">

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { normalizeWhatsappPhone, sendWhatsappTemplateMessage } from '@/lib/whatsapp'
+import { sendWhatsappTemplateMessage } from '@/lib/whatsapp'
+import { checkWhatsappPhone } from '@/lib/whatsapp-phone'
 import { findWhatsappTemplate, missingTemplateParams, renderWhatsappTemplateBody } from '@/lib/whatsapp-templates'
 import { WHATSAPP_BRANDS, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { claimWhatsappConversation, pickNextSalesUserId, salesConversationScope } from '@/lib/whatsapp-distribution'
@@ -12,7 +13,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const db = await getDb(session)
@@ -37,12 +38,14 @@ export async function GET(req: NextRequest) {
 // other than the inbound webhook (src/app/api/webhooks/whatsapp/route.ts).
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { phone: rawPhone, brand, templateName, templateLanguage, templateParams, contactName } = await req.json()
-  const phone = normalizeWhatsappPhone(rawPhone ?? '')
-  if (!phone) return NextResponse.json({ error: 'Phone number is required' }, { status: 400 })
+  // Must carry its country code — a bare "2502584306" would be sent to +250 (Rwanda), #131026.
+  const phoneCheck = checkWhatsappPhone(rawPhone)
+  if (!phoneCheck.ok) return NextResponse.json({ error: phoneCheck.error }, { status: 400 })
+  const phone = phoneCheck.phone
   if (!WHATSAPP_BRANDS.includes(brand)) return NextResponse.json({ error: 'Invalid brand' }, { status: 400 })
 
   const db = await getDb(session)

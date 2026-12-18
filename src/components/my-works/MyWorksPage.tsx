@@ -422,7 +422,7 @@ export default function MyWorksPage({ onOpenDeal }: { onOpenDeal?: (dealId: stri
                   <div className="flex items-start gap-2">
                     <Handshake className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] text-muted-foreground">Sales Pipeline deal{editing.freshsalesTaskId ? ' · task from Freshsales' : ''}</p>
+                      <p className="text-[11px] text-muted-foreground">Deal{editing.freshsalesTaskId ? ' · task from Freshsales' : ''}</p>
                       <p className="text-sm font-medium break-words">{editing.dealName ?? 'Deal'}</p>
                       {editing.guestName && <p className="text-xs text-muted-foreground break-words">Guest: <span className="font-medium text-foreground">{editing.guestName}</span></p>}
                     </div>

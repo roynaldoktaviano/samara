@@ -91,3 +91,14 @@ const CHAT_ADMIN_ROLES = ['MARKETING_DIRECTOR']
 export function chatRole(role: string | null | undefined): string {
   return role && CHAT_ADMIN_ROLES.includes(role) ? 'ADMIN' : role ?? ''
 }
+
+/**
+ * chatRole for the inbox itself (chat lists, threads, send, badges): a combined Sales & Marketing
+ * account (Dwi) is a sales rep there — own + unassigned chats. With plain chatRole every chat API
+ * 401'd them: the Chat menu showed, the list stayed empty (Roy, 18 Dec 2026). Lead / deal routes
+ * keep chatRole, where SALES_MARKETING keeps its all-leads access.
+ */
+const CHAT_SALES_ROLES = ['SALES_MARKETING']
+export function chatInboxRole(role: string | null | undefined): string {
+  return role && CHAT_SALES_ROLES.includes(role) ? 'SALES' : chatRole(role)
+}

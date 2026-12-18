@@ -1,6 +1,6 @@
 'use client'
 
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { useEffect, useState, useCallback, useRef, useId } from 'react'
 import { useSession } from 'next-auth/react'
 import { canMarkChatRead } from '@/lib/chat-read'
@@ -25,6 +25,7 @@ import InstagramThread from '@/components/instagram/InstagramThread'
 import FreshchatList from '@/components/freshchat/FreshchatList'
 import FreshchatThread from '@/components/freshchat/FreshchatThread'
 import { plainChatText } from '@/components/chat/ChatText'
+import { checkWhatsappPhone } from '@/lib/whatsapp-phone'
 
 interface SalesUser { id: string; name: string | null; email: string }
 
@@ -98,7 +99,7 @@ export default function UnifiedInbox({ onOpenEmail, onOpenBooking, initialWhatsa
   onDeepLinkHandled?: () => void
 }) {
   const { data: session } = useSession()
-  const userRole = chatRole((session?.user as { role?: string })?.role)
+  const userRole = chatInboxRole((session?.user as { role?: string })?.role)
   const isAdmin = userRole === 'ADMIN'
 
   const [items, setItems] = useState<UnifiedInboxItem[]>([])
@@ -514,8 +515,13 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '', lea
   // since the old pick won't exist in the new brand's list).
   const selectedTemplate = templates.find(t => templateKey(t) === templateName) ?? templates[0]
 
+  // Shown as soon as a number is there (incl. one prefilled from a lead without its
+  // country code), so sales fix it before Meta answers #131026. src/lib/whatsapp-phone.ts
+  const phoneCheck = phone.trim() ? checkWhatsappPhone(phone) : null
+  const phoneError = phoneCheck && !phoneCheck.ok ? phoneCheck.error : null
+
   async function handleSubmit() {
-    if (!phone.trim() || !selectedTemplate) return
+    if (!phone.trim() || !selectedTemplate || phoneError) return
     setSubmitting(true)
     setError(null)
     const result = await onSubmit({ phone: phone.trim(), brand, templateName: selectedTemplate.name, templateLanguage: selectedTemplate.language, templateParams, contactName: contactName.trim() || undefined })
@@ -528,8 +534,14 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '', lea
     <div className="space-y-3">
       <div className="space-y-1">
         <Label htmlFor={`${uid}-phone`} className="text-xs font-medium text-muted-foreground">WhatsApp Number</Label>
-        <Input id={`${uid}-phone`} type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="62812xxxxxxx / 0812xxxxxxx" className="h-9" />
-        <p className="text-[11px] text-muted-foreground">Use the country code for foreign numbers (e.g. 61…, 44…). A leading 0 becomes 62 automatically.</p>
+        <Input id={`${uid}-phone`} type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+1 250 258 4306 / 0812xxxxxxx" className="h-9" aria-invalid={!!phoneError} />
+        {phoneError
+          ? <p className="text-[11px] text-destructive">{phoneError}</p>
+          : phoneCheck?.ok && phoneCheck.fromLocalZero
+            ? <p className="text-[11px] text-amber-700">Sends to +{phoneCheck.phone} (leading 0 read as Indonesia). If this is a foreign number, type &quot;+&quot; and its country code instead.</p>
+            : phoneCheck?.ok
+              ? <p className="text-[11px] text-muted-foreground">Sends to +{phoneCheck.phone}</p>
+              : <p className="text-[11px] text-muted-foreground">Foreign numbers need &quot;+&quot; and the country code (e.g. +61…, +44…). A leading 0 becomes +62 automatically.</p>}
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${uid}-name`} className="text-xs font-medium text-muted-foreground">Name (optional)</Label>
@@ -567,7 +579,7 @@ export function NewChatForm({ onSubmit, initialPhone = '', initialName = '', lea
         </p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
-      <Button onClick={handleSubmit} loading={submitting} disabled={brandLoading || !phone.trim() || !selectedTemplate || missingTemplateParams(selectedTemplate, templateParams)} className="w-full">
+      <Button onClick={handleSubmit} loading={submitting} disabled={brandLoading || !phone.trim() || !!phoneError || !selectedTemplate || missingTemplateParams(selectedTemplate, templateParams)} className="w-full">
         Start Chat
       </Button>
     </div>

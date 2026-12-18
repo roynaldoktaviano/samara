@@ -7,6 +7,7 @@ import { withRetry } from '@/lib/db'
 import type { Prisma } from '@prisma/client'
 import { bookingDealName, leadDealName } from '@/lib/deal-name'
 import { canAccessCustomer, isOwnGuestsOnly } from '@/lib/customer-access'
+import { resolveCustomerLeadIds } from '@/lib/customer-lead-link'
 
 // Booking-history rows carry the deal name (src/lib/deal-name.ts) and the Sales Pipeline lead the
 // booking closed, so Guest ↔ Booking ↔ Lead read as one deal.
@@ -128,13 +129,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       .filter(t => { if (seen.has(t.id)) return false; seen.add(t.id); return true })
       .sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime())
 
-    // Sales Pipeline leads for this guest: the ones their bookings closed, plus enquiries under the
-    // same email / phone (older leads predate the booking ↔ lead link).
+    // Sales Pipeline leads for this guest: the ones their bookings closed, plus every lead linked to
+    // this guest (Lead.customerId, src/lib/customer-lead-link.ts).
+    const linkedLeadIds = await resolveCustomerLeadIds(db, id)
     const pipelineLeads = await db.lead.findMany({
       where: { OR: [
         { bookingId: { in: customer.bookings.map(b => b.id) } },
-        ...(customer.email?.trim() ? [{ deletedAt: null, email: { equals: customer.email.trim(), mode: 'insensitive' as const } }] : []),
-        ...(customer.phoneE164 ? [{ deletedAt: null, phoneE164: customer.phoneE164 }] : []),
+        { id: { in: linkedLeadIds } },
       ] },
       orderBy: { createdAt: 'desc' },
       take: 20,

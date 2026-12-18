@@ -19,14 +19,8 @@ export interface WhatsappTemplateDef {
   paramLabels?: string[]
 }
 
-// `hello_world` ships pre-approved on every WhatsApp Business Account by default, so
-// it's always offered (after the admin-registered ones) for testing a number end-to-end.
-export const HELLO_WORLD_TEMPLATE: WhatsappTemplateDef = {
-  name: 'hello_world',
-  label: 'Hello World (sample)',
-  language: 'en_US',
-  bodyText: 'Hello World\n\nWelcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta. Thank you for taking the time to test the Cloud API.\n\nWe hope you enjoy the experience!',
-}
+// Meta's built-in `hello_world` sample is NOT offered: it can only be sent from Meta's
+// public test numbers, so from our real numbers it always fails with #131058.
 
 export async function listWhatsappTemplates(db: PrismaClient, brand: WhatsappBrand): Promise<WhatsappTemplateDef[]> {
   const rows = await db.whatsappTemplate.findMany({
@@ -34,7 +28,7 @@ export async function listWhatsappTemplates(db: PrismaClient, brand: WhatsappBra
     orderBy: { label: 'asc' },
     select: { name: true, label: true, language: true, bodyText: true, paramLabels: true },
   })
-  return [...rows, HELLO_WORLD_TEMPLATE]
+  return rows
 }
 
 // `language` is optional so older clients that only send a name still resolve — the

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/get-db'
 import { requireRole } from '@/lib/auth-guard'
-import { findLinkedLeadId } from '@/lib/customer-lead-link'
+import { resolveCustomerLeadIds } from '@/lib/customer-lead-link'
 import { canAccessCustomer } from '@/lib/customer-access'
 import { DEAL_ATTRIBUTION_SELECT } from '@/lib/deal-attribution'
 
@@ -14,10 +14,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!(await canAccessCustomer(db, (auth.session.user as { role?: string }).role, auth.session.user.id, id))) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
-  const customer = await db.customer.findUnique({ where: { id }, select: { email: true, phone: true } })
-  const leadId = customer ? await findLinkedLeadId(db, customer) : null
+  // Every lead this guest is (Lead.customerId) — their enquiries / visits / deals as a lead count too.
+  const leadIds = await resolveCustomerLeadIds(db, id)
   const deals = await db.deal.findMany({
-    where: { deletedAt: null, OR: [{ customerId: id }, ...(leadId ? [{ leadId }] : [])] },
+    where: { deletedAt: null, OR: [{ customerId: id }, ...(leadIds.length ? [{ leadId: { in: leadIds } }] : [])] },
     orderBy: { createdAt: 'desc' },
     select: DEAL_ATTRIBUTION_SELECT,
   })

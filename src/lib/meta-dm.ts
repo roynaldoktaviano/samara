@@ -95,6 +95,9 @@ export async function sendMetaDm(
   tenantId: string,
   conversation: { platform: MetaDmPlatform; externalUserId: string | null; ourAccountId: string | null; brand: WhatsappBrand | null; lastInboundAt: Date | null },
   message: { text?: string; mediaUrl?: string | null; mediaType?: string | null; replyToMid?: string | null },
+  // Messenger chats Facebook opened from a post comment (src/lib/meta-comment-chat.ts): the
+  // comment's Graph ids to try as a Private Reply when Meta refuses the normal send (#551).
+  commentIds: string[] = [],
 ): Promise<SendMetaDmResult> {
   if (!conversation.externalUserId) return { ok: false, error: META_DM_NOT_FROM_META }
   const brand = conversation.brand ?? await resolveMetaDmBrand(tenantId, conversation.platform, conversation.ourAccountId)
@@ -139,6 +142,12 @@ export async function sendMetaDm(
       let { res, data } = await post(part, replyToMid)
       // Meta can refuse the quote (old/unknown mid) — still deliver the message, just unquoted.
       if ((!res.ok || !data.message_id) && replyToMid) ({ res, data } = await post(part, null))
+      // #551 on a chat opened from a post comment: the person never messaged us, so the only
+      // way to reach them is one Private Reply to their comment (text only).
+      if ((!res.ok || !data.message_id) && i === 0 && data.error?.code === 551 && commentIds.length && !igToken) {
+        if (message.mediaUrl) return { ok: false, error: META_DM_COMMENT_TEXT_ONLY }
+        return await sendPrivateReply(sendUrl, sendToken!, commentIds, message.text!)
+      }
       if (!res.ok || !data.message_id) {
         const err = data.error
         return { ok: false, providerMessageId, error: err ? `(#${err.code}${err.error_subcode ? `/${err.error_subcode}` : ''}) ${err.message ?? 'Send failed'}` : `Meta returned ${res.status}` }
@@ -149,6 +158,38 @@ export async function sendMetaDm(
     }
   }
   return { ok: true, providerMessageId }
+}
+
+export const META_DM_COMMENT_TEXT_ONLY = 'This chat came from a Facebook post comment — the first reply to a comment must be text only. Send the text first; photos can follow once they reply.'
+export const META_DM_COMMENT_ALREADY_REPLIED = 'Facebook allows only one private reply per comment and it has already been used — wait for the customer to answer in Messenger before sending more.'
+
+/**
+ * Private Reply: one message to the person behind a Page post comment, addressed to the
+ * comment itself (Meta allows one per comment, within 7 days of it). Tries each candidate
+ * comment id until Meta accepts one that exists (see commentIdsFromNotice).
+ */
+async function sendPrivateReply(sendUrl: string, token: string, commentIds: string[], text: string): Promise<SendMetaDmResult> {
+  let lastError = 'Private reply failed'
+  for (const commentId of commentIds) {
+    try {
+      const res = await fetch(sendUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ recipient: { comment_id: commentId }, message: { text } }),
+      })
+      const data = await res.json().catch(() => ({})) as { message_id?: string; error?: { message?: string; code?: number; error_subcode?: number } }
+      if (res.ok && data.message_id) return { ok: true, providerMessageId: data.message_id }
+      const err = data.error
+      // 10900 = "Activity already replied to" — the one private reply is used up.
+      if (err?.code === 10900 || /already replied/i.test(err?.message ?? '')) return { ok: false, error: META_DM_COMMENT_ALREADY_REPLIED }
+      lastError = err ? `Private reply to comment failed: (#${err.code}${err.error_subcode ? `/${err.error_subcode}` : ''}) ${err.message ?? 'Send failed'}` : `Meta returned ${res.status}`
+      // Only a wrong/unknown id is worth retrying with the next candidate.
+      if (err?.code !== 100) break
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : 'Failed to reach Meta' }
+    }
+  }
+  return { ok: false, error: lastError }
 }
 
 /**

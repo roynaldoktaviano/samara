@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
 import { canMarkChatRead } from '@/lib/chat-read'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Inbox,
@@ -237,7 +237,7 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
   const myId = session?.user?.id
   // Only ADMIN gets every rep's threads from the API (emailConversationScope), so only they get
   // the owner filter — it starts on their own mail and can switch to any sales rep / all.
-  const isAdmin = chatRole((session?.user as { role?: string } | undefined)?.role) === 'ADMIN'
+  const isAdmin = chatInboxRole((session?.user as { role?: string } | undefined)?.role) === 'ADMIN'
   const [ownerFilter, setOwnerFilter] = useState<string>('me')
   const [salesUsers, setSalesUsers] = useState<{ id: string; name: string | null; email: string }[]>([])
   useEffect(() => {

@@ -10,7 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Download, Loader2, MailCheck, MoreHorizontal, Plus, Search, Settings2, Upload, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Download, Loader2, MailCheck, MoreHorizontal, Plus, Search, Settings2, Upload, ChevronLeft, ChevronRight, UserRound } from 'lucide-react'
+import ContactProfile from '@/components/contacts/ContactProfile'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/marketing/shared/MarketingUI'
 import { formatDate } from '@/lib/format'
@@ -76,7 +77,14 @@ function parseCsv(text: string): Record<string, string>[] {
   return (hasHeader ? nonEmpty.slice(1) : nonEmpty).map(r => Object.fromEntries(cols.map((k, i) => [k, (r[i] ?? '').trim()])))
 }
 
-export default function SubscribersPage() {
+export default function SubscribersPage({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking }: {
+  // Contact profile hand-offs (same as on Leads / Guests)
+  onOpenWhatsapp?: (conversationId: string) => void
+  onOpenMetaChat?: (conversationId: string) => void
+  onOpenEmail?: (conversationId: string) => void
+  onOpenLeadMagnet?: (sendId: string) => void
+  onOpenBooking?: (bookingId: string) => void
+} = {}) {
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState<Counts>({})
@@ -86,6 +94,8 @@ export default function SubscribersPage() {
   const [reload, setReload] = useState(0)
   // Click a row → the subscriber's own page (not a side panel); Back returns to this list as it was.
   const [detailId, setDetailId, closeDetail] = useDetailHistory('subscriber')
+  // Subscriber detail › "Contact profile": the person across Leads / Guests / Marketing (src/components/contacts)
+  const [profileId, openProfile, closeProfile] = useDetailHistory('contactSubscriber')
   const [brand, setBrand] = useState<string>('all')
   const [category, setCategory] = useState<'all' | 'NEW' | 'OLD'>('all')
   const [source, setSource] = useState<string>('all')
@@ -156,7 +166,12 @@ export default function SubscribersPage() {
 
   return (
     <>
-    {detailId && <SubscriberDetailPage id={detailId} onBack={closeDetail} />}
+    {profileId && (
+      <ContactProfile subscriberId={profileId} backLabel="Subscriber" onBack={closeProfile}
+        onOpenWhatsapp={onOpenWhatsapp} onOpenMetaChat={onOpenMetaChat} onOpenEmail={onOpenEmail}
+        onOpenLeadMagnet={onOpenLeadMagnet} onOpenBooking={onOpenBooking} />
+    )}
+    {detailId && !profileId && <SubscriberDetailPage id={detailId} onBack={closeDetail} onOpenProfile={() => openProfile(detailId)} />}
     {/* The list stays mounted (hidden) under a detail page, so Back keeps filters and page. */}
     <div className={detailId ? 'hidden' : 'space-y-5'}>
       <PageHeader
@@ -509,7 +524,7 @@ interface SubscriberDetail {
   journeyTracked: boolean
 }
 
-function SubscriberDetailPage({ id, onBack }: { id: string; onBack: () => void }) {
+function SubscriberDetailPage({ id, onBack, onOpenProfile }: { id: string; onBack: () => void; onOpenProfile: () => void }) {
   const [loaded, setLoaded] = useState<{ id: string; data: SubscriberDetail | null } | null>(null)
   // Send ids are unique, so an expanded row of the previous subscriber never matches here.
   const [openSend, setOpenSend] = useState<string | null>(null)
@@ -535,6 +550,11 @@ function SubscriberDetailPage({ id, onBack }: { id: string; onBack: () => void }
         onBack={onBack}
         title={sub ? sub.name || sub.email : ready ? 'Subscriber not found' : 'Loading…'}
         subtitle={sub?.email}
+        action={sub && (
+          <Button variant="outline" size="sm" onClick={onOpenProfile} title="Everything about this person — lead, guest, deals, trips and marketing — on one page">
+            <UserRound className="h-4 w-4 mr-1.5" /> Contact profile
+          </Button>
+        )}
         badges={data && sub && (
           <>
             {sub.unsubscribed ? <StatusBadge tone="neutral">Unsubscribed</StatusBadge>

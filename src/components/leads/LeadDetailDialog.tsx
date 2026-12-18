@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Target } from 'lucide-react'
+import { Loader2, Target, UserRound } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatDate } from '@/lib/format'
 import { isHttpUrl } from '@/lib/url-safety'
@@ -58,11 +59,13 @@ const TRIP_TYPE_LABEL: Record<string, string> = { PRIVATE_CHARTER: 'Private Char
  * Pipeline deal panel without leaving the board. Replying happens in Chat / Email (`onOpenConversation`).
  * `dealId` makes the trip fields the deal's own (same as the Edit form).
  */
-export default function LeadDetailDialog({ leadId, dealId, onClose, onOpenConversation }: {
+export default function LeadDetailDialog({ leadId, dealId, onClose, onOpenConversation, onOpenProfile }: {
   leadId: string | null
   dealId?: string | null
   onClose: () => void
   onOpenConversation?: OpenConversation
+  /** Full Contact profile (lead + guest + marketing, src/components/contacts) — leaves the board. */
+  onOpenProfile?: (leadId: string) => void
 }) {
   // Each fetch result is tagged with the lead/deal it belongs to, so switching leads never shows stale data
   const key = leadId ? `${leadId}|${dealId ?? ''}` : null
@@ -129,6 +132,11 @@ export default function LeadDetailDialog({ leadId, dealId, onClose, onOpenConver
           <DialogHeader>
             <DialogTitle className="break-words">{lead?.name ?? 'Lead details'}</DialogTitle>
             <DialogDescription>Everything about this lead — profile, what they need, their enquiry and the conversation so far. To reply, open the chat.</DialogDescription>
+            {onOpenProfile && leadId && (
+              <Button size="sm" variant="outline" className="w-fit mt-1" onClick={() => { onClose(); onOpenProfile(leadId) }}>
+                <UserRound className="h-3.5 w-3.5 mr-1.5" /> Open full profile
+              </Button>
+            )}
           </DialogHeader>
 
           {failed ? (

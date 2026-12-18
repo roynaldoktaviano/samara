@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { leadOwnerScope } from '@/lib/lead-access'
-import { chatRole } from '@/lib/role-utils'
+import { chatRole, roleMatches } from '@/lib/role-utils'
 import { createDealFromLead } from '@/lib/deal-chat'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { recordLeadOwner } from '@/lib/whatsapp-lead'
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const role = chatRole((session.user as { role?: string }).role)
-  if (!['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!roleMatches(role, ['ADMIN', 'SALES'])) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const db = await getDb(session)
   try {
     const { id } = await params

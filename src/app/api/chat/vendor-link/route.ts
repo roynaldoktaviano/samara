@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { logActivity } from '@/lib/activity'
 import {
@@ -18,7 +18,7 @@ import {
 
 async function auth() {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return null
   return { session, role, userId: session.user.id, userName: session.user.name ?? session.user.email ?? 'Unknown' }
 }

@@ -8,8 +8,8 @@ import type { WhatsappTemplateDef } from '@/lib/whatsapp-templates'
 // languages) — this key is what the compose forms use as the <Select> value.
 export const templateKey = (t: Pick<WhatsappTemplateDef, 'name' | 'language'>) => `${t.name}|${t.language}`
 
-// Templates offered for one brand's number (admin-registered at Chat > WhatsApp Templates,
-// plus the built-in hello_world sample) — see GET /api/whatsapp/templates.
+// Templates offered for one brand's number (admin-registered at Chat > WhatsApp Templates)
+// — see GET /api/whatsapp/templates.
 export function useWhatsappTemplates(brand: WhatsappBrand | null | undefined): WhatsappTemplateDef[] {
   const [templates, setTemplates] = useState<WhatsappTemplateDef[]>([])
   useEffect(() => {

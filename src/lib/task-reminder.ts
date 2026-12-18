@@ -27,7 +27,7 @@ export async function runTaskDueReminders(db: PrismaClient, tenantId?: string | 
     const claimed = await db.todo.updateMany({ where: { id: t.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } })
     if (!claimed.count) continue
     const title = `Task due: ${t.title}`.slice(0, 300)
-    const body = `Due ${TIME.format(t.dueAt!)} WITA${t.dealId ? ' — Sales Pipeline task' : ''}. Open My Works to see it.`
+    const body = `Due ${TIME.format(t.dueAt!)} WITA${t.dealId ? ' — deal task' : ''}. Open My Works to see it.`
     // Sub task assignees aren't on the task itself — the reminder is for the task's people.
     const people = taskParticipants({ ...t, subAssigneeIds: [] })
     await db.notification.createMany({ data: people.map(userId => ({ userId, type: 'TASK_DUE', title, body })) }).catch(() => {})

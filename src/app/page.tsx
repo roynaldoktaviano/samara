@@ -14,7 +14,7 @@ import { toast } from 'sonner'
 import { parseChatLink, parseLeadLink, NEW_LEAD_NOTIFICATION_TYPES } from '@/lib/chat-link'
 import { SidebarProvider, Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarHeader, SidebarFooter, SidebarTrigger } from '@/components/ui/sidebar'
 import { Anchor, Calendar, LogOut, ChevronDown, Ship, UserCog, CreditCard, Bell, CheckCheck, Clock, CheckCircle2, XCircle, Briefcase, Tag, Shield, TrendingUp, TrendingDown, Building2, UserPen, Eye, EyeOff, ShoppingCart, ClipboardList, Boxes, ArrowRightLeft, Package, MapPin, IdCard, Wallet, Banknote, Compass, Send, LayoutTemplate, UserPlus, Globe, Image, FileText, MessageCircle, Mail, Receipt, Percent, PackagePlus, CalendarCheck, CalendarOff, HandCoins } from 'lucide-react'
-import { chatRole, hrAccessRole, HR_ACCESS_ROLES, roleMatches } from '@/lib/role-utils'
+import { chatInboxRole, hrAccessRole, HR_ACCESS_ROLES, roleMatches } from '@/lib/role-utils'
 import { type View, type NavItem, NAV_GROUPS, MARKETING_SUB_GROUPS, navigationItems } from '@/lib/nav-items'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -130,6 +130,8 @@ import EmailFontsPage from '@/components/marketing/fonts/EmailFontsPage'
 import AudiencesPage from '@/components/marketing/audiences/AudiencesPage'
 import SubscribersPage from '@/components/marketing/subscribers/SubscribersPage'
 import LeadMagnetPage from '@/components/marketing/lead-magnet/LeadMagnetPage'
+import ContactsShell, { CONTACTS_VIEWS, isContactsView, type ContactsView } from '@/components/contacts/ContactsShell'
+import AllContacts from '@/components/contacts/AllContacts'
 import LeadMagnetTemplatePage from '@/components/marketing/lead-magnet/LeadMagnetTemplatePage'
 import SubscriberTemplatePage from '@/components/marketing/subscribers/SubscriberTemplatePage'
 import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
@@ -759,7 +761,7 @@ export default function Home() {
 
   const fetchUnreadWhatsapp = useCallback(async () => {
     try {
-      const role = chatRole((session?.user as { role?: string })?.role)
+      const role = chatInboxRole((session?.user as { role?: string })?.role)
       if (!['ADMIN', 'SALES'].includes(role)) return
       const res = await fetch('/api/whatsapp/conversations?unread=1')
       if (res.ok) {
@@ -771,7 +773,7 @@ export default function Home() {
 
   const fetchUnreadInstagram = useCallback(async () => {
     try {
-      const role = chatRole((session?.user as { role?: string })?.role)
+      const role = chatInboxRole((session?.user as { role?: string })?.role)
       if (!['ADMIN', 'SALES'].includes(role)) return
       const res = await fetch('/api/instagram/conversations?unread=1')
       if (res.ok) {
@@ -793,7 +795,7 @@ export default function Home() {
 
   const fetchUnreadEmailInbox = useCallback(async () => {
     try {
-      const role = chatRole((session?.user as { role?: string })?.role)
+      const role = chatInboxRole((session?.user as { role?: string })?.role)
       if (!['ADMIN', 'SALES'].includes(role)) return
       const res = await fetch('/api/email-inbox/conversations?unread=1')
       if (res.ok) {
@@ -1110,9 +1112,25 @@ export default function Home() {
     setNotifications(prev => prev.map(n => NEW_LEAD_NOTIFICATION_TYPES.includes(n.type) ? { ...n, isRead: true } : n))
   }
 
-  const canOpen = (view: View) => visibleNavItems.some(item => item.id === view)
-  const isCurrentViewAllowed = visibleNavItems.some((item) => item.id === currentView)
+  // Contacts (Roy, 18 Dec 2026) replaced the Leads / Guests / Subscribers / Lead Magnet menus; those
+  // screens are now tabs of it (ContactsShell). Leads + Guests come with Contacts; Subscribers and
+  // Lead Magnet stay marketing-only (ADMIN / MARKETING on a tenant with the marketing feature).
+  const contactsVisible = visibleNavItems.some(item => item.id === 'contacts')
+  const marketingContactsVisible = contactsVisible && tenantFeatures.marketing === true &&
+    roleMatches(hrAccessRole(session.user), ['ADMIN', 'MARKETING'])
+  const canOpen = (view: View) => {
+    if (view === 'leads' || view === 'customers') return contactsVisible
+    if (view === 'marketing-subscribers' || view === 'marketing-lead-magnet') return marketingContactsVisible
+    return visibleNavItems.some(item => item.id === view)
+  }
+  const contactsViews = CONTACTS_VIEWS.filter(v => canOpen(v))
+  const isCurrentViewAllowed = canOpen(currentView)
   const activeView = isCurrentViewAllowed ? currentView : visibleNavItems[0]?.id ?? 'calendar'
+  // The sidebar item that owns the current screen (a Contacts tab lights up Contacts)
+  const navView: View = isContactsView(activeView) ? 'contacts' : activeView
+  const inContacts = (child: React.ReactNode) => (
+    <ContactsShell view={activeView as ContactsView} views={contactsViews} onView={setCurrentView}>{child}</ContactsShell>
+  )
 
 
   const renderView = () => {
@@ -1121,12 +1139,13 @@ export default function Home() {
       case 'yachts':       return <Yachts />
       case 'destinations': return <Destinations />
       case 'bookings':     return <Bookings deepLinkId={deepLink?.view === 'bookings' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
-      case 'customers':    return <Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
-      case 'leads':        return <Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
+      case 'contacts':     return inContacts(<AllContacts onOpenBooking={canOpen('bookings') ? id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') } : undefined} onOpenWhatsapp={canOpen('chat-inbox') ? id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenMetaChat={canOpen('chat-inbox') ? id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} />)
+      case 'customers':    return inContacts(<Customers deepLinkId={deepLink?.view === 'customers' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} />)
+      case 'leads':        return inContacts(<Leads deepLinkId={deepLink?.view === 'leads' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenWhatsapp={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />)
       case 'calendar':     return <CalendarView />
       case 'work-calendar': return <WorkCalendar />
       case 'chat-inbox':   return <UnifiedInbox key={chatNavKey} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} initialWhatsappId={whatsappDeepLinkId} initialInstagramId={instagramDeepLinkId} onDeepLinkHandled={() => { setWhatsappDeepLinkId(null); setInstagramDeepLinkId(null) }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} />
-      case 'sales-pipeline': return <SalesPipeline deepLinkId={deepLink?.view === 'sales-pipeline' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} />
+      case 'sales-pipeline': return <SalesPipeline deepLinkId={deepLink?.view === 'sales-pipeline' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenChat={id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenMetaChat={id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') }} onOpenEmail={id => { setEmailDeepLinkId(id); setCurrentView('chat-email') }} onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} onOpenGuest={id => { setDeepLink({ view: 'customers', id }); setCurrentView('customers') }} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} />
       case 'chat-email':   return <EmailInboxPage key={chatNavKey} initialConversationId={emailDeepLinkId ?? undefined} />
       case 'chat-whatsapp-distribution': return <WhatsappDistributionSettings />
       case 'chat-whatsapp-templates': return <WhatsappTemplateSettings />
@@ -1158,8 +1177,8 @@ export default function Home() {
       case 'marketing-automations': return <AutomationsPage />
       case 'marketing-workflows': return <WorkflowsPage />
       case 'marketing-audiences': return <AudiencesPage />
-      case 'marketing-subscribers': return <SubscribersPage />
-      case 'marketing-lead-magnet': return <LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />
+      case 'marketing-subscribers': return inContacts(<SubscribersPage onOpenBooking={canOpen('bookings') ? id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') } : undefined} onOpenWhatsapp={canOpen('chat-inbox') ? id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenMetaChat={canOpen('chat-inbox') ? id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} />)
+      case 'marketing-lead-magnet': return inContacts(<LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />)
       case 'marketing-lead-magnet-template': return <LeadMagnetTemplatePage />
       case 'marketing-subscriber-template': return <SubscriberTemplatePage />
       case 'marketing-content-studio': return <ContentStudioPage />
@@ -1302,7 +1321,7 @@ export default function Home() {
                   (item.id === 'finance-business-trip-reimbursements' && pendingBusinessTripReimbursements > 0) ||
                   (item.id === 'chat-email' && unreadEmailInbox > 0) ||
                   (item.id === 'chat-inbox' && (unreadWhatsapp + unreadInstagram) > 0) ||
-                  (item.id === 'leads' && newLeadsCount > 0)
+                  (item.id === 'contacts' && newLeadsCount > 0)
                 const dotCount =
                   item.id === 'payments' && isFinance ? pendingPayments + pendingRefunds :
                   item.id === 'bookings' && !isFinance ? invoiceReadyCount + pendingRefunds :
@@ -1323,16 +1342,16 @@ export default function Home() {
                   item.id === 'finance-business-trip-reimbursements' ? pendingBusinessTripReimbursements :
                   item.id === 'chat-email' ? unreadEmailInbox :
                   item.id === 'chat-inbox' ? unreadWhatsapp + unreadInstagram :
-                  item.id === 'leads' ? newLeadsCount :
+                  item.id === 'contacts' ? newLeadsCount :
                   0
-                const isItemActive = activeView === item.id
+                const isItemActive = navView === item.id
                 return (
                   <SidebarMenuItem key={item.id}>
                     <SidebarMenuButton
                       onClick={() => {
                         setCurrentView(item.id)
                         if (item.id === 'bookings') markInvoiceReadyAsRead()
-                        if (item.id === 'leads') markNewLeadsAsRead()
+                        if (item.id === 'contacts') markNewLeadsAsRead()
                       }}
                       isActive={isItemActive}
                       className={`relative !py-3.5 !px-3 rounded-lg transition-colors ${asChild ? 'pl-8 text-xs' : 'text-[13px]'} ${
@@ -1433,7 +1452,7 @@ export default function Home() {
               }
 
               if (isAdmin) {
-                const activeGroupKey = navigationItems.find(i => i.id === activeView)?.group
+                const activeGroupKey = navigationItems.find(i => i.id === navView)?.group
 
                 return (
                   <SidebarGroup className="!p-3 pt-4">
@@ -1474,7 +1493,7 @@ export default function Home() {
                   { key: 'marketing', label: 'Marketing', icon: Send },
                 ]
                 const mainItems = visibleNavItems.filter(i => i.group === 'main')
-                const activeNavItem = navigationItems.find(i => i.id === activeView)
+                const activeNavItem = navigationItems.find(i => i.id === navView)
                 const activeDivision = activeNavItem ? divisionOf(activeNavItem) : null
 
                 return (
@@ -1514,7 +1533,7 @@ export default function Home() {
                   g.key === 'purchasing' || g.key === 'finance' || g.key === 'hr'
                 )
                 const mainItems = visibleNavItems.filter(i => i.group === 'main')
-                const activeNavItem = navigationItems.find(i => i.id === activeView)
+                const activeNavItem = navigationItems.find(i => i.id === navView)
                 const activeDivision = activeNavItem ? divisionOf(activeNavItem) : null
 
                 return (

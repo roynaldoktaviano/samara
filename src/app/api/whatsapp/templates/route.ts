@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -11,12 +11,11 @@ function parseBrand(value: string | null): WhatsappBrand | null {
   return (WHATSAPP_BRANDS as readonly string[]).includes(value ?? '') ? (value as WhatsappBrand) : null
 }
 
-// GET ?brand=X — templates offered in the compose UIs (admin-registered + the built-in
-// hello_world sample). `?manage=1` (ADMIN) returns just the registered rows, with ids,
+// GET ?brand=X — templates offered in the compose UIs (the admin-registered ones). `?manage=1` (ADMIN) returns just the registered rows, with ids,
 // for the Chat > WhatsApp Templates settings screen.
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const brand = parseBrand(req.nextUrl.searchParams.get('brand'))
@@ -32,7 +31,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || role !== 'ADMIN') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()

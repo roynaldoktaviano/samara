@@ -48,8 +48,13 @@ const NEVER_ON: Partial<Record<Role, (moduleId: string) => boolean>> = {
 }
 
 /** DB override (if any) merged with the always-on set, else the hardcoded default. */
+// Menus merged into Contacts (Roy, 18 Dec 2026): an override row saved before then that ticks any
+// of them gets Contacts, so no role loses access. The ids stay in the row (views inside Contacts).
+export const CONTACTS_LEGACY_MODULES = ['leads', 'customers', 'marketing-subscribers', 'marketing-lead-magnet']
+
 export function effectiveModulesFromOverride(role: Role, overrideModules: string[] | null): string[] {
-  const modules = overrideModules ?? defaultModulesForRole(role)
+  const saved = overrideModules ?? defaultModulesForRole(role)
+  const modules = saved.some(m => CONTACTS_LEGACY_MODULES.includes(m)) ? [...saved, 'contacts'] : saved
   const forced = getForcedModules(role)
   const blocked = NEVER_ON[role]
   return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))

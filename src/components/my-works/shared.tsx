@@ -173,7 +173,7 @@ export function DealGuest({ todo, onOpenDeal, className = '' }: { todo: Todo; on
       {onOpenDeal && (
         // Own click/pointer events: on a Kanban card this must not open the task or start a drag.
         <button type="button" onClick={e => { e.stopPropagation(); onOpenDeal(dealId) }} onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
-          title="Open this deal on the Sales Pipeline" aria-label={`Open deal of ${name}`}
+          title="Open this deal in Deals" aria-label={`Open deal of ${name}`}
           className="shrink-0 inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted">
           Open deal<ArrowUpRight className="h-3 w-3" />
         </button>

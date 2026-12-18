@@ -1,7 +1,7 @@
 'use client'
 
 import { ChatText, plainChatText } from '@/components/chat/ChatText'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -185,7 +185,7 @@ export default function WhatsAppThread({ conversationId, onConversationUpdate, s
   onOpenChat?: (conversationId: string) => void
 }) {
   const { data: session } = useSession()
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   const isAdmin = role === 'ADMIN'
   const [assigning, setAssigning] = useState(false)
   const [categorizing, setCategorizing] = useState(false)

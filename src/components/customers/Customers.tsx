@@ -1,6 +1,7 @@
 'use client'
 
-import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
+import { useDetailHistory } from '@/components/marketing/shared/DetailPage'
+import ContactProfile from '@/components/contacts/ContactProfile'
 import { useState, useEffect, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -16,13 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Users, Plus, Edit, Search, Mail, Phone, Ship, ChevronRight, ChevronLeft, Trash2, X, CreditCard, Calendar, RotateCw, Download, Target } from 'lucide-react'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
 import FreshsalesImportModal from '@/components/shared/FreshsalesImportModal'
-import { isHttpUrl } from '@/lib/url-safety'
-import { DealAttributionList } from '@/components/shared/DealAttributionList'
-import { WebsiteJourney } from '@/components/shared/WebsiteJourney'
-import { AdConsentBadge } from '@/components/shared/AdConsentBadge'
-import { InquiryAttributionDialog, WaMatchBadge, hasAttribution, hasWaBadge, type AttributionInquiry } from '@/components/shared/InquiryAttributionDialog'
 import { formatDate, formatDateRange, formatMoney } from '@/lib/format'
-import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 interface Guest {
@@ -50,83 +45,17 @@ interface Guest {
   owner?: { id: string; name: string } | null
 }
 
-interface TripEntry {
-  id: string
-  bookingCode: string
-  tripType: string
-  startDate: string
-  endDate: string
-  destination: string
-  status: string
-  totalPrice: number
-  yachtName: string
-  tripTitle: string
-  isLead: boolean
-  cabin: string
-  isWaitingList?: boolean
-  wlStatus?: string
-  // "PC/Samara II/Private Charter 3D2N Komodo/Christopher Boykin" — same name as on the Sales Pipeline.
-  dealName?: string | null
-  currency?: string
-  bookerName?: string
-  pipelineLead?: { id: string; stage: LeadStage; ownerName: string | null } | null
-}
-
-interface GuestDetail extends Guest {
-  tripHistory: TripEntry[]
-  // Sales Pipeline deals for this guest (booking-linked + same email/phone), newest first.
-  pipelineLeads?: { id: string; dealName: string; stage: LeadStage; ownerName: string | null; createdAt: string }[]
-}
-
-interface Inquiry extends AttributionInquiry {
-  id: string
-  source: string
-  checkInDate?: string | null
-  checkOutDate?: string | null
-  guestCount?: number | null
-  tripType?: string | null
-  message?: string | null
-  website?: string | null
-  url?: string | null
-  // First touch — visitor's very first-ever session (Freshsales "Original" touch)
-  utmSource?: string | null
-  utmMedium?: string | null
-  utmCampaign?: string | null
-  utmTerm?: string | null
-  utmContent?: string | null
-  gclid?: string | null
-  gbraid?: string | null
-  wbraid?: string | null
-  fbclid?: string | null
-  // Last touch — this specific inquiry's own traffic source (Freshsales "Created from" touch)
-  lastSource?: string | null
-  lastMedium?: string | null
-  lastCampaign?: string | null
-  lastTerm?: string | null
-  lastContent?: string | null
-  lastGclid?: string | null
-  lastGbraid?: string | null
-  lastWbraid?: string | null
-  lastFbclid?: string | null
-  adConsent?: string | null
-  consentRegion?: string | null
-  createdAt: string
-}
-
-interface PageView {
-  id: string
-  url: string
-  referrer?: string | null
-  title?: string | null
-  occurredAt: string
-}
-
 /* ─── Main Component ─────────────────────────────────────────────────────── */
-export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }: {
-  // Opens this guest's detail straight away (Sales Pipeline / Leads "Guest profile" link).
+export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet }: {
+  // Opens this guest's Contact profile straight away (Sales Pipeline / Leads "Guest profile" link).
   deepLinkId?: string | null
   onDeepLinkHandled?: () => void
   onOpenBooking?: (bookingId: string) => void
+  // Contact profile hand-offs (chats / lead magnet), same as on Leads
+  onOpenWhatsapp?: (conversationId: string) => void
+  onOpenMetaChat?: (conversationId: string) => void
+  onOpenEmail?: (conversationId: string) => void
+  onOpenLeadMagnet?: (sendId: string) => void
 } = {}) {
   const { data: session } = useSession()
   const isAdmin = (session?.user as { role?: string })?.role === 'ADMIN'
@@ -142,12 +71,9 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
   const [sheetOpen, setSheetOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [sheetGuestId, setSheetGuestId] = useState<string | null>(null)
-  const [detailOpen, setDetailOpen] = useState(false)
-  const [detail, setDetail] = useState<GuestDetail | null>(null)
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [inquiries, setInquiries] = useState<Inquiry[] | null>(null)
-  const [attributionInquiry, setAttributionInquiry] = useState<Inquiry | null>(null)
-  const [pageViews, setPageViews] = useState<PageView[] | null>(null)
+  // Contact profile (src/components/contacts/ContactProfile.tsx) of this guest, shown instead of the list.
+  // In browser history, so the phone / browser Back button returns to the list.
+  const [profileGuestId, setProfileGuestId, closeProfile] = useDetailHistory('contactGuest')
 
   // single delete
   const [deleteTarget, setDeleteTarget] = useState<Guest | null>(null)
@@ -185,29 +111,13 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
   // clear selection when list changes
   useEffect(() => { setSelectedIds(new Set()) }, [guests])
 
-  const openDetail = async (g: Guest) => {
-    setDetailOpen(true)
-    setDetailLoading(true)
-    setInquiries(null)
-    fetch(`/api/customers/${g.id}/inquiries`).then(r => r.ok ? r.json() : []).then(setInquiries).catch(() => setInquiries([]))
-    setPageViews(null)
-    fetch(`/api/customers/${g.id}/page-views`).then(r => r.ok ? r.json() : []).then(setPageViews).catch(() => setPageViews([]))
-    try {
-      const res = await fetch(`/api/customers/${g.id}`)
-      if (res.ok) setDetail(await res.json())
-    } finally {
-      setDetailLoading(false)
-    }
-  }
-
-  const closeDetail = () => { setDetailOpen(false); setDetail(null); setInquiries(null); setPageViews(null) }
+  const openDetail = (g: Guest) => setProfileGuestId(g.id)
 
   useEffect(() => {
     if (!deepLinkId) return
-    openDetail({ id: deepLinkId } as Guest)
+    setProfileGuestId(deepLinkId)
     onDeepLinkHandled?.()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deepLinkId])
+  }, [deepLinkId, onDeepLinkHandled, setProfileGuestId])
 
   const openEdit = (g: Guest, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -291,7 +201,7 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
 
   return (
     <div className="space-y-6">
-      {!detailOpen && <>
+      {!profileGuestId && <>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -547,260 +457,20 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking }:
 
       <FreshsalesImportModal open={importOpen} onOpenChange={setImportOpen} onImported={() => fetchGuests()} />
 
-      {/* ── Detail + Trip History (full page) ────────────────────────────── */}
-      {detailOpen && (
-        <>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" size="icon" onClick={closeDetail} aria-label="Back to guest list" className="shrink-0">
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            {detailLoading || !detail ? (
-              <div className="space-y-1.5">
-                <Skeleton className="h-6 w-48" />
-                <Skeleton className="h-4 w-32" />
-              </div>
-            ) : (
-              <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-xl font-bold tracking-tight">{detail.name}</h3>
-                  <p className="text-sm text-muted-foreground mt-0.5">
-                    {detail.gender && <span>{detail.gender} · </span>}
-                    {detail.totalBookings} trip(s)
-                  </p>
-                </div>
-                <Button size="sm" variant="outline" onClick={e => openEdit(detail, e)}>
-                  <Edit className="h-3.5 w-3.5" /> Edit
-                </Button>
-              </div>
-            )}
-          </div>
-
-          <Card>
-            <CardContent className="pt-6">
-              {detailLoading || !detail ? (
-                <div className="space-y-4 py-2">
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-                    {[...Array(6)].map((_, i) => (
-                      <div key={i} className="space-y-1">
-                        <Skeleton className="h-3 w-16" />
-                        <Skeleton className="h-4 w-36" />
-                      </div>
-                    ))}
-                  </div>
-                  <Skeleton className="h-px w-full" />
-                  <div className="space-y-2">
-                    <Skeleton className="h-4 w-32" />
-                    {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-14 w-full rounded-lg" />)}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {/* Info grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                    {[
-                      ['Email', detail.email],
-                      ['Phone', detail.phone],
-                      ['Passport / ID', detail.passport],
-                      ['Date of Birth', detail.dateOfBirth ? formatDate(detail.dateOfBirth) : ''],
-                      ['Nationality', detail.nationality],
-                      ['Sales Owner', detail.owner?.name ?? 'Unassigned'],
-                      ['Address', detail.address],
-                      ['Dietary Requirements', detail.dietaryRequirements],
-                      ['Allergies', detail.allergies],
-                      ['Equipment Sizes', detail.equipmentSizes],
-                      ['Operational Notes', detail.operationalNotes],
-                    ].filter(([, v]) => v).map(([label, value]) => (
-                      <div key={label}>
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">{label}</p>
-                        <p className="font-medium mt-0.5 break-words">{value}</p>
-                      </div>
-                    ))}
-                  </div>
-
-                  <Separator />
-
-                  {/* Sales Pipeline deals */}
-                  {!!detail.pipelineLeads?.length && (
-                    <>
-                      <div>
-                        <p className="text-sm font-semibold mb-3 flex items-center gap-2">
-                          <Target className="h-4 w-4 text-muted-foreground" />
-                          Sales Pipeline ({detail.pipelineLeads.length})
-                        </p>
-                        <div className="space-y-2">
-                          {detail.pipelineLeads.map(l => (
-                            <div key={l.id} className="rounded-lg border p-3 text-sm flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="font-medium text-primary break-words">{l.dealName}</p>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                  {formatDate(l.createdAt)}{l.ownerName ? ` · ${l.ownerName}` : ''}
-                                </p>
-                              </div>
-                              <span className={`shrink-0 text-[10px] rounded px-1.5 py-0.5 font-medium ${LEAD_STAGE_COLOR[l.stage]}`}>{LEAD_STAGE_LABEL[l.stage]}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                      <Separator />
-                    </>
-                  )}
-
-                  {/* Trip History */}
-                  <div>
-                    <p className="text-sm font-semibold mb-3 flex items-center gap-2">
-                      <Ship className="h-4 w-4 text-muted-foreground" />
-                      Trip History ({detail.tripHistory.filter(t => !t.isWaitingList).length})
-                      {detail.tripHistory.some(t => t.isWaitingList) && (
-                        <span className="text-[10px] font-medium bg-warning/15 text-warning border border-warning/30 rounded px-1.5 py-0.5">
-                          +{detail.tripHistory.filter(t => t.isWaitingList).length} waiting list
-                        </span>
-                      )}
-                    </p>
-                    {detail.tripHistory.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No trips yet.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {detail.tripHistory.map(t => (
-                          <div key={t.id} className={`rounded-lg border p-3 text-sm ${t.isWaitingList ? 'border-warning/30 bg-warning/5' : ''}`}>
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  {onOpenBooking && !t.isWaitingList ? (
-                                    <button type="button" onClick={() => onOpenBooking(t.id)} title="Open booking"
-                                      className="font-semibold font-mono text-xs bg-muted px-1.5 py-0.5 rounded hover:bg-primary/15 hover:text-primary transition-colors">{t.bookingCode}</button>
-                                  ) : (
-                                    <span className="font-semibold font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{t.bookingCode}</span>
-                                  )}
-                                  {t.pipelineLead && (
-                                    <span title={`Sales Pipeline${t.pipelineLead.ownerName ? ` · owner ${t.pipelineLead.ownerName}` : ''}`}
-                                      className={`text-[10px] rounded px-1.5 py-0.5 font-medium ${LEAD_STAGE_COLOR[t.pipelineLead.stage]}`}>
-                                      {LEAD_STAGE_LABEL[t.pipelineLead.stage]}{t.pipelineLead.ownerName ? ` · ${t.pipelineLead.ownerName}` : ''}
-                                    </span>
-                                  )}
-                                  {t.isWaitingList && (
-                                    <span className="text-[10px] bg-warning/15 text-warning border border-warning/30 rounded px-1.5 py-0.5 font-medium">Waiting List</span>
-                                  )}
-                                  {!t.isWaitingList && t.isLead && <span className="text-[10px] bg-primary/20 text-primary-strong rounded px-1.5 py-0.5 font-medium">Lead</span>}
-                                  {t.cabin && <span className="text-[10px] text-muted-foreground">{t.cabin}</span>}
-                                </div>
-                                <p className="font-medium mt-1 break-words">{t.dealName || t.tripTitle || t.destination || '—'}</p>
-                                {!t.dealName && t.yachtName && <p className="text-xs text-muted-foreground">{t.yachtName}</p>}
-                                {t.dealName && t.bookerName && t.bookerName !== detail.name && (
-                                  <p className="text-xs text-muted-foreground">Booked by {t.bookerName}</p>
-                                )}
-                                <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
-                                  <Calendar className="h-3 w-3" />
-                                  {formatDateRange(t.startDate, t.endDate)}
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                {t.isWaitingList ? (
-                                  <StatusBadge size="sm" tone={t.wlStatus === 'waiting' ? 'warning' : t.wlStatus === 'promoted' ? 'success' : 'neutral'}>
-                                    {t.wlStatus === 'waiting' ? 'Waiting' : t.wlStatus === 'promoted' ? 'Promoted' : 'Cancelled'}
-                                  </StatusBadge>
-                                ) : (
-                                  <BookingStatusBadge status={t.status} size="sm" />
-                                )}
-                                {!t.isWaitingList && (
-                                  <p className="text-xs text-muted-foreground mt-1.5">{formatMoney(t.totalPrice, { currency: t.currency || 'USD' })}</p>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <Separator />
-
-                  {/* Freshsales deals + history of this guest's contact (renders nothing when not linked) */}
-                  <FreshsalesHistory customerId={detail.id} />
-
-                  <Separator />
-
-                  {/* Inquiry History */}
-                  <div>
-                    <p className="text-sm font-semibold mb-3">Inquiry History</p>
-                    {inquiries === null ? (
-                      <p className="text-sm text-muted-foreground">Loading…</p>
-                    ) : inquiries.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No form submissions yet</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {inquiries.map(inq => (
-                          <div key={inq.id} className="rounded-lg border px-3 py-2 space-y-1 text-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium">{inq.source}</span>
-                              <span className="text-[11px] text-muted-foreground">{formatDate(inq.createdAt, 'datetime')}</span>
-                            </div>
-                            {(inq.checkInDate || inq.checkOutDate) && (
-                              <p className="text-xs text-muted-foreground">
-                                {inq.checkInDate ? formatDate(inq.checkInDate) : '—'}
-                                {' → '}
-                                {inq.checkOutDate ? formatDate(inq.checkOutDate) : '—'}
-                                {inq.guestCount ? ` · ${inq.guestCount} guest${inq.guestCount > 1 ? 's' : ''}` : ''}
-                                {inq.tripType ? ` · ${inq.tripType}` : ''}
-                              </p>
-                            )}
-                            {inq.message && <p className="text-xs whitespace-pre-wrap">{inq.message}</p>}
-                            {inq.website && (
-                              <p className="text-xs text-muted-foreground">
-                                {isHttpUrl(inq.url) ? <a href={inq.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">{inq.website}</a> : inq.website}
-                              </p>
-                            )}
-                            {(inq.adConsent || hasWaBadge(inq)) && (
-                            <div className="flex flex-wrap gap-1">
-                              <WaMatchBadge inquiry={inq} />
-                              <AdConsentBadge consent={inq.adConsent} region={inq.consentRegion} />
-                            </div>
-                          )}
-                            {hasAttribution(inq) && (
-                              <button
-                                type="button"
-                                onClick={() => setAttributionInquiry(inq)}
-                                className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground pt-0.5 transition-colors"
-                              >
-                                <Target className="h-3 w-3" /> View attribution
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <Separator />
-
-                  {/* Attribution: first touch + last paid ad click */}
-                  <div>
-                    <p className="text-sm font-semibold mb-3">Ad attribution per deal</p>
-                    <DealAttributionList customerId={detail.id} />
-                  </div>
-
-                  <Separator />
-
-                  {/* Website Journey */}
-                  <div>
-                    <p className="text-sm font-semibold mb-3">Website Journey</p>
-                    <WebsiteJourney pageViews={pageViews} />
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </>
+      {/* ── Contact profile: guest + lead(s) + marketing in one page ─────────── */}
+      {profileGuestId && (
+        <ContactProfile
+          customerId={profileGuestId}
+          backLabel="Guests"
+          onBack={closeProfile}
+          onChanged={() => fetchGuests(page)}
+          onOpenWhatsapp={onOpenWhatsapp}
+          onOpenMetaChat={onOpenMetaChat}
+          onOpenEmail={onOpenEmail}
+          onOpenLeadMagnet={onOpenLeadMagnet}
+          onOpenBooking={onOpenBooking}
+        />
       )}
-
-      {/* ── Attribution detail modal ──────────────────────────────────────── */}
-      <InquiryAttributionDialog
-        inquiry={attributionInquiry}
-        onClose={() => setAttributionInquiry(null)}
-        onUpdated={u => {
-          setAttributionInquiry(prev => (prev ? { ...prev, ...u } : prev))
-          setInquiries(prev => prev?.map(i => (i.id === u.id ? { ...i, ...u } : i)) ?? prev)
-        }}
-      />
 
       {/* ── Single Delete Confirmation ────────────────────────────────────── */}
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) { setDeleteTarget(null); setDeleteError('') } }}>

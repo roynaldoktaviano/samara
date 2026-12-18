@@ -9,6 +9,7 @@ import { leadDealName } from '@/lib/deal-name'
 import { chatRole } from '@/lib/role-utils'
 import { primaryDealOfLead, updateDealFields } from '@/lib/deal-stage'
 import { isDealBookingType, isDealEnquiryChannel } from '@/lib/deal-classify'
+import { resolveLeadCustomerId } from '@/lib/customer-lead-link'
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -31,15 +32,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     })
     if (!lead) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    // The Guest this lead became — via its booking, else the guest profile with the same email.
-    // Exact E.164 only — no partial-number search (src/lib/contact-identity.ts).
-    const guestMatch = [
-      ...(lead.email?.trim() ? [{ email: { equals: lead.email.trim(), mode: 'insensitive' as const } }] : []),
-      ...(lead.phoneE164 ? [{ phoneE164: lead.phoneE164 }] : []),
-    ]
-    const guestId = lead.booking?.customer.id ?? (guestMatch.length
-      ? (await db.customer.findFirst({ where: { deletedAt: null, OR: guestMatch }, orderBy: { createdAt: 'desc' }, select: { id: true } }))?.id ?? null
-      : null)
+    // The Guest this lead is (Lead.customerId — booking, deal, exact email / E.164 phone, or set by hand).
+    const guestId = await resolveLeadCustomerId(db, lead)
     // Pipeline deals of this person (src/lib/deal-maker.ts). Lead.stage / tripType / tripAmount are
     // the primary deal's (DB mirror); `?deal=<id>` (board card) returns that deal's values instead.
     const deals = await db.deal.findMany({
@@ -191,10 +185,17 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return cur?.adConsent === next ? {} : { adConsent: next, adConsentAt: next ? new Date() : null, adConsentById: next ? session.user.id : null }
     })()
 
+    // New email / phone → an automatic guest link made from the old ones is matched again on the
+    // next profile open (src/lib/customer-lead-link.ts). Hand-made links stay.
+    const before = await db.lead.findUnique({ where: { id }, select: { email: true, phone: true, customerLinkSource: true } })
+    const contactChanged = !!before && ((email ?? null) !== before.email || (phone ?? null) !== before.phone)
+    const relinkPatch = contactChanged && before?.customerLinkSource !== 'MANUAL' ? { customerId: null, customerLinkSource: null } : {}
+
     const lead = await db.lead.update({
       where: { id },
       data: {
         ...consentPatch,
+        ...relinkPatch,
         name, firstName, lastName, nationality, email, phone, notes,
         // Channel picked by hand wins over the automatic one (src/lib/lead-entry-source.ts);
         // clearing it lets the next classification run fill entrySource again.

@@ -62,7 +62,7 @@ export default function BookingDealPicker({ agentId, customerIds, tripType, star
 
   return (
     <div className="rounded-xl border p-3 space-y-2">
-      <p className="flex items-center gap-1.5 font-semibold text-sm"><BriefcaseBusiness className="h-4 w-4" /> Sales Pipeline deal</p>
+      <p className="flex items-center gap-1.5 font-semibold text-sm"><BriefcaseBusiness className="h-4 w-4" /> Deal</p>
       <p className="text-xs text-muted-foreground">Open enquiries from this agent / guest. The picked deal moves with this booking (Booking Confirmation → Invoice → Won).</p>
       <Select value={value} onValueChange={v => { touched.current = true; onChange(v) }}>
         <SelectTrigger className="w-full"><SelectValue placeholder="Pick the deal" /></SelectTrigger>

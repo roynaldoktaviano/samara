@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { chatRole } from '@/lib/role-utils'
+import { chatInboxRole } from '@/lib/role-utils'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
@@ -8,6 +8,7 @@ import { sendMetaDm, effectiveLastInboundAt, META_DM_REPLY_WINDOW_MS, META_DM_WI
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 import { recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { COMMENT_CHAT_NOTICE_PREFIX, commentIdsFromNotice } from '@/lib/meta-comment-chat'
 
 // Admin composes a reply from the Chat UI. The message is saved immediately
 // (so the thread always reflects what was sent), then sent through Meta's Send
@@ -15,7 +16,7 @@ import { emitTenantEvent } from '@/lib/realtime-bus'
 // FAILED with Meta's reason in errorMessage.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
-  const role = chatRole((session?.user as { role?: string })?.role)
+  const role = chatInboxRole((session?.user as { role?: string })?.role)
   if (!session?.user?.id || !['ADMIN', 'SALES'].includes(role)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   // Independent writes — run together, every round-trip here is time the rep waits on "Send".
-  const [message] = await Promise.all([db.instagramMessage.create({
+  const [message, , commentNotice] = await Promise.all([db.instagramMessage.create({
     data: {
       conversationId: id,
       direction: 'OUT',
@@ -66,10 +67,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }), db.instagramConversation.update({
     where: { id },
     data: { lastMessageAt: new Date(), lastMessagePreview: text ?? (mediaUrl ? '📎 Attachment' : '') },
-  })])
+  }),
+  // Chat Facebook opened from a post comment → its comment id, for a Private Reply if Meta
+  // refuses the normal send (src/lib/meta-comment-chat.ts).
+  conversation.platform === 'MESSENGER'
+    ? db.instagramMessage.findFirst({
+      where: { conversationId: id, direction: 'IN', body: { startsWith: COMMENT_CHAT_NOTICE_PREFIX } },
+      orderBy: { createdAt: 'desc' }, select: { body: true },
+    })
+    : null,
+  ])
   const tenantId = (session.user as { tenantId?: string }).tenantId
   const result = tenantId
-    ? await sendMetaDm(tenantId, { ...conversation, lastInboundAt }, { text, mediaUrl, mediaType, replyToMid })
+    ? await sendMetaDm(tenantId, { ...conversation, lastInboundAt }, { text, mediaUrl, mediaType, replyToMid }, commentIdsFromNotice(commentNotice?.body))
     : { ok: false, error: 'No tenant on session' }
 
   // The webhook echo may have already filled in providerMessageId — setting it again is a no-op.

@@ -200,7 +200,7 @@ function tripSummary(l: PipelineLead): string {
  * through PATCH /api/leads/[id]/stage, so the Leads module's transition rules and
  * Qualified field requirements apply here too.
  */
-export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest, deepLinkId, onDeepLinkHandled }: {
+export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail, onOpenBooking, onOpenGuest, onOpenLead, deepLinkId, onDeepLinkHandled }: {
   onOpenChat: (conversationId: string) => void
   /** A deal to open on arrival (My Works "Open deal") — fetched by id when it isn't on the board. */
   deepLinkId?: string | null
@@ -209,6 +209,8 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
   onOpenEmail?: (conversationId: string) => void
   onOpenBooking?: (bookingId: string) => void
   onOpenGuest?: (guestId: string) => void
+  /** The lead's full Contact profile (Leads page) */
+  onOpenLead?: (leadId: string) => void
 }) {
   const { data: session } = useSession()
   const role = (session?.user as { role?: string })?.role ?? ''
@@ -336,7 +338,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
       .then(d => {
         if (!alive) return
         if (d?.card) { setExtraCard(d.card); setSelectedId(d.card.id) }
-        else toast.error('This deal is not available to you on the Sales Pipeline')
+        else toast.error('This deal is not available to you on Deals')
         deepLinkDone.current?.()
       })
       .catch(() => {})
@@ -630,7 +632,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
     <div className="space-y-4">
       <div className="space-y-3">
         <div className="min-w-0">
-          <h2 className="text-2xl font-bold tracking-tight">Sales Pipeline</h2>
+          <h2 className="text-2xl font-bold tracking-tight">Deals</h2>
           <p className="max-sm:hidden text-sm text-muted-foreground max-w-4xl">One card per deal from website, WhatsApp, Instagram, email and manual entry. Cards move on their own as you chat, book and invoice — drag to move by hand. Won and Lost deals are read-only.</p>
         </div>
         {/* Toolbar — one wrapping row on desktop; phones get search + a Filters button that folds the rest */}
@@ -1349,7 +1351,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
         </DialogContent>
       </Dialog>
 
-      <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)}
+      <LeadDetailDialog leadId={infoLead?.leadId ?? null} dealId={infoLead?.dealId} onClose={() => setInfoLead(null)} onOpenProfile={onOpenLead}
         onOpenConversation={t => {
           // Replying happens in the inbox — leave the board for that conversation
           if (t.type === 'whatsapp') onOpenChat(t.id)

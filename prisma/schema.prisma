@@ -410,6 +410,8 @@ model Customer {
   inquiries              Inquiry[]
   deals                  Deal[]
   pageViews              PageView[]
+  // Leads that are this guest (Lead.customerId, src/lib/customer-lead-link.ts)
+  leads                  Lead[]                  @relation("LeadCustomer")
   contactAttribution     ContactAttribution?
   freshsalesContacts     FreshsalesContact[]
   freshchatConversations FreshchatConversation[]
@@ -527,6 +529,12 @@ model Lead {
   // Booking this lead turned into — Booking Confirmation → Invoice → Won follow its payments.
   bookingId          String?
   booking            Booking?        @relation("LeadBooking", fields: [bookingId], references: [id], onDelete: SetNull)
+  // The Guest (Customer) this lead is — one person, one Contact profile (src/lib/customer-lead-link.ts).
+  // AUTO = matched by booking / deal / exact email / E.164 phone (relinked if a booking says otherwise);
+  // MANUAL = set or cleared by hand, never touched by auto-linking (customerId null + MANUAL = "not a guest").
+  customerId         String?
+  customer           Customer?       @relation("LeadCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  customerLinkSource String?
 
   // Sales rep who owns this lead. For WhatsApp-sourced leads it's kept in sync with the
   // linked chat's assignedToId (chat owner = lead owner, see src/lib/whatsapp-lead.ts).
@@ -581,6 +589,7 @@ model Lead {
   @@index([stage])
   @@index([ownerId])
   @@index([bookingId])
+  @@index([customerId])
   @@index([freshsalesDealId])
   @@index([entrySource])
   @@index([subscriberId])
