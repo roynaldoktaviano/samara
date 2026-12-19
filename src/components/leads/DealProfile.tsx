@@ -208,7 +208,7 @@ export default function DealProfile({
     <>
       {/* Closed deal = history: say so up top and point to the guest's live deal, or start a new one */}
       {closed && (
-        <Card className={cn('py-0 gap-0 px-6 py-4 space-y-3', deal.stage === 'CLOSED_WON' ? 'bg-success/5' : 'bg-muted/50')}>
+        <Card className={cn('py-0 gap-0 px-4 sm:px-6 py-4 space-y-3', deal.stage === 'CLOSED_WON' ? 'bg-success/5' : 'bg-muted/50')}>
           <p className="text-xs flex items-start gap-1.5">
             <Lock className="h-3.5 w-3.5 mt-px shrink-0 text-muted-foreground" />
             <span>
@@ -287,37 +287,11 @@ export default function DealProfile({
             [Instagram, 'Instagram', lead?.instagram ? `@${lead.instagram}` : null],
           ]} />
         </RecordSection>
-
-        <RecordSection title="Trip" icon={Ship} tone="gold">
-          <DetailList empty="Not shared yet" rows={[
-            [Ship, 'Interest', deal.booking?.yacht?.name ?? deal.productInterest, true],
-            [CalendarDays, 'Trip Dates', tripDates, true],
-            [MapPin, 'Destination', deal.booking?.destinationRef?.name ?? deal.destination?.name],
-            [Users, 'Guests', deal.booking?.guestCount ?? deal.guestCount],
-            [Wallet, 'Budget', deal.budgetMin || deal.budgetMax ? `${deal.budgetCurrency ?? ''} ${deal.budgetMin ?? '?'} - ${deal.budgetMax ?? '?'}`.trim() : null],
-            [Star, 'Lead Quality', deal.leadQuality],
-          ]} />
-        </RecordSection>
-
-        <RecordSection title="Activity" icon={Clock} tone="mist">
-          <DetailList rows={[
-            [Clock, 'Customer wrote', deal.lastInboundAt ? relTime(deal.lastInboundAt) : null],
-            [Clock, 'We wrote', deal.lastOutboundAt ? relTime(deal.lastOutboundAt) : null],
-            [Clock, 'Received', formatDate(deal.createdAt)],
-            [Clock, 'Order ID', deal.orderId ? <span className="font-mono text-xs" title={deal.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>{deal.orderId}</span> : null],
-          ]} />
-        </RecordSection>
-
-        {lead?.notes && (
-          <RecordSection title="Notes" icon={Pencil} tone="muted" className="text-sm">
-            <p className="leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{lead.notes}</p>
-          </RecordSection>
-        )}
       </RecordCard>
 
       {/* ── Pipeline: stage, trip type, owner ── */}
       <RecordCard>
-        <div className="px-6 py-5 space-y-3">
+        <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-3">
           <RecordHeading icon={Target} tone="gold" action={<Badge className={`${LEAD_STAGE_COLOR[deal.stage]} border-transparent`}>{LEAD_STAGE_LABEL[deal.stage]}</Badge>}>
             Pipeline Stage
           </RecordHeading>
@@ -403,9 +377,44 @@ export default function DealProfile({
         </RecordSection>
       </RecordCard>
 
+    </>
+  )
+
+  // Folded behind "More details" on a phone (src/components/shared/RecordPage.tsx); stage, trip type
+  // and owner stay in view above — the controls sales use on the go.
+  const asideMore = (
+    <>
+      <RecordCard className="[&>*:first-child]:border-t-0">
+        <RecordSection title="Trip" icon={Ship} tone="gold">
+          <DetailList empty="Not shared yet" rows={[
+            [Ship, 'Interest', deal.booking?.yacht?.name ?? deal.productInterest, true],
+            [CalendarDays, 'Trip Dates', tripDates, true],
+            [MapPin, 'Destination', deal.booking?.destinationRef?.name ?? deal.destination?.name],
+            [Users, 'Guests', deal.booking?.guestCount ?? deal.guestCount],
+            [Wallet, 'Budget', deal.budgetMin || deal.budgetMax ? `${deal.budgetCurrency ?? ''} ${deal.budgetMin ?? '?'} - ${deal.budgetMax ?? '?'}`.trim() : null],
+            [Star, 'Lead Quality', deal.leadQuality],
+          ]} />
+        </RecordSection>
+
+        <RecordSection title="Activity" icon={Clock} tone="mist">
+          <DetailList rows={[
+            [Clock, 'Customer wrote', deal.lastInboundAt ? relTime(deal.lastInboundAt) : null],
+            [Clock, 'We wrote', deal.lastOutboundAt ? relTime(deal.lastOutboundAt) : null],
+            [Clock, 'Received', formatDate(deal.createdAt)],
+            [Clock, 'Order ID', deal.orderId ? <span className="font-mono text-xs" title={deal.freshsalesDealId ? 'Freshsales deal ID (Order ID in Google / Meta uploads)' : 'Order ID in Google / Meta uploads'}>{deal.orderId}</span> : null],
+          ]} />
+        </RecordSection>
+
+        {lead?.notes && (
+          <RecordSection title="Notes" icon={Pencil} tone="muted" className="text-sm">
+            <p className="leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{lead.notes}</p>
+          </RecordSection>
+        )}
+      </RecordCard>
+
       {/* ── Linked records: the contact, guest, booking and the person's other deals ── */}
       <RecordCard>
-        <div className="px-6 py-5 space-y-5 text-sm">
+        <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-5 text-sm">
           <RecordHeading icon={Link2} tone="teal">Linked records</RecordHeading>
 
           {/* Contact: the person is one record (lead + guest profile, src/components/contacts) — one row.
@@ -534,10 +543,12 @@ export default function DealProfile({
           { value: 'journey', icon: Route, label: 'Website Journey', count: pageViews?.length, show: !!leadId },
         ]}
         aside={aside}
+        asideMore={asideMore}
+        asideMoreLabel="Trip, activity & linked records"
       >
         {/* Overview: highlights, tasks, channels, Freshsales */}
-        <TabsContent value="overview" className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <TabsContent value="overview" className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
             <Tile icon={Inbox} tone="info" label="Latest enquiry" onClick={leadId ? () => setTab('activity') : undefined}>
               {timeline === null ? <Skeleton className="h-4 w-24 mt-2" /> : !latest ? <p className="text-sm text-muted-foreground mt-2">None yet</p> : (
                 <>
@@ -575,7 +586,7 @@ export default function DealProfile({
             <DealTasksSection key={deal.id} dealId={deal.id} dealName={title} dealOwnerId={deal.owner?.id ?? null} onChanged={onChanged} />
           </Card>
 
-          <Card className="py-0 gap-0 px-6 py-5 space-y-3">
+          <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-3">
             <RecordHeading icon={MessageCircle} tone="success">Channels</RecordHeading>
             {deal._count.inquiries > 0 && (
               <button type="button" disabled={!leadId} onClick={() => setTab('activity')}
@@ -617,7 +628,7 @@ export default function DealProfile({
           </Card>
 
           {leadId && (
-            <div className="rounded-xl border bg-card px-6 py-5 empty:hidden">
+            <div className="rounded-xl border bg-card px-4 py-4 sm:px-6 sm:py-5 empty:hidden">
               <FreshsalesHistory leadId={leadId} />
             </div>
           )}
@@ -638,7 +649,7 @@ export default function DealProfile({
         )}
 
         <TabsContent value="bookings">
-          <Card className="py-0 gap-0 px-6 py-5">
+          <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5">
             <DealBookingHistory guestId={guestId} currentBookingId={deal.booking?.id} onOpenBooking={onOpenBooking} onOpenGuest={onOpenGuest} />
           </Card>
         </TabsContent>
@@ -646,7 +657,7 @@ export default function DealProfile({
         {/* History: deal timeline (enquiries that joined it, reopen notes — src/lib/deal-maker.ts),
             stage moves (parity C2; uploads use the first time) and owner changes */}
         <TabsContent value="history" className="space-y-5">
-          <Card className="py-0 gap-0 px-6 py-5 space-y-3">
+          <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-3">
             <RecordHeading icon={Inbox} tone="gold">Deal timeline</RecordHeading>
             {deal.notes.length > 0 ? (
               <ul className="space-y-1.5 text-xs">
@@ -659,7 +670,7 @@ export default function DealProfile({
               </ul>
             ) : <p className="text-xs text-muted-foreground">No timeline entries yet.</p>}
           </Card>
-          <Card className="py-0 gap-0 px-6 py-5 space-y-3">
+          <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-3">
             <RecordHeading icon={Target} tone="teal">Stage history</RecordHeading>
             {deal.stageChanges.length > 0 ? (
               <ul className="space-y-1 text-xs tabular-nums">
@@ -673,7 +684,7 @@ export default function DealProfile({
               </ul>
             ) : <p className="text-xs text-muted-foreground">No stage moves recorded yet.</p>}
           </Card>
-          <Card className="py-0 gap-0 px-6 py-5 space-y-3">
+          <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-3">
             <RecordHeading icon={UserRound} tone="mist">Owner history</RecordHeading>
             {deal.assignmentLogs.length > 0 ? (
               <ul className="space-y-1 text-xs">

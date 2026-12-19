@@ -85,7 +85,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // "Deal for another guest": an agent enquiring for a client — the deal is that guest's, not the agent's.
     const guestName = typeof body.trip?.guestName === 'string' ? body.trip.guestName.trim().slice(0, 200) || null : null
-    const r = await createDealFromLead(db, { leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id, guestName, agentBooking: body.trip?.agentBooking === true })
+    // A typed-in trip = "New deal" by hand → always a new deal, next to any open one (one person, many deals)
+    const r = await createDealFromLead(db, {
+      leadId: id, brand, channel, whatsappConversationId, actingUserId: session.user.id, guestName, agentBooking: body.trip?.agentBooking === true,
+      forceNew: !!body.trip, fallbackOwnerId: role === 'SALES' ? session.user.id : null,
+    })
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
 
     if (r.created) {
@@ -94,7 +98,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         userName: session.user.name ?? session.user.email ?? 'Unknown',
         userRole: role,
         action: 'CREATE', entity: 'Lead', entityId: id,
-        detail: `Create deal from chat (${lead.name}${guestName ? ` for guest ${guestName}` : ''})`,
+        detail: `${body.trip ? 'New deal by hand' : 'Create deal from chat'} (${lead.name}${guestName ? ` for guest ${guestName}` : ''})`,
       }, db).catch(() => {})
       emitTenantEvent(session.user.tenantId, 'chat')
     }

@@ -5,7 +5,7 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import {
   CalendarDays, ChevronDown, ChevronLeft, Clock, Edit, Globe, Inbox, Instagram, LayoutGrid, Link2, Loader2, Mail,
-  MapPin, MessageCircle, MessagesSquare, Phone, Route, Send, Ship, Star, Target, Unlink, UserRound, Users, Wallet,
+  MapPin, MessageCircle, MessagesSquare, Phone, Plus, Route, Send, Ship, Star, Target, Unlink, UserRound, Users, Wallet,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,7 @@ import LeadConversations, { type OpenConversation } from '@/components/leads/Lea
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
+import NewDealDialog from '@/components/leads/NewDealDialog'
 import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import EmailFollowUpDialog from '@/components/email-inbox/EmailFollowUpDialog'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
@@ -190,10 +191,16 @@ function ContactProfileView({
   const phone = lead?.phone || guest?.phone || null
   const owner = leadRow?.owner ?? person?.customer?.owner ?? null
 
-  const deals: ContactDeal[] = useMemo(
-    () => mergeById(Object.values(leadDetails).map(d => d.deals ?? [])).sort(byNewest(d => d.createdAt)),
-    [leadDetails],
-  )
+  // Every deal of the person: their leads' deals + the guest's own (a guest with no lead, or a deal
+  // made on the guest) — one contact, many deals.
+  const deals: ContactDeal[] = useMemo(() => {
+    const fromLeads = mergeById(Object.values(leadDetails).map(d => d.deals ?? []))
+    const known = new Set(fromLeads.map(d => d.id))
+    const fromGuest: ContactDeal[] = (guest?.pipelineLeads ?? [])
+      .filter(p => p.isDeal && !known.has(p.id))
+      .map(p => ({ id: p.id, name: p.dealName, stage: p.stage, createdAt: p.createdAt, owner: p.ownerName ? { id: '', name: p.ownerName } : null }))
+    return [...fromLeads, ...fromGuest].sort(byNewest(d => d.createdAt))
+  }, [leadDetails, guest])
   // Lead / guest page views + the visits behind their subscriber / lead-magnet forms
   const pageViews = useMemo(
     () => ownPageViews && (marketing ? mergeById([ownPageViews, marketing.pageViews]).sort(byNewest(v => v.occurredAt)) : ownPageViews),
@@ -288,6 +295,7 @@ function ContactProfileView({
   const [editLeadOpen, setEditLeadOpen] = useState(false)
   const [editGuestOpen, setEditGuestOpen] = useState(false)
   const [linkMode, setLinkMode] = useState<'guest' | 'lead' | null>(null)
+  const [newDealOpen, setNewDealOpen] = useState(false)
   const [unlinkOpen, setUnlinkOpen] = useState(false)
   const [unlinkBusy, setUnlinkBusy] = useState(false)
   const [attributionInquiry, setAttributionInquiry] = useState<ContactInquiry | null>(null)
@@ -429,7 +437,15 @@ function ContactProfileView({
                   [UserRound, 'Sales Owner', isAdmin && leadRow ? null : (owner ? (owner.name || 'Unnamed rep') : hasLead || hasGuest ? 'Unassigned' : null)],
                 ]} />
               </RecordSection>
-
+            </Card>
+          </>
+        )}
+        asideMoreLabel="Trip, guest profile, pipeline & links"
+        asideMore={person && (
+          <>
+            {/* Trip, record dates, guest profile, notes — a card of their own so a phone can fold them */}
+            {(lead || leadRow || guest) && (
+            <Card className="py-0 gap-0 overflow-hidden [&>*:first-child]:border-t-0">
               {lead && (
                 <RecordSection title="Trip interest" icon={Ship} tone="gold">
                   <DetailList empty="Not shared yet" rows={[
@@ -453,7 +469,7 @@ function ContactProfileView({
               )}
 
               {guest && (
-                <div className="border-t px-6 py-5">
+                <div className="border-t px-4 py-4 sm:px-6 sm:py-5">
                   <div className="mb-4"><RecordHeading icon={Star} tone="gold">Guest profile</RecordHeading></div>
                   <DetailList rows={[
                     [UserRound, 'Gender', guest.gender],
@@ -472,17 +488,18 @@ function ContactProfileView({
               )}
 
               {lead?.notes && (
-                <div className="border-t px-6 py-5 text-sm">
+                <div className="border-t px-4 py-4 sm:px-6 sm:py-5 text-sm">
                   <div className="mb-3"><RecordHeading icon={Edit} tone="muted">Notes</RecordHeading></div>
                   <p className="leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{lead.notes}</p>
                 </div>
               )}
             </Card>
+            )}
 
             {/* ── Pipeline stage + sales owner (the selected lead) ── */}
             {leadRow && (
               <Card className="py-0 gap-0">
-                <div className="px-6 py-5 space-y-3">
+                <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-3">
                   <RecordHeading icon={Target} tone="gold" action={<Badge className={`${LEAD_STAGE_COLOR[leadRow.stage]} border-transparent`}>{LEAD_STAGE_LABEL[leadRow.stage]}</Badge>}>
                     Pipeline Stage
                   </RecordHeading>
@@ -500,7 +517,7 @@ function ContactProfileView({
                   </p>
                 </div>
                 {isAdmin && (
-                  <div className="border-t px-6 py-5 space-y-3">
+                  <div className="border-t px-4 py-4 sm:px-6 sm:py-5 space-y-3">
                     <RecordHeading icon={UserRound} tone="mist">Sales Owner</RecordHeading>
                     <Select
                       value={leadRow.owner?.id ?? UNOWNED_OWNER}
@@ -532,7 +549,7 @@ function ContactProfileView({
 
             {/* ── Linked records: the lead(s), guest and subscriber this person is ── */}
             <Card className="py-0 gap-0">
-              <div className="px-6 py-5 space-y-4 text-sm">
+              <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-4 text-sm">
                 <RecordHeading icon={Link2} tone="teal">Linked records</RecordHeading>
 
                 <div className="space-y-2">
@@ -606,8 +623,8 @@ function ContactProfileView({
         {person && (
           <>
             {/* Overview: highlights, deals, recent trips, Freshsales history */}
-            <TabsContent value="overview" className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <TabsContent value="overview" className="space-y-4 sm:space-y-5">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
                 {(() => {
                   const latest = timeline?.[0]
                   const at = latest ? (latest.chat?.createdAt ?? latest.inq?.createdAt) : null
@@ -676,7 +693,7 @@ function ContactProfileView({
               </div>
 
               {/* Submissions right on the Overview — one page shows the whole contact (form, deal, guest) */}
-              <Card className="py-0 gap-0 px-6 py-5 space-y-4">
+              <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <RecordHeading icon={Inbox} tone="info">Submissions</RecordHeading>
                   {timeline && timeline.length > OVERVIEW_SUBMISSIONS && (
@@ -689,8 +706,15 @@ function ContactProfileView({
               </Card>
 
               {(hasLead || hasGuest) && (
-                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
-                  <RecordHeading icon={Target} tone="teal">Deals</RecordHeading>
+                <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-4">
+                  <RecordHeading icon={Target} tone="teal"
+                    action={canFollowUp && (leadRow || person.customer) && (
+                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setNewDealOpen(true)}>
+                        <Plus className="h-3.5 w-3.5" /> New deal
+                      </Button>
+                    )}>
+                    Deals{deals.length > 0 ? ` (${deals.length})` : ''}
+                  </RecordHeading>
                   {hasLead && Object.keys(leadDetails).length === 0 ? (
                     <Skeleton className="h-14 w-full" />
                   ) : deals.length > 0 ? (
@@ -735,7 +759,7 @@ function ContactProfileView({
               )}
 
               {hasGuest && (
-                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
+                <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <RecordHeading icon={Ship} tone="success">Recent trips</RecordHeading>
                     {trips.length > 3 && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setTab('trips')}>View all {trips.length}</Button>}
@@ -745,7 +769,7 @@ function ContactProfileView({
               )}
 
               {hasGuest && !!related?.people.length && (
-                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
+                <Card className="py-0 gap-0 px-4 py-4 sm:px-6 sm:py-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <RecordHeading icon={Users} tone="gold">Travel companions</RecordHeading>
                     <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setTab('related')}>View all {related.people.length}</Button>
@@ -763,7 +787,7 @@ function ContactProfileView({
               )}
 
               {(lead?.id || person.customer?.id) && (
-                <div className="rounded-xl border bg-card px-6 py-5 empty:hidden">
+                <div className="rounded-xl border bg-card px-4 py-4 sm:px-6 sm:py-5 empty:hidden">
                   <FreshsalesHistory leadId={lead?.id ?? null} customerId={lead?.id ? null : person.customer?.id ?? null} />
                 </div>
               )}
@@ -817,6 +841,13 @@ function ContactProfileView({
       </RecordPage>
 
       {/* ── Dialogs ─────────────────────────────────────────────────── */}
+      {/* New deal by hand: on the selected lead, else on the guest (always a new deal, next to the others) */}
+      {newDealOpen && person && (leadRow || person.customer) && (
+        <NewDealDialog open leadId={leadRow?.id ?? null} customerId={leadRow ? null : person.customer?.id ?? null}
+          contactName={name || 'this contact'}
+          onClose={() => setNewDealOpen(false)}
+          onCreated={() => { setNewDealOpen(false); reload(); onChanged?.() }} />
+      )}
       <InquiryAttributionDialog
         inquiry={attributionInquiry}
         onClose={() => setAttributionInquiry(null)}

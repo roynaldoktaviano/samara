@@ -170,10 +170,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
             destination: l?.destination ?? null, booking: d.booking,
           }),
           stage: d.stage, ownerName: d.owner?.name ?? null, createdAt: d.createdAt,
+          // A real Deal (opens on the Sales Pipeline), not a pre-Deal lead row
+          isDeal: true,
         }
       }),
       ...pipelineLeads.filter(l => !dealLeadIds.has(l.id))
-        .map(l => ({ id: l.id, dealName: leadDealName(l), stage: l.stage, ownerName: l.owner?.name ?? null, createdAt: l.createdAt })),
+        .map(l => ({ id: l.id, dealName: leadDealName(l), stage: l.stage, ownerName: l.owner?.name ?? null, createdAt: l.createdAt, isDeal: false })),
     ]
 
     return NextResponse.json({ ...customer, tripHistory, pipelineLeads: leads })

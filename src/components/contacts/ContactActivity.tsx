@@ -47,7 +47,7 @@ export default function ContactActivity({ inquiries, contacts, limit, onOpenWhat
               })}
               className={`rounded-lg border px-3 py-2 space-y-1 max-md:bg-card max-md:rounded-xl ${openChat ? 'cursor-pointer hover:bg-muted/40 transition-colors' : ''}`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${CONTACT_CHANNEL_COLOR[chat.channel]}`}>{CONTACT_CHANNEL_LABEL[chat.channel]}</span>
                   {chat.brand && <span className="text-[11px] text-muted-foreground truncate">to {chat.brand.charAt(0) + chat.brand.slice(1).toLowerCase()}</span>}
@@ -59,9 +59,9 @@ export default function ContactActivity({ inquiries, contacts, limit, onOpenWhat
                 </span>
                 <span className="text-[11px] text-muted-foreground shrink-0">{formatDate(chat.createdAt, 'datetime')}</span>
               </div>
-              {(chat.message || inq?.message) && <p className="text-xs whitespace-pre-wrap line-clamp-4">{chat.message || inq?.message}</p>}
+              {(chat.message || inq?.message) && <p className="text-xs whitespace-pre-wrap line-clamp-4 [overflow-wrap:anywhere]">{chat.message || inq?.message}</p>}
               {inq?.website && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {isHttpUrl(inq.url) ? <a href={inq.url!} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="underline hover:text-foreground">{formPageLabel(inq.url, inq.website)}</a> : inq.website}
                 </p>
               )}
@@ -74,7 +74,7 @@ export default function ContactActivity({ inquiries, contacts, limit, onOpenWhat
               {inq && hasAttribution(inq) && (
                 <button
                   onClick={e => { e.stopPropagation(); onAttribution(inq) }}
-                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground pt-0.5 transition-colors"
+                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground pt-0.5 max-md:py-1 transition-colors"
                 >
                   <Target className="h-3 w-3" /> View attribution
                 </button>
@@ -87,15 +87,15 @@ export default function ContactActivity({ inquiries, contacts, limit, onOpenWhat
         const sendId = leadMagnetSendIdOf(inq)
         return (
           <div key={inq.id} className="rounded-lg border px-3 py-2 space-y-1 max-md:bg-card max-md:rounded-xl">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span className="flex items-center gap-1.5 min-w-0">
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${LEAD_ORIGIN_COLOR[origin]}`}>{LEAD_ORIGIN_LABEL[origin]}</span>
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${LEAD_ORIGIN_COLOR[origin]}`}>{LEAD_ORIGIN_LABEL[origin]}</span>
                 {origin !== 'META_LEAD_AD' && <span className="text-[11px] text-muted-foreground truncate">via {INQUIRY_FORM_LABEL[inq.source] ?? inq.source}</span>}
               </span>
-              <span className="text-[11px] text-muted-foreground">{formatDate(inq.createdAt, 'datetime')}</span>
+              <span className="text-[11px] text-muted-foreground shrink-0">{formatDate(inq.createdAt, 'datetime')}</span>
             </div>
             {(inq.checkInDate || inq.checkOutDate) && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {inq.checkInDate ? formatDate(inq.checkInDate) : '—'}
                 {' → '}
                 {inq.checkOutDate ? formatDate(inq.checkOutDate) : '—'}
@@ -108,7 +108,7 @@ export default function ContactActivity({ inquiries, contacts, limit, onOpenWhat
             )}
             {inq.message && <p className="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{inq.message}</p>}
             {inq.website && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {isHttpUrl(inq.url) ? <a href={inq.url!} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">{formPageLabel(inq.url, inq.website)}</a> : inq.website}
               </p>
             )}

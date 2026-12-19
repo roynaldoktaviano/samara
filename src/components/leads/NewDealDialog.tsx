@@ -17,18 +17,23 @@ const NONE = '__none__'
 const EMPTY = { tripType: '', productInterest: '', destinationId: '', travelStartDate: '', travelEndDate: '', guestCount: '', guestName: '' }
 
 /**
- * "New deal" for a guest whose earlier deal is closed (Won / Lost) — from the chat lead panel and
- * the Sales Pipeline deal panel. The trip is typed fresh (never the closed deal's details), sent to
- * POST /api/leads/[id]/deal as `trip`; the deal name is made from it. Render it only while open.
+ * "New deal" made by hand — from the Contact page, the Sales Pipeline (board button and deal page) and
+ * the chat lead panel. Always a NEW deal: one person can hold several deals at once, open or closed
+ * (Roy, 19 Dec 2026). The trip is typed fresh, sent as `trip` to POST /api/leads/[id]/deal — or to
+ * POST /api/customers/[id]/deal for a guest with no lead; the deal name is made from it. Render it
+ * only while open.
  *  - from a chat: `chat` gives the channel + conversation, which decide the brand;
  *  - from the pipeline: the rep picks the brand (defaults to the closed deal's).
  * Guest name: when the contact (an agent) enquires for someone else, the deal is that guest's —
  * named after them, its own card next to the agent's other guests (Deal.guestName). `anotherGuest`
  * = "Deal for another guest" while the contact still has an open deal: the guest name is required.
  */
-export default function NewDealDialog({ open, leadId, contactName, anotherGuest = false, chat, defaultBrand, onClose, onCreated }: {
+export default function NewDealDialog({ open, leadId, customerId, contactName, anotherGuest = false, chat, defaultBrand, onClose, onCreated }: {
   open: boolean
-  leadId: string
+  /** The contact's lead — the deal joins the lead's pipeline. */
+  leadId?: string | null
+  /** A guest with no lead (used only when there's no leadId). */
+  customerId?: string | null
   /** The person chatting (lead) — the agent, when the trip is for their client. */
   contactName: string
   anotherGuest?: boolean
@@ -54,13 +59,14 @@ export default function NewDealDialog({ open, leadId, contactName, anotherGuest 
 
   const datesBad = !!form.travelStartDate && !!form.travelEndDate && form.travelEndDate < form.travelStartDate
 
-  const ready = !!form.tripType && !datesBad && (!anotherGuest || !!guest)
+  const ready = !!(leadId || customerId) && !!form.tripType && !datesBad && (!anotherGuest || !!guest)
 
   async function create() {
     if (!ready) return
     setBusy(true)
     try {
-      const res = await fetch(`/api/leads/${leadId}/deal`, {
+      const url = leadId ? `/api/leads/${leadId}/deal` : `/api/customers/${customerId}/deal`
+      const res = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...(chat ?? { brand }), trip: { ...form, guestName: guest, agentBooking: !!guest && agentBooking } }),
       })
@@ -75,13 +81,13 @@ export default function NewDealDialog({ open, leadId, contactName, anotherGuest 
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v && !busy) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{anotherGuest ? `Deal for another guest — via ${contactName}` : `New deal — ${contactName}`}</DialogTitle>
           <DialogDescription>
             {anotherGuest
               ? `${contactName} is asking for someone else (e.g. an agent's client). This trip gets its own deal, named after the guest; the other deals stay as they are.`
-              : <>A new trip for the same guest. The closed deal stays as history; fill in this trip&apos;s details — its name is made from them.</>}
+              : <>A new trip for {contactName}. Their other deals stay as they are; fill in this trip&apos;s details — its name is made from them.</>}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
@@ -125,10 +131,12 @@ export default function NewDealDialog({ open, leadId, contactName, anotherGuest 
               </SelectContent>
             </Select>
           </div>
-          <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="nd-destination" className="text-xs">Destination</Label>
-            <DestinationSelect id="nd-destination" value={form.destinationId} onChange={v => setForm({ ...form, destinationId: v })} />
-          </div>
+          {leadId && (
+            <div className="col-span-2 space-y-1.5">
+              <Label htmlFor="nd-destination" className="text-xs">Destination</Label>
+              <DestinationSelect id="nd-destination" value={form.destinationId} onChange={v => setForm({ ...form, destinationId: v })} />
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="nd-start" className="text-xs">Travel start</Label>
             <Input id="nd-start" type="date" value={form.travelStartDate}

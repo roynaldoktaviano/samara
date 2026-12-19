@@ -173,6 +173,13 @@ export interface DealMakerInput {
   /** Booked via an agent: the new deal's booking type is AGENT (agent revenue stays out of ad ROAS). */
   agentBooking?: boolean
   agentId?: string | null
+  /**
+   * Made by hand ("New deal" on the Contact page / Sales Pipeline / chat panel): always a new deal,
+   * never joined to an open one — a person can have several deals at once (Roy, 19 Dec 2026).
+   */
+  forceNew?: boolean
+  /** Owner when the contact has no active owner, before round-robin: the SALES rep making the deal by hand. */
+  fallbackOwnerId?: string | null
 }
 
 /** Guest names compared loosely: case, spacing, "Mr." / "Mrs." don't make two people. */
@@ -242,7 +249,7 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
   }
 
   const via = DEAL_CHANNEL_LABEL[input.channel]
-  const target = match ?? recent
+  const target = input.forceNew ? undefined : (match ?? recent)
   if (target) {
     await fillEmpty(target)
     const sameSubmit = at.getTime() - target.createdAt.getTime() < SAME_SUBMIT_MS
@@ -295,6 +302,8 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     const holder = (await db.whatsappConversation.findUnique({ where: { id: input.whatsappConversationId }, select: { assignedToId: true } }))?.assignedToId
     if (holder && await isSalesUserStillEmployed(db as PrismaClient, holder, at)) ownerId = holder
   }
+  // Made by hand for a contact nobody owns → the rep making it, not the next one in the pool.
+  if (!ownerId && input.fallbackOwnerId && await isSalesUserStillEmployed(db as PrismaClient, input.fallbackOwnerId, at)) ownerId = input.fallbackOwnerId
   if (!ownerId) {
     const ch = DISTRIBUTION_CHANNEL[input.channel]
     // That channel + brand's own pool only (Leads Distribution) — no fallback to another brand.
@@ -348,6 +357,10 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
       await db.whatsappConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })
       await db.instagramConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })
     }
+  }
+  // One contact = one owner: a guest nobody owns yet takes the new deal's owner (src/lib/customer-lead-link.ts).
+  if (ownerId && person.customerIds.length) {
+    await db.customer.updateMany({ where: { id: { in: person.customerIds }, ownerId: null, deletedAt: null }, data: { ownerId } })
   }
   if (ownerId && ownerId !== input.actingUserId) {
     const title = `New enquiry: ${dealLabel(person, { ...input, guestName })}`

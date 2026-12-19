@@ -1,8 +1,8 @@
 'use client'
 
 import type React from 'react'
-import type { ReactNode } from 'react'
-import { ChevronLeft, type LucideIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronLeft, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -15,6 +15,9 @@ import { DETAIL_TAB, TabCount } from '@/components/leads/lead-ui'
  * (src/components/leads/DealProfile.tsx) both render: a Back row, the record column on the left
  * (360px, sticky on desktop: who / what it is, pipeline controls, linked records) and the record's
  * tabs on the right. Only the cards and the tabs differ.
+ * On a phone the column stacks above the tabs, so only `aside` (who it is + how to reach them) shows
+ * there; `asideMore` folds behind "More details" — the Overview is one short scroll away, not five
+ * cards down (Roy, 19 Dec 2026: "mobilenya jangan lupa buat bagus").
  */
 export const RECORD_SECTION = 'text-xs font-semibold text-muted-foreground uppercase tracking-wide'
 
@@ -28,7 +31,7 @@ export interface RecordTab {
   show?: boolean
 }
 
-export function RecordPage({ id, backLabel, onBack, nav, loading, aside, tabs, tab, onTabChange, children }: {
+export function RecordPage({ id, backLabel, onBack, nav, loading, aside, asideMore, asideMoreLabel = 'More details', tabs, tab, onTabChange, children }: {
   /** Anchor at the top of the page (scrolled to when another record opens). */
   id?: string
   backLabel: string
@@ -37,14 +40,19 @@ export function RecordPage({ id, backLabel, onBack, nav, loading, aside, tabs, t
   nav?: ReactNode
   loading?: boolean
   aside: ReactNode
+  /** Rest of the record column: always shown on desktop, folded behind a toggle on a phone. */
+  asideMore?: ReactNode
+  /** Text of that toggle, e.g. "Details, pipeline & linked records". */
+  asideMoreLabel?: string
   tabs: RecordTab[]
   tab: string
   onTabChange: (tab: string) => void
   /** The <TabsContent> of each tab. */
   children: ReactNode
 }) {
+  const [moreOpen, setMoreOpen] = useState(false)
   return (
-    <div className="space-y-6 scroll-mt-24" id={id}>
+    <div className="space-y-4 sm:space-y-6 scroll-mt-24" id={id}>
       <div className="flex items-center justify-between gap-2">
         <Button variant="outline" size="sm" onClick={onBack} aria-label={`Back to ${backLabel}`} className="max-md:rounded-full">
           <ChevronLeft className="h-4 w-4 mr-1" /> {backLabel}
@@ -58,12 +66,23 @@ export function RecordPage({ id, backLabel, onBack, nav, loading, aside, tabs, t
           <Skeleton className="h-96 rounded-xl" />
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[380px_minmax(0,1fr)] xl:gap-8 items-start">
-          <div className="space-y-5 min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-[380px_minmax(0,1fr)] xl:gap-8 items-start">
+          <div className="space-y-4 sm:space-y-5 min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
             {aside}
+            {asideMore && (
+              <>
+                <Button type="button" variant="outline" className="w-full justify-between lg:hidden bg-card" aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen(o => !o)}>
+                  <span className="truncate">{moreOpen ? 'Hide details' : asideMoreLabel}</span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+                </Button>
+                <div className={`space-y-4 sm:space-y-5 ${moreOpen ? '' : 'max-lg:hidden'}`}>{asideMore}</div>
+              </>
+            )}
           </div>
-          <Tabs value={tab} onValueChange={onTabChange} className="gap-6 min-w-0">
-            <TabsList className="w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1">
+          <Tabs value={tab} onValueChange={onTabChange} className="gap-4 sm:gap-6 min-w-0">
+            {/* Swipeable on a phone: no scrollbar, edge-to-edge */}
+            <TabsList className="w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {tabs.filter(t => t.show !== false).map(({ value, icon: Icon, label, count }) => (
                 <TabsTrigger key={value} value={value} className={DETAIL_TAB}>
                   <Icon /> {label}{count != null && <TabCount n={count} />}
@@ -122,10 +141,10 @@ export function RecordHero({ kind, initials, title, subtitle, badges, actions }:
     <div>
       <div className="relative h-20 overflow-hidden bg-gradient-to-br from-brand via-brand to-chart-3">
         <div className="absolute -right-10 -top-12 size-40 rounded-full bg-primary/20 blur-2xl" aria-hidden />
-        {kind && <p className="absolute left-6 top-4 text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">{kind}</p>}
+        {kind && <p className="absolute left-4 sm:left-6 top-4 text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">{kind}</p>}
         <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-primary to-transparent" aria-hidden />
       </div>
-      <div className="px-6 pb-6 space-y-5">
+      <div className="px-4 pb-5 sm:px-6 sm:pb-6 space-y-5">
         <div className="-mt-8 relative">
           <div className="size-16 rounded-full bg-gradient-to-br from-primary to-primary-hover text-primary-foreground flex items-center justify-center text-xl font-semibold tracking-wide shadow-md ring-4 ring-card" aria-hidden>
             {initials}
@@ -160,7 +179,7 @@ export function RecordSection({ title, icon, tone, action, className, children }
   title?: ReactNode; icon?: LucideIcon; tone?: Tone; action?: ReactNode; className?: string; children: ReactNode
 }) {
   return (
-    <div className={`border-t px-6 py-5 ${className ?? ''}`}>
+    <div className={`border-t px-4 py-4 sm:px-6 sm:py-5 ${className ?? ''}`}>
       {(title || action) && <div className="mb-4"><RecordHeading icon={icon} tone={tone} action={action}>{title}</RecordHeading></div>}
       {children}
     </div>
@@ -225,7 +244,7 @@ export function DetailList({ rows, empty = 'Nothing recorded yet' }: { rows: Det
   const shown = rows.filter(([, , v]) => v !== null && v !== undefined && v !== '')
   if (!shown.length) return <p className="text-xs text-muted-foreground">{empty}</p>
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
+    <dl className="grid grid-cols-2 gap-x-4 sm:gap-x-6 gap-y-4 text-sm">
       {shown.map(([, label, value, wide]) => (
         <div key={label} className={wide ? 'col-span-2 min-w-0' : 'min-w-0'}>
           <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{label}</dt>
@@ -241,8 +260,8 @@ export function Tile({ icon, tone = 'gold', label, onClick, children }: { icon: 
   const C = onClick ? 'button' : 'div'
   return (
     <C {...(onClick && { type: 'button' as const, onClick })}
-      className={`text-left rounded-xl border bg-card p-5 min-w-0 transition-colors ${onClick ? `hover:bg-muted/30 ${TONE_HOVER[tone]}` : ''}`}>
-      <p className="flex items-center gap-2.5 text-xs font-medium text-muted-foreground"><ToneIcon icon={icon} tone={tone} /> {label}</p>
+      className={`text-left rounded-xl border bg-card p-3.5 sm:p-5 min-w-0 transition-colors ${onClick ? `hover:bg-muted/30 ${TONE_HOVER[tone]}` : ''}`}>
+      <p className="flex items-center gap-2 sm:gap-2.5 text-xs font-medium text-muted-foreground min-w-0"><ToneIcon icon={icon} tone={tone} /> <span className="truncate">{label}</span></p>
       <div className="mt-1">{children}</div>
     </C>
   )

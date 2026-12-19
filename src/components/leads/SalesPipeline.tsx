@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { CalendarDays, Loader2, MessageCircle, Search, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, Instagram, BellRing, Facebook, Mail, SlidersHorizontal, CheckCircle2 } from 'lucide-react'
+import { CalendarDays, Loader2, MessageCircle, Search, Clock, Inbox, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Globe, UserPen, Instagram, BellRing, Facebook, Mail, SlidersHorizontal, CheckCircle2, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/format'
 import { roleMatches } from '@/lib/role-utils'
 import {
-  LEAD_STAGES, LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, LEAD_LOST_REASON_LABEL, CONVERSATION_STAGES, FOLLOW_UP_DUE_DAYS,
+  LEAD_STAGES, LEAD_STAGE_LABEL, LEAD_LOST_REASON_LABEL, CONVERSATION_STAGES, FOLLOW_UP_DUE_DAYS,
   isFollowUpDue, DEAL_PAYMENT_STATUS_LABEL, type LeadStage,
 } from '@/lib/lead-pipeline'
 import { WHATSAPP_BRAND_LABELS, type WhatsappBrand } from '@/lib/whatsapp-brands'
@@ -25,6 +25,7 @@ import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import LinkBookingDialog from '@/components/leads/LinkBookingDialog'
 import NewDealDialog from '@/components/leads/NewDealDialog'
+import NewDealContactPicker, { type DealContactTarget } from '@/components/leads/NewDealContactPicker'
 import EmailFollowUpDialog from '@/components/email-inbox/EmailFollowUpDialog'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
 import LogFollowUpDialog from '@/components/leads/LogFollowUpDialog'
@@ -274,6 +275,9 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
 
   // The person's deals changed (New deal) — the deal page reloads them
   const [newDealFor, setNewDealFor] = useState<PipelineLead | null>(null)
+  // "New deal" button on the board: pick the contact, then the trip (NewDealContactPicker → NewDealDialog)
+  const [pickContactOpen, setPickContactOpen] = useState(false)
+  const [newDealContact, setNewDealContact] = useState<DealContactTarget | null>(null)
   const [personDealsTick, setPersonDealsTick] = useState(0)
 
   // Deal page: its place in its board column, for the previous / next arrows
@@ -430,32 +434,32 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                     return (
                       <div key={l.id} draggable={!locked} onDragStart={() => { if (!locked) setDragId(l.id) }} onDragEnd={() => { setDragId(null); setDropStage(null) }}
                         onClick={() => { setExtraCard(l); openDealId(l.id) }}
-                        className={cn('rounded-lg border bg-card p-2.5 max-md:p-3.5 max-md:rounded-xl max-md:shadow-xs cursor-pointer hover:shadow-sm transition-shadow space-y-1.5',
+                        className={cn('rounded-lg border bg-card p-3.5 max-md:rounded-xl shadow-xs cursor-pointer hover:shadow-md hover:border-info/30 transition-[box-shadow,border-color] space-y-1.5',
                           overdue && 'border-destructive/40 bg-destructive/5',
                           dragId === l.id && 'opacity-50')}>
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className={cn('text-sm font-medium leading-tight line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-primary')} title={cardTitle(l)}>{cardTitle(l)}</p>
-                            {viaAgent(l) && <p className="mt-0.5 text-[11px] text-muted-foreground truncate" title={`Enquiry from ${viaAgent(l)}`}>via {viaAgent(l)}</p>}
-                          </div>
+                          {/* Freshsales-style card (Roy, 19 Dec 2026): blue 15px name, then value • agent, then trip in grey */}
+                          <p className={cn('min-w-0 text-[15px] font-medium leading-snug line-clamp-3 break-words', overdue ? 'text-destructive' : 'text-info')} title={cardTitle(l)}>{cardTitle(l)}</p>
                           <span className="flex items-center gap-1.5 shrink-0">
                             {unread > 0 && <span className="rounded-full px-1.5 text-[10px] font-semibold text-white" style={{ backgroundColor: WA_GREEN }}>{unread}</span>}
                             <ChannelIcons lead={l} />
                           </span>
                         </div>
-                        {(value || summary) && (
-                          <div className="space-y-0.5">
+                        {(value || viaAgent(l)) && (
+                          <p className="flex items-center gap-1.5 min-w-0 text-sm text-muted-foreground">
                             {value && (
-                              <p className="text-sm font-semibold tabular-nums">
+                              <span className="shrink-0 tabular-nums">
                                 {money(value.amount, value.currency)}
-                                {value.estimate && <span className="ml-1 text-[10px] font-normal text-muted-foreground">budget</span>}
-                              </p>
+                                {value.estimate && <span className="ml-1 text-[10px]">budget</span>}
+                              </span>
                             )}
-                            {summary && <p className="text-[11px] text-muted-foreground truncate">{summary}</p>}
-                          </div>
+                            {value && viaAgent(l) && <span aria-hidden className="size-1 shrink-0 rounded-full bg-muted-foreground/60" />}
+                            {viaAgent(l) && <span className="truncate text-info" title={`Enquiry from ${viaAgent(l)}`}>{viaAgent(l)}</span>}
+                          </p>
                         )}
+                        {summary && <p className="text-sm text-muted-foreground truncate">{summary}</p>}
                         {l.booking && (
-                          <p className="text-[11px] text-muted-foreground truncate">
+                          <p className="text-xs text-muted-foreground truncate">
                             {l.booking.bookingCode} · {l.booking.status.replace(/_/g, ' ')}
                           </p>
                         )}
@@ -476,7 +480,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           )}
                         </div>
                         {inConversation && chat?.lastMessagePreview && <p className="text-xs text-muted-foreground line-clamp-2">{chat.lastMessagePreview}</p>}
-                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground">
                           <span className="truncate">{isAdmin && l.owner ? (l.owner.name ?? l.owner.email) : isClosed(stage) ? (l.owner?.name ?? '') : (chat ? `Chat ${relTime(chat.lastMessageAt)}` : `Received ${relTime(l.createdAt)}`)}</span>
                           {isClosed(stage) && l.stageUpdatedAt && (
                             <span className="shrink-0 tabular-nums" title={`${stage === 'CLOSED_WON' ? 'Won' : 'Lost'} on`}>{formatDate(l.stageUpdatedAt)}</span>
@@ -556,9 +560,17 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
 
       <div className={selectedId ? 'hidden' : 'space-y-4'}>
       <div className="space-y-3">
-        <div className="min-w-0">
-          <h2 className="text-2xl font-bold tracking-tight">Deals</h2>
-          <p className="max-sm:hidden text-sm text-muted-foreground max-w-4xl">One card per deal from website, WhatsApp, Instagram, email and manual entry. Cards move on their own as you chat, book and invoice — drag to move by hand. Won and Lost deals are read-only.</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-bold tracking-tight">Deals</h2>
+            <p className="max-sm:hidden text-sm text-muted-foreground max-w-4xl">One card per deal from website, WhatsApp, Instagram, email and manual entry. Cards move on their own as you chat, book and invoice — drag to move by hand. Won and Lost deals are read-only.</p>
+          </div>
+          {/* A deal made by hand for any contact — always a new one, next to their other deals */}
+          {canFollowUp && (
+            <Button type="button" variant="brand" className="shrink-0 max-sm:rounded-full" onClick={() => setPickContactOpen(true)}>
+              <Plus className="h-4 w-4" /> New deal
+            </Button>
+          )}
         </div>
         {/* Toolbar — one wrapping row on desktop; phones get search + a Filters button that folds the rest */}
         <div className="flex flex-wrap items-center gap-2">
@@ -714,12 +726,12 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
             const usdTotal = items.reduce((sum, l) => { const v = dealValue(l); return v && v.currency === 'USD' ? sum + v.amount : sum }, 0)
             return (
               <>
-                <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 px-1 text-[13px] text-muted-foreground">
                   <span className="flex items-center gap-1 min-w-0">
                     {col && col.total > items.length ? `${items.length} of ${col.total.toLocaleString('en-US')}` : items.length} deal{items.length === 1 ? '' : 's'}
                     {isClosed(mobileStage) && <>{' · '}{periodPicker('-ml-1 data-[size=sm]:h-7 text-xs')}</>}
                   </span>
-                  {usdTotal > 0 && <span className="font-medium text-foreground tabular-nums">{money(usdTotal, 'USD')}</span>}
+                  <span className="shrink-0">Total revenue <span className="font-semibold text-foreground tabular-nums">{money(usdTotal, 'USD')}</span></span>
                 </div>
                 <div className="space-y-2 min-h-40"
                   onTouchStart={e => { swipeStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY } }}
@@ -748,19 +760,17 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                 onDragOver={e => { if (dragId) { e.preventDefault(); setDropStage(stage) } }}
                 onDragLeave={() => setDropStage(s => s === stage ? null : s)}
                 onDrop={() => onDrop(stage)}
-                className={cn('w-64 shrink-0 rounded-xl border bg-muted/30 flex flex-col max-h-[calc(100vh-18rem)]',
+                className={cn('w-72 shrink-0 rounded-xl border bg-muted/30 flex flex-col max-h-[calc(100vh-18rem)]',
                   dropStage === stage && 'ring-2 ring-primary/50 bg-primary/5')}>
-                <div className="px-3 py-2.5 border-b space-y-0.5">
-                  <div className="flex items-center justify-between">
-                    <Badge className={`${LEAD_STAGE_COLOR[stage]} border-transparent`}>{LEAD_STAGE_LABEL[stage]}</Badge>
-                    <span className="text-xs text-muted-foreground tabular-nums" title={col && col.total > items.length ? `${items.length} shown of ${col.total}` : undefined}>
-                      {(col?.total ?? items.length).toLocaleString('en-US')}
-                    </span>
-                  </div>
+                <div className="px-3.5 py-3 border-b space-y-1">
+                  <p className="text-[15px] font-semibold leading-tight truncate"
+                    title={col && col.total > items.length ? `${items.length} shown of ${col.total}` : undefined}>
+                    {LEAD_STAGE_LABEL[stage]} <span className="tabular-nums">({(col?.total ?? items.length).toLocaleString('en-US')})</span>
+                  </p>
                   {/* Same height in every column, so the boards line up */}
                   <div className="flex items-center justify-between gap-1 h-5">
-                    <span className="text-[10px] text-muted-foreground truncate">
-                      {usdTotal > 0 ? money(usdTotal, 'USD') : '\u00a0'}
+                    <span className="text-[13px] text-muted-foreground truncate">
+                      Total revenue <span className="font-semibold text-foreground tabular-nums">{money(usdTotal, 'USD')}</span>
                     </span>
                     {isClosed(stage) && periodPicker('-mr-1.5')}
                   </div>
@@ -799,6 +809,16 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
         onSent={id => { setEmailFollowUp(null); onOpenEmail?.(id) }}
       />
 
+      {pickContactOpen && (
+        <NewDealContactPicker onClose={() => setPickContactOpen(false)}
+          onPick={target => { setPickContactOpen(false); setNewDealContact(target) }} />
+      )}
+      {newDealContact && (
+        <NewDealDialog open leadId={newDealContact.leadId} customerId={newDealContact.leadId ? null : newDealContact.customerId}
+          contactName={newDealContact.name}
+          onClose={() => setNewDealContact(null)}
+          onCreated={async dealId => { setNewDealContact(null); await load(); setPersonDealsTick(t => t + 1); openDealId(dealId) }} />
+      )}
       {newDealFor?.leadId && (
         <NewDealDialog open leadId={newDealFor.leadId} contactName={newDealFor.name} anotherGuest={!isClosed(newDealFor.stage)} defaultBrand={newDealFor.brand}
           onClose={() => setNewDealFor(null)}

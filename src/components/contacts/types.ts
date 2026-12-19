@@ -110,7 +110,8 @@ export interface ContactGuestDetail {
   createdAt: string
   owner?: { id: string; name: string } | null
   tripHistory: ContactTrip[]
-  pipelineLeads?: { id: string; dealName: string; stage: LeadStage; ownerName: string | null; createdAt: string }[]
+  /** The guest's deals (isDeal) + pre-Deal pipeline leads, newest first. */
+  pipelineLeads?: { id: string; dealName: string; stage: LeadStage; ownerName: string | null; createdAt: string; isDeal?: boolean }[]
 }
 
 export interface ContactInquiry extends AttributionInquiry {
