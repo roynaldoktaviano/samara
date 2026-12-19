@@ -142,6 +142,23 @@ export async function resolveCustomerLeadIds(db: PrismaClient, customerId: strin
   return linked.map(l => l.id)
 }
 
+/**
+ * One person = one Contact = one sales owner: the Guest this lead is (Lead.customerId) takes the
+ * lead's new owner, so the rep working the lead owns the whole contact and its next enquiry's deal
+ * (the deal maker routes by the guest's owner first, src/lib/deal-maker.ts). A release (null)
+ * leaves the guest's owner as it was. Called on every lead owner change (recordLeadOwner,
+ * setLeadOwner's claim, the deal maker's hand-over).
+ */
+export async function guestFollowsLeadOwner(
+  db: Pick<PrismaClient, 'customer'> | Prisma.TransactionClient, leadId: string, ownerId: string | null,
+): Promise<void> {
+  if (!ownerId) return
+  await db.customer.updateMany({
+    where: { deletedAt: null, leads: { some: { id: leadId } }, OR: [{ ownerId: null }, { ownerId: { not: ownerId } }] },
+    data: { ownerId },
+  })
+}
+
 /** Set (or clear) a lead's guest by hand — sticks, auto-linking never overrides it. */
 export async function setLeadCustomerManual(db: PrismaClient, leadId: string, customerId: string | null) {
   await writeLink(db, leadId, customerId, LEAD_CUSTOMER_LINK_MANUAL)

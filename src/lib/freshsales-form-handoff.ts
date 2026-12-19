@@ -123,10 +123,12 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
 async function fillFromAdSet(db: PrismaClient, data: Json) {
   const term = s(data.utm_term)
   if (!/^\d{12,}$/.test(term) || (s(data.utm_campaign) && s(data['page-url']))) return
-  const prev = await db.inquiry.findFirst({
-    where: { utmTerm: term, utmCampaign: { not: null }, url: { not: null }, NOT: { rawPayload: { path: ['erp_via'], equals: 'freshsales' } } },
-    orderBy: { createdAt: 'desc' }, select: { utmCampaign: true, url: true },
-  })
+  // Hand-offs themselves are skipped in JS: a Prisma `NOT { path: ['erp_via'], equals }` filter also
+  // drops every row without erp_via (SQL NULL), i.e. every webhook enquiry — so it never matched.
+  const prev = (await db.inquiry.findMany({
+    where: { utmTerm: term, utmCampaign: { not: null }, url: { not: null } },
+    orderBy: { createdAt: 'desc' }, take: 20, select: { utmCampaign: true, url: true, rawPayload: true },
+  })).find(i => (i.rawPayload as Json | null)?.erp_via !== 'freshsales')
   if (!prev) return
   if (!s(data.utm_campaign)) data.utm_campaign = prev.utmCampaign
   if (!s(data['page-url'])) { try { const u = new URL(prev.url!); data['page-url'] = `${u.origin}${u.pathname}` } catch { /* keep blank */ } }
@@ -166,7 +168,8 @@ export type HandoffResult = { handedOff: number; alreadyInErp: number; done: num
 export async function handOffFreshsalesForms(
   db: PrismaClient,
   tenant: { id: string; slug: string },
-  opts: { sinceMs?: number; apply?: boolean; log?: Log } = {},
+  // contactIds: only these Freshsales contacts' events (a hand-picked catch-up).
+  opts: { sinceMs?: number; apply?: boolean; log?: Log; contactIds?: string[] } = {},
 ): Promise<HandoffResult> {
   const log = opts.log ?? console.log
   const apply = opts.apply !== false
@@ -205,7 +208,9 @@ export async function handOffFreshsalesForms(
   const done = new Set((await db.$queryRawUnsafe<{ k: string }[]>(
     `SELECT "rawPayload"->>'fs_event' k FROM "Inquiry" WHERE "rawPayload"->>'fs_event' = ANY($1::text[])`, events.map(e => e.key))).map(x => x.k))
 
+  const only = opts.contactIds ? new Set(opts.contactIds) : null
   for (const ev of events.sort((a, b) => +a.at - +b.at)) {
+    if (only && !only.has(ev.contactId)) continue
     if (done.has(ev.key)) { r.done++; continue }
     const c = contacts.get(ev.contactId)
     if (!c) { r.skipped++; continue }
@@ -218,6 +223,9 @@ export async function handOffFreshsalesForms(
     // until it is decided where those leads go.
     const ccf = (((c.raw ?? {}) as Json).custom_field ?? {}) as Json
     if (/phinisi/i.test(s(ccf.cf_referer_field)) || /^pfform/i.test(s(ccf.cf_form_source))) { r.skipped++; continue }
+    // A lead-magnet sign-up is a subscriber, not a sales lead (src/lib/freshsales-cutover.ts); the CF7
+    // webhook already stores it as one. Handed off it would carry no lead_type and become a Lead + deal.
+    if (/^lead[\s_-]?magnet/i.test(s(data['trip-type']))) { r.skipped++; continue }
     if (await erpHadIt(db, email, phone, c.leadId, ev.at)) { r.alreadyInErp++; continue }
     await fillFromAdSet(db, data)
     if (!apply) { r.handedOff++; log(`[fs-handoff] would hand off ${ev.key} ${name} <${email || phone}> ${s(data['trip-type'])}`); continue }

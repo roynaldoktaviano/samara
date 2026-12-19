@@ -1,6 +1,7 @@
 import type { AttributionInquiry } from '@/components/shared/InquiryAttributionDialog'
 import type { LeadStage } from '@/lib/lead-pipeline'
 import type { LeadEntrySource } from '@/lib/lead-entry-source'
+import type { ContactTag } from '@/lib/contact-tags'
 
 /** GET /api/contacts/profile — who this person is across Leads / Guests / Marketing. */
 export interface ContactPerson {
@@ -13,8 +14,12 @@ export interface ContactPerson {
   hiddenLeadCount: number
   customer: { id: string; name: string; email: string | null; owner: { id: string; name: string | null } | null } | null
   customerHidden: boolean
+  /** Duplicate guest profiles of the same person (same name + same email / phone). */
+  otherGuests: { id: string; name: string; email: string | null }[]
   subscriber: { id: string; email: string; name: string | null } | null
   emails: string[]
+  /** Same tags as the Contacts list (src/lib/contact-tags.ts). */
+  tags: ContactTag[]
 }
 
 /** GET /api/leads/[id] (detail) — the fields the profile shows. */

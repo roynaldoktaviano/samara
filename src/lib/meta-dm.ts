@@ -392,6 +392,15 @@ function describeMessage(msg: NonNullable<MetaMessagingEvent['message']>): { tex
   return { text: lines.join('\n') || null, media }
 }
 
+/**
+ * Only a story mention (no text of their own) — someone tagging the account, not an enquiry: it
+ * shows in the chat but makes no Lead (Roy, 19 Dec 2026). Same for reactions.
+ */
+function isMentionOnly(msg: NonNullable<MetaMessagingEvent['message']>) {
+  const atts = msg.attachments ?? []
+  return !msg.text?.trim() && !msg.reply_to?.story && atts.length > 0 && atts.every(a => a.type === 'story_mention')
+}
+
 function previewOf(text: string | null, mediaType: string | null) {
   if (text) return text
   if (!mediaType) return ''
@@ -460,6 +469,8 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         else if (event.reaction?.action === 'react') { described = { text: `Reacted ${event.reaction.emoji ?? event.reaction.reaction ?? '❤️'}`, media: [] }; mid = null }
         else continue
         if (!described.text && !described.media.length) continue
+        // Story mention / reaction → chat only: no Lead made or linked, no pipeline/deal movement.
+        const noLead = msg ? isMentionOnly(msg) : !event.postback && !!event.reaction
 
         if (mid) {
           const canon = canonicalMetaMid(mid)
@@ -632,41 +643,43 @@ export async function handleMetaMessagingEvents(db: PrismaClient, tenantId: stri
         // Every DM sender is a Lead — linked/created on their first message (also for an older
         // thread that predates this), and each new contact (24h+ after their last message) goes
         // into the lead's history. See src/lib/lead-contact.ts. Never blocks acking the webhook.
-        try {
-          const { leadId, created } = await ensureLeadForMetaDm(db, conversation.id)
-          const justLinked = !!leadId && !before?.leadId
-          // Opened from an ad → an enquiry of that ad's campaign (also mid-session: an open thread's
-          // customer can click an ad). Best-effort, like everything here.
-          const ad = adReferral ?? takeHeldAd(heldKey)
-          const adInquiryId = ad && leadId
-            ? await recordMetaDmAd(db, { platform, conversationId: conversation.id, referral: ad, text: described.text, at: now })
-              .catch(e => { console.error('[meta-dm] ad enquiry failed', e); return null })
-            : null
-          if (leadId && (justLinked || (before && isNewContactSession(before.lastInboundAt, now)))) {
-            await recordLeadContact(db, { leadId, channel: platform, brand, instagramConversationId: conversation.id, message: preview, isFirstContact: created })
-            // Deal rules: a note on this brand's open deal only — DMs never open a deal by themselves;
-            // sales use the chat panel's "Create deal" (src/lib/deal-chat.ts).
-            if (!stale) {
-              await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', origin: adInquiryId ? { kind: 'AD', inquiryId: adInquiryId } : undefined, text: preview, at: now, tenantId, skipPushFor: conversation.assignedToId ? [conversation.assignedToId] : [] })
-                .catch(e => console.error('[meta-dm] deal maker failed', e))
+        if (!noLead) {
+          try {
+            const { leadId, created } = await ensureLeadForMetaDm(db, conversation.id)
+            const justLinked = !!leadId && !before?.leadId
+            // Opened from an ad → an enquiry of that ad's campaign (also mid-session: an open thread's
+            // customer can click an ad). Best-effort, like everything here.
+            const ad = adReferral ?? takeHeldAd(heldKey)
+            const adInquiryId = ad && leadId
+              ? await recordMetaDmAd(db, { platform, conversationId: conversation.id, referral: ad, text: described.text, at: now })
+                .catch(e => { console.error('[meta-dm] ad enquiry failed', e); return null })
+              : null
+            if (leadId && (justLinked || (before && isNewContactSession(before.lastInboundAt, now)))) {
+              await recordLeadContact(db, { leadId, channel: platform, brand, instagramConversationId: conversation.id, message: preview, isFirstContact: created })
+              // Deal rules: a note on this brand's open deal only — DMs never open a deal by themselves;
+              // sales use the chat panel's "Create deal" (src/lib/deal-chat.ts).
+              if (!stale) {
+                await runChatDealMaker(db, { leadId, brand, channel: platform === 'MESSENGER' ? 'MESSENGER' : 'INSTAGRAM', origin: adInquiryId ? { kind: 'AD', inquiryId: adInquiryId } : undefined, text: preview, at: now, tenantId, skipPushFor: conversation.assignedToId ? [conversation.assignedToId] : [] })
+                  .catch(e => console.error('[meta-dm] deal maker failed', e))
+              }
             }
+            // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts).
+            // Skipped for old history the Messenger poll back-fills.
+            if (leadId && !stale) await recordLeadInbound(db, leadId, now)
+            // Email / phone typed in the DM → onto the lead (Meta doesn't share them otherwise).
+            // An email that already belongs to another lead folds this DM's lead into it (src/lib/lead-email-merge.ts).
+            const finalLeadId = leadId ? await fillLeadContactFromText(db, leadId, described.text, { chat: { channel: 'instagram', conversationId: conversation.id } }) : leadId
+            const mergedAway = finalLeadId !== leadId
+            if (mergedAway) conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
+            // Brand-new Lead from this DM → "New lead" notice + Leads badge (src/lib/lead-notify.ts).
+            if (created && leadId && !quiet && !mergedAway) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
+            // Linking to an existing lead may have handed the chat to that lead's owner.
+            if (justLinked && !created) {
+              conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
+            }
+          } catch (e) {
+            console.error('[meta-dm] lead link/history failed', e)
           }
-          // Customer answered → Sales Pipeline "In Active Communication" (src/lib/lead-stage-auto.ts).
-          // Skipped for old history the Messenger poll back-fills.
-          if (leadId && !stale) await recordLeadInbound(db, leadId, now)
-          // Email / phone typed in the DM → onto the lead (Meta doesn't share them otherwise).
-          // An email that already belongs to another lead folds this DM's lead into it (src/lib/lead-email-merge.ts).
-          const finalLeadId = leadId ? await fillLeadContactFromText(db, leadId, described.text, { chat: { channel: 'instagram', conversationId: conversation.id } }) : leadId
-          const mergedAway = finalLeadId !== leadId
-          if (mergedAway) conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
-          // Brand-new Lead from this DM → "New lead" notice + Leads badge (src/lib/lead-notify.ts).
-          if (created && leadId && !quiet && !mergedAway) await notifyNewLead(db, leadId, { via: platform === 'MESSENGER' ? 'Messenger' : 'Instagram', tenantId, push: false })
-          // Linking to an existing lead may have handed the chat to that lead's owner.
-          if (justLinked && !created) {
-            conversation = await db.instagramConversation.findUniqueOrThrow({ where: { id: conversation.id } })
-          }
-        } catch (e) {
-          console.error('[meta-dm] lead link/history failed', e)
         }
 
         if (quiet) continue

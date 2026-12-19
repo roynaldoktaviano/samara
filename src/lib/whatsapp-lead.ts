@@ -6,6 +6,7 @@ import { recordLeadOutbound } from '@/lib/lead-stage-auto'
 import { findChatLeadByName } from '@/lib/lead-name-match'
 import { findCustomerIdByPhone, findLeadByIdentity, toE164 } from '@/lib/contact-identity'
 import { NO_LEAD_CHAT_CATEGORIES, isNoLeadChatCategory } from '@/lib/whatsapp-chat-category'
+import { guestFollowsLeadOwner } from '@/lib/customer-lead-link'
 
 // Links WhatsApp chats into the Lead pipeline. The pipeline stage lives on Lead only —
 // a chat just points at its Lead (WhatsappConversation.leadId) and carries a triage
@@ -37,6 +38,7 @@ export async function recordLeadOwner(db: PrismaClient, leadId: string, toUserId
   if (!lead || lead.ownerId === toUserId) return false
   await db.lead.update({ where: { id: leadId }, data: { ownerId: toUserId, ownerAssignedAt: toUserId ? new Date() : null } })
   await db.leadAssignmentLog.create({ data: { leadId, fromUserId: lead.ownerId, toUserId, reason } })
+  await guestFollowsLeadOwner(db, leadId, toUserId)
   return true
 }
 
@@ -232,6 +234,7 @@ export async function setLeadOwner(db: PrismaClient, leadId: string, ownerId: st
       if (current?.ownerId !== ownerId) return false
     } else {
       await db.leadAssignmentLog.create({ data: { leadId, toUserId: ownerId, reason } })
+      await guestFollowsLeadOwner(db, leadId, ownerId)
     }
   } else {
     await recordLeadOwner(db, leadId, ownerId, reason)

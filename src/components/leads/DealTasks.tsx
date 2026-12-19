@@ -380,7 +380,7 @@ export function DealTasksSection({ dealId, dealName, dealOwnerId, onChanged }: {
   const rows = groups[filter]
 
   return (
-    <section className="px-5 py-4 space-y-3">
+    <section className="px-6 py-5 space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Tasks</p>
         <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setForm({ task: null })}>

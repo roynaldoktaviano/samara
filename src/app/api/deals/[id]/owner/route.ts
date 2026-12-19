@@ -14,7 +14,8 @@ import { CLOSED_READ_ONLY_MSG } from '@/lib/deal-stage'
 // Who owns a deal on the Sales Pipeline board.
 //   An OPEN deal with a lead → the lead's owner changes (its chats and all its open deals follow —
 //   DB trigger lead_owner_to_open_deals), same as before deals existed.
-//   A deal without a lead (a guest's), or a Won / Lost one (ADMIN only) → just this deal.
+//   A deal without a lead (a guest's) → this deal, and the guest takes the same owner (one contact,
+//   one owner). A Won / Lost one (ADMIN only) → just this deal.
 //   ADMIN: `{ ownerId }` to assign, `{ ownerId: null }` to release. SALES: claim an unowned one only.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const { ownerId } = await req.json() as { ownerId?: string | null }
   const db = await getDb(session)
-  const deal = await db.deal.findUnique({ where: { id }, select: { id: true, stage: true, ownerId: true, leadId: true, orderId: true, guestName: true, lead: { select: { name: true, ownerId: true } }, customer: { select: { name: true } } } })
+  const deal = await db.deal.findUnique({ where: { id }, select: { id: true, stage: true, ownerId: true, leadId: true, customerId: true, orderId: true, guestName: true, lead: { select: { name: true, ownerId: true } }, customer: { select: { name: true } } } })
   if (!deal) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const isAdmin = roleMatches(role, ['ADMIN'])
   const closed = isClosedDealStage(deal.stage)
@@ -48,6 +49,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } else {
     const { count } = await db.deal.updateMany({ where: { id, ...(isAdmin ? {} : { ownerId: null }) }, data: { ownerId: ownerId ?? null, ownerAssignedAt: ownerId ? new Date() : null } })
     if (!count) return NextResponse.json({ error: 'This deal was just taken by another sales rep' }, { status: 409 })
+    // One person = one Contact = one owner: an open guest deal's new owner owns the guest too
+    // (a deal with a lead does this through setLeadOwner → guestFollowsLeadOwner).
+    if (!closed && ownerId && deal.customerId) {
+      await db.customer.updateMany({ where: { id: deal.customerId, deletedAt: null }, data: { ownerId } })
+    }
   }
 
   if (isAdmin && ownerId && ownerId !== deal.ownerId && ownerId !== session.user.id) {

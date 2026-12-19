@@ -29,7 +29,12 @@ export function useDetailHistory(key: string) {
     if ((window.history.state as Record<string, unknown> | null)?.[key]) window.history.back()
     else setId(null)
   }, [key])
-  return [id, open, close] as const
+  // Another record in place of the open one (prev / next), without a new Back step
+  const swap = useCallback((next: string) => {
+    window.history.replaceState({ ...(window.history.state ?? {}), [key]: next }, '')
+    setId(next)
+  }, [key])
+  return [id, open, close, swap] as const
 }
 
 export function DetailPageHeader({ eyebrow, backLabel, onBack, title, subtitle, badges, action }: {

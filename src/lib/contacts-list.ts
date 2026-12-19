@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { isOwnLeadsOnly } from './lead-access'
 import { CONTACT_TAGS, type ContactTag } from './contact-tags'
+import { emailKeySql, nameKeySql } from './contact-dedupe'
 
 /**
  * Contacts (Roy, 18 Dec 2026): one list of people instead of Leads / Guests / Subscribers / Lead Magnet.
@@ -8,6 +9,7 @@ import { CONTACT_TAGS, type ContactTag } from './contact-tags'
  *  - a Guest (Customer) together with every Lead linked to it (Lead.customerId)
  *  - a Lead that isn't a guest (yet)
  *  - a NewsletterSubscriber with no lead / guest under the same email (not shown to SALES)
+ * Duplicate rows of one person (same email / phone — rules in src/lib/contact-dedupe.ts) fold into one.
  * Tags (src/lib/contact-tags.ts): LEAD_FORM, LEAD, IMPORTED, LEAD_MAGNET, GUEST, SUBSCRIBER — a row carries all
  * that apply. `?tags=` keeps rows having every listed tag. SALES: own leads + guests they may open
  * (customer-access rule) or whose linked lead they own.
@@ -27,7 +29,7 @@ const OTHER_LEAD = `(NOT ${FORM_LEAD} AND NOT ${IMPORTED_LEAD})`
 type Row = {
   key: string; customerId: string | null; leadId: string | null; subscriberId: string | null
   name: string; email: string | null; phone: string | null; ownerId: string | null; sortAt: Date
-  guestOk: boolean; emails: string[]
+  guestOk: boolean; emails: string[]; leadIds: string[]; customerIds: string[]
   t_lead_form: boolean; t_lead: boolean; t_imported: boolean; t_lead_magnet: boolean; t_guest: boolean; t_subscriber: boolean
 }
 
@@ -50,30 +52,57 @@ export async function listContacts(db: PrismaClient, opts: {
     ? `AND (${guestOk} OR EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND l."ownerId" = $1))`
     : ''
   const emailIs = (col: string) => `lower(trim(${col}))`
+  // The row a person's contact shows: a guest this user may open (the oldest), else a lead with an open deal (the newest)
+  const REP = `"guestOk" DESC, ("customerId" IS NOT NULL) DESC, CASE WHEN "customerId" IS NOT NULL THEN "createdAt" END ASC, "hasOpen" DESC, "sortAt" DESC`
 
+  // Several rows of one person (Freshsales duplicates, a second enquiry…) become one contact:
+  // same-person rules of src/lib/contact-dedupe.ts, as chains of window functions (keep in step).
+  const leadOpen = `EXISTS (SELECT 1 FROM "Deal" d WHERE d."leadId" = l.id AND d."deletedAt" IS NULL AND d.stage::text NOT IN ('CLOSED_WON', 'CLOSED_LOST'))`
   const base = `
-    WITH base AS (
-      SELECT 'g:' || c.id AS key, c.id AS "customerId", NULL::text AS "leadId", NULL::text AS "subscriberId",
-        c.name, c.email, c.phone,
+    WITH gs AS (
+      SELECT c.id, c.name, c.email, c.phone, c."createdAt", c."phoneE164" AS ph,
+        ${emailKeySql('c.email')} AS ek, ${nameKeySql('c.name')} AS nk,
         coalesce(c."ownerId", (SELECT l."ownerId" FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL ORDER BY l."createdAt" DESC LIMIT 1)) AS "ownerId",
         GREATEST(c."createdAt", (SELECT max(l."createdAt") FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL)) AS "sortAt",
         ${guestOk} AS "guestOk",
         ARRAY(SELECT DISTINCT ${emailIs('e')} FROM unnest(ARRAY[c.email] || ARRAY(SELECT l.email FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL)) e WHERE coalesce(trim(e), '') <> '') AS emails,
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${FORM_LEAD}) AS lf,
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${OTHER_LEAD}) AS lo,
-        EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${IMPORTED_LEAD}) AS li,
-        TRUE AS gu
+        EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${IMPORTED_LEAD}) AS li
       FROM "Customer" c
       WHERE c."deletedAt" IS NULL ${guestScope}
-      UNION ALL
-      SELECT 'l:' || l.id, NULL, l.id, NULL, l.name, l.email, l.phone, l."ownerId", l."createdAt", TRUE,
-        CASE WHEN coalesce(trim(l.email), '') <> '' THEN ARRAY[${emailIs('l.email')}] ELSE ARRAY[]::text[] END,
-        ${FORM_LEAD}, ${OTHER_LEAD}, ${IMPORTED_LEAD}, FALSE
+    ),
+    -- Guests: same name + same email, or same name + same phone (families share both)
+    g1 AS (SELECT gs.*, CASE WHEN ek IS NOT NULL AND nk <> '' THEN ek || '|' || nk ELSE id END AS ke,
+             CASE WHEN ph IS NOT NULL AND nk <> '' THEN ph || '|' || nk ELSE id END AS kp FROM gs),
+    g2 AS (SELECT g1.*, min(id) OVER (PARTITION BY ke) AS a FROM g1),
+    g3 AS (SELECT g2.*, min(a) OVER (PARTITION BY kp) AS b FROM g2),
+    g4 AS (SELECT g3.*, min(b) OVER (PARTITION BY ke) AS pk FROM g3),
+    ls AS (
+      SELECT l.id, l.name, l.email, l.phone, l."ownerId", l."createdAt", l."phoneE164" AS ph,
+        ${emailKeySql('l.email')} AS ek, ${nameKeySql('l.name')} AS nk, ${leadOpen} AS "hasOpen",
+        ${FORM_LEAD} AS lf, ${OTHER_LEAD} AS lo, ${IMPORTED_LEAD} AS li
       FROM "Lead" l
       WHERE l."deletedAt" IS NULL AND l."customerId" IS NULL ${own ? 'AND l."ownerId" = $1' : ''}
+    ),
+    -- Leads: same email; same phone + same name; a lead without email joins the person with its phone
+    l1 AS (SELECT ls.*, coalesce('e:' || ek, 'p:' || ph, 'l:' || id) AS k0 FROM ls),
+    l2 AS (SELECT l1.*, CASE WHEN ph IS NOT NULL AND nk <> '' THEN min(k0) OVER (PARTITION BY ph, nk) ELSE k0 END AS k1 FROM l1),
+    l3 AS (SELECT l2.*, min(k1) OVER (PARTITION BY k0) AS k2 FROM l2),
+    l4 AS (SELECT l3.*, CASE WHEN ek IS NULL AND ph IS NOT NULL
+             THEN coalesce(min(k2) FILTER (WHERE ek IS NOT NULL) OVER (PARTITION BY ph), k2) ELSE k2 END AS pk FROM l3),
+    base AS (
+      SELECT 'g:' || pk AS pk, id AS "customerId", NULL::text AS "leadId", NULL::text AS "subscriberId",
+        name, email, phone, "ownerId", "sortAt", "createdAt", "guestOk", FALSE AS "hasOpen", emails, lf, lo, li, TRUE AS gu
+      FROM g4
+      UNION ALL
+      SELECT 'l:' || pk, NULL, id, NULL, name, email, phone, "ownerId", "createdAt", "createdAt", TRUE, "hasOpen",
+        CASE WHEN coalesce(trim(email), '') <> '' THEN ARRAY[${emailIs('email')}] ELSE ARRAY[]::text[] END,
+        lf, lo, li, FALSE
+      FROM l4
       ${own ? '' : `
       UNION ALL
-      SELECT 's:' || s.id, NULL, NULL, s.id, coalesce(nullif(trim(s.name), ''), s.email), s.email, NULL, NULL, s."subscribedAt", TRUE,
+      SELECT 's:' || s.id, NULL, NULL, s.id, coalesce(nullif(trim(s.name), ''), s.email), s.email, NULL, NULL, s."subscribedAt", s."subscribedAt", TRUE, FALSE,
         ARRAY[${emailIs('s.email')}], FALSE, FALSE, FALSE, FALSE
       FROM "NewsletterSubscriber" s
       WHERE NOT EXISTS (SELECT 1 FROM "Lead" l WHERE l."deletedAt" IS NULL AND ${emailIs('l.email')} = ${emailIs('s.email')})
@@ -88,37 +117,59 @@ export async function listContacts(db: PrismaClient, opts: {
         coalesce((SELECT array_agg(DISTINCT m."customerId") FROM "LeadMagnetSend" m WHERE m."customerId" IS NOT NULL), ARRAY[]::text[]) AS lm_customers,
         coalesce((SELECT array_agg(DISTINCT ${emailIs('ns.email')}) FROM "NewsletterSubscriber" ns WHERE ns.status = 'SUBSCRIBED' AND NOT ns."isJunk"), ARRAY[]::text[]) AS sub_emails
     ),
-    tagged AS (
+    rowtags AS (
       SELECT b.*,
-        b.lf AS t_lead_form,
-        b.lo AS t_lead,
-        b.li AS t_imported,
-        b.gu AS t_guest,
-        (b.emails && mk.lm_emails OR b."leadId" = ANY(mk.lm_leads) OR b."customerId" = ANY(mk.lm_customers)) IS TRUE AS t_lead_magnet,
-        (b.emails && mk.sub_emails) AS t_subscriber
+        (b.emails && mk.lm_emails OR b."leadId" = ANY(mk.lm_leads) OR b."customerId" = ANY(mk.lm_customers)) IS TRUE AS lm,
+        (b.emails && mk.sub_emails) AS sub,
+        ($2::text = '%%' OR lower(b.name) LIKE $2 OR lower(coalesce(b.phone, '')) LIKE $2
+          OR EXISTS (SELECT 1 FROM unnest(b.emails) e WHERE e LIKE $2)) AS hit
       FROM base b CROSS JOIN mk
+    ),
+    -- One row per person; its face is the guest this user may open (oldest), else the lead with an
+    -- open deal (newest)
+    tagged AS (
+      SELECT pk AS key,
+        (array_agg("customerId" ORDER BY ${REP}))[1] AS "customerId",
+        (array_agg("leadId" ORDER BY ${REP}))[1] AS "leadId",
+        (array_agg("subscriberId" ORDER BY ${REP}))[1] AS "subscriberId",
+        (array_agg(name ORDER BY ${REP}))[1] AS name,
+        (array_agg(email ORDER BY ${REP}) FILTER (WHERE coalesce(trim(email), '') <> ''))[1] AS email,
+        (array_agg(phone ORDER BY ${REP}) FILTER (WHERE coalesce(trim(phone), '') <> ''))[1] AS phone,
+        (array_agg("ownerId" ORDER BY ${REP}) FILTER (WHERE "ownerId" IS NOT NULL))[1] AS "ownerId",
+        (array_agg("guestOk" ORDER BY ${REP}))[1] AS "guestOk",
+        max("sortAt") AS "sortAt",
+        coalesce(string_to_array(nullif(string_agg(nullif(array_to_string(emails, ','), ''), ','), ''), ','), ARRAY[]::text[]) AS emails,
+        coalesce(array_agg("leadId") FILTER (WHERE "leadId" IS NOT NULL), ARRAY[]::text[]) AS "leadIds",
+        coalesce(array_agg("customerId") FILTER (WHERE "customerId" IS NOT NULL), ARRAY[]::text[]) AS "customerIds",
+        bool_or(lf) AS t_lead_form, bool_or(lo) AS t_lead, bool_or(li) AS t_imported, bool_or(gu) AS t_guest,
+        bool_or(lm) AS t_lead_magnet, bool_or(sub) AS t_subscriber
+      FROM rowtags
+      GROUP BY pk
       -- $1 is referenced here too, so the statement always uses it (Postgres can't type an unused param)
-      WHERE $1::text IS NOT NULL AND ($2::text = '%%'
-        OR lower(b.name) LIKE $2 OR lower(coalesce(b.phone, '')) LIKE $2
-        OR EXISTS (SELECT 1 FROM unnest(b.emails) e WHERE e LIKE $2))
+      HAVING $1::text IS NOT NULL AND bool_or(hit)
     )`
   const tagCol: Record<ContactTag, string> = { LEAD_FORM: 't_lead_form', LEAD: 't_lead', IMPORTED: 't_imported', LEAD_MAGNET: 't_lead_magnet', GUEST: 't_guest', SUBSCRIBER: 't_subscriber' }
   const tagWhere = tags.length ? `WHERE ${tags.map(t => tagCol[t]).join(' AND ')}` : ''
 
-  const [countRow] = await db.$queryRawUnsafe<Record<string, bigint>[]>(`${base}
-    SELECT count(*) AS "all",
-      count(*) FILTER (WHERE ${tags.length ? tags.map(t => tagCol[t]).join(' AND ') : 'TRUE'}) AS "filtered",
-      ${CONTACT_TAGS.map(t => `count(*) FILTER (WHERE ${tagCol[t]}) AS "${t}"`).join(', ')}
-    FROM tagged`, ...params)
-  const rows = await db.$queryRawUnsafe<Row[]>(`${base}
-    SELECT key, "customerId", "leadId", "subscriberId", name, email, phone, "ownerId", "sortAt", "guestOk", emails,
-      t_lead_form, t_lead, t_imported, t_lead_magnet, t_guest, t_subscriber
-    FROM tagged ${tagWhere}
-    ORDER BY "sortAt" DESC, key
-    LIMIT ${limit} OFFSET ${(page - 1) * limit}`, ...params)
+  // One statement: the grouping is the expensive part, so it runs once for both the counts and the page
+  const [res] = await db.$queryRawUnsafe<{ counts: Record<string, number>; rows: (Omit<Row, 'sortAt'> & { sortAt: string })[] | null }[]>(`${base},
+    page AS (
+      SELECT key, "customerId", "leadId", "subscriberId", name, email, phone, "ownerId", "sortAt", "guestOk", emails, "leadIds", "customerIds",
+        t_lead_form, t_lead, t_imported, t_lead_magnet, t_guest, t_subscriber
+      FROM tagged ${tagWhere}
+      ORDER BY "sortAt" DESC, key
+      LIMIT ${limit} OFFSET ${(page - 1) * limit}
+    )
+    SELECT
+      (SELECT json_build_object('all', count(*),
+        'filtered', count(*) FILTER (WHERE ${tags.length ? tags.map(t => tagCol[t]).join(' AND ') : 'TRUE'}),
+        ${CONTACT_TAGS.map(t => `'${t}', count(*) FILTER (WHERE ${tagCol[t]})`).join(', ')}) FROM tagged) AS counts,
+      (SELECT json_agg(p ORDER BY p."sortAt" DESC, p.key) FROM page p) AS rows`, ...params)
+  const countRow = res.counts
+  const rows: Row[] = (res.rows ?? []).map(r => ({ ...r, sortAt: new Date(r.sortAt) }))
 
   // Enrich the page: owner names, the guest's primary lead (stage), trips
-  const customerIds = rows.map(r => r.customerId).filter((x): x is string => !!x)
+  const customerIds = [...new Set(rows.flatMap(r => r.customerIds))]
   const ownerIds = [...new Set(rows.map(r => r.ownerId).filter((x): x is string => !!x))]
   const pageLeadIds = rows.map(r => r.leadId).filter((x): x is string => !!x)
   const [owners, guestLeads, leadStages, trips] = await Promise.all([
@@ -130,14 +181,16 @@ export async function listContacts(db: PrismaClient, opts: {
     }),
     db.lead.findMany({ where: { id: { in: pageLeadIds } }, select: { id: true, stage: true } }),
     customerIds.length
-      ? db.$queryRawUnsafe<{ id: string; n: bigint }[]>(
-        `SELECT c.id, (SELECT count(DISTINCT b.id) FROM "Booking" b LEFT JOIN "BookingGuest" g ON g."bookingId" = b.id
-           WHERE b."customerId" = c.id OR g."customerId" = c.id) AS n
+      ? db.$queryRawUnsafe<{ id: string; b: string[] }[]>(
+        `SELECT c.id, ARRAY(SELECT DISTINCT b.id FROM "Booking" b LEFT JOIN "BookingGuest" g ON g."bookingId" = b.id
+           WHERE b."customerId" = c.id OR g."customerId" = c.id) AS b
          FROM unnest($1::text[]) AS c(id)`, customerIds)
-      : Promise.resolve([] as { id: string; n: bigint }[]),
+      : Promise.resolve([] as { id: string; b: string[] }[]),
   ])
   const ownerName = new Map(owners.map(o => [o.id, o.name]))
-  const tripCount = new Map(trips.map(t => [t.id, Number(t.n)]))
+  const bookingsOf = new Map(trips.map(t => [t.id, t.b]))
+  // A person's trips across all their guest profiles (a booking both are on counts once)
+  const tripsOf = (ids: string[]) => new Set(ids.flatMap(id => bookingsOf.get(id) ?? [])).size
   const stageOf = new Map(leadStages.map(l => [l.id, l.stage]))
 
   return {
@@ -146,7 +199,7 @@ export async function listContacts(db: PrismaClient, opts: {
     counts: Object.fromEntries(CONTACT_TAGS.map(t => [t, Number(countRow[t])])),
     rows: rows.map(r => {
       // The guest's lead with an open deal, else its newest lead
-      const mineLeads = r.customerId ? guestLeads.filter(l => l.customerId === r.customerId) : []
+      const mineLeads = r.customerId ? guestLeads.filter(l => r.customerIds.includes(l.customerId!)) : []
       const primary = mineLeads.find(l => l.deals.length) ?? mineLeads[0] ?? null
       const leadId = r.leadId ?? primary?.id ?? null
       const tagsOf = CONTACT_TAGS.filter(t => r[tagCol[t] as keyof Row])
@@ -159,8 +212,10 @@ export async function listContacts(db: PrismaClient, opts: {
         tags: tagsOf,
         owner: r.ownerId ? { id: r.ownerId, name: ownerName.get(r.ownerId) ?? null } : null,
         stage: r.leadId ? stageOf.get(r.leadId) ?? null : primary?.stage ?? null,
-        leadCount: r.customerId ? mineLeads.length : r.leadId ? 1 : 0,
-        trips: r.customerId ? tripCount.get(r.customerId) ?? 0 : 0,
+        leadCount: r.customerId ? mineLeads.length : r.leadIds.length,
+        // Records of this person folded into the one row (duplicate leads / guest profiles)
+        records: r.customerIds.length + (r.customerId ? 0 : r.leadIds.length),
+        trips: r.customerId ? tripsOf(r.customerIds) : 0,
         sortAt: r.sortAt,
       }
     }),

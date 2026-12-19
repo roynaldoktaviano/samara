@@ -1,9 +1,14 @@
 import type { Prisma, PrismaClient, WhatsappBrand } from '@prisma/client'
+import { BOOKING_STAGES, type LeadStage } from '@/lib/lead-pipeline'
 import { toE164 } from '@/lib/contact-identity'
 import { OPEN_STAGES, nextDealOrderId, sameGuestName } from '@/lib/deal-maker'
 import { syncLeadStageFromBooking } from '@/lib/lead-stage-auto'
 import { amountUsdFields, detectBookingType, enquiryChannelOf } from '@/lib/deal-classify'
 import { refreshDealAttribution } from '@/lib/deal-attribution'
+
+/** Pipeline (brand) of a booking, from its yacht. */
+const brandOfYacht = (name: string | null | undefined): WhatsappBrand =>
+  /siloina/i.test(name ?? '') ? 'SILOINA' : /otium/i.test(name ?? '') ? 'OTIUM' : /mischief/i.test(name ?? '') ? 'MISCHIEF' : 'SAMARA'
 
 /**
  * A new booking takes over its person's open deal on the Sales Pipeline: for every lead converted
@@ -18,7 +23,7 @@ export async function linkBookingDeals(db: PrismaClient, bookingId: string, peop
     select: { id: true, tripType: true, startDate: true, endDate: true, guestCount: true, totalPrice: true, currency: true, source: true, createdAt: true, agentId: true, customer: { select: { name: true } }, yacht: { select: { name: true } }, deals: { select: { id: true } } },
   })
   if (!booking) return
-  const brand: WhatsappBrand = /siloina/i.test(booking.yacht?.name ?? '') ? 'SILOINA' : /otium/i.test(booking.yacht?.name ?? '') ? 'OTIUM' : /mischief/i.test(booking.yacht?.name ?? '') ? 'MISCHIEF' : 'SAMARA'
+  const brand = brandOfYacht(booking.yacht?.name)
   const linked = new Set(booking.deals.map(d => d.id))
 
   for (const p of people) {
@@ -95,6 +100,8 @@ export type DealMatchInput = {
   guestCount?: number | null
   salespersonId?: string | null
   excludeDealIds?: string[]
+  /** Backfill only: a Won deal (a Freshsales sale never tied to its booking) is a candidate too. */
+  includeWon?: boolean
 }
 
 export type DealCandidate = {
@@ -139,7 +146,7 @@ export async function dealCandidatesForBooking(db: PrismaClient, p: DealMatchInp
 
   const deals = await db.deal.findMany({
     where: {
-      deletedAt: null, bookingId: null, isTest: false, stage: { in: OPEN_STAGES }, OR: who,
+      deletedAt: null, bookingId: null, isTest: false, stage: { in: p.includeWon ? [...OPEN_STAGES, 'CLOSED_WON'] : OPEN_STAGES }, OR: who,
       ...(p.excludeDealIds?.length && { id: { notIn: p.excludeDealIds } }),
     },
     select: {
@@ -201,7 +208,7 @@ export type AttachResult = { ok: true } | { ok: false; status: number; error: st
  * Puts a deal on a booking (manual "Link booking" / the wizard's pick / auto-link): the booked trip
  * facts go onto the deal, then the booking moves it (Booking Confirmation → Invoice → Won).
  */
-export async function attachDealToBooking(db: PrismaClient, dealId: string, bookingId: string, userId: string | null): Promise<AttachResult> {
+export async function attachDealToBooking(db: PrismaClient, dealId: string, bookingId: string, userId: string | null, opts: { backdate?: boolean } = {}): Promise<AttachResult> {
   const [deal, booking] = await Promise.all([
     db.deal.findFirst({ where: { id: dealId, deletedAt: null }, select: { id: true, stage: true, bookingId: true, bookingType: true, leadId: true, guestName: true, agentId: true } }),
     db.booking.findUnique({ where: { id: bookingId }, select: { id: true, status: true, customerId: true, tripType: true, source: true, startDate: true, endDate: true, guestCount: true, agentId: true, customer: { select: { name: true } }, yacht: { select: { name: true } } } }),
@@ -209,7 +216,8 @@ export async function attachDealToBooking(db: PrismaClient, dealId: string, book
   if (!deal) return { ok: false, status: 404, error: 'Deal not found' }
   if (!booking) return { ok: false, status: 404, error: 'Booking not found' }
   if (deal.bookingId && deal.bookingId !== bookingId) return { ok: false, status: 409, error: 'This deal is already linked to another booking.' }
-  if (deal.stage === 'CLOSED_WON' || deal.stage === 'CLOSED_LOST') return { ok: false, status: 409, error: 'Won / Lost deals are read-only — link the booking to an open deal.' }
+  // Backfill may tie a Won deal (a Freshsales sale) to its booking; live links never touch Won / Lost
+  if (deal.stage === 'CLOSED_LOST' || (deal.stage === 'CLOSED_WON' && !opts.backdate)) return { ok: false, status: 409, error: 'Won / Lost deals are read-only — link the booking to an open deal.' }
   if (booking.status === 'cancelled') return { ok: false, status: 409, error: 'This booking is cancelled.' }
 
   await db.deal.update({
@@ -226,31 +234,144 @@ export async function attachDealToBooking(db: PrismaClient, dealId: string, book
   // The lead's booking history shows it too (the lead itself stays — it's the enquirer, e.g. the agent)
   if (deal.leadId) await db.lead.updateMany({ where: { id: deal.leadId, bookingId: null }, data: { bookingId: booking.id } })
   await refreshDealAttribution(db, [deal.id]).catch(e => console.error('[deal-booking] attribution', e))
-  await syncLeadStageFromBooking(db, booking.id, userId)
+  if (opts.backdate) await syncBookingDealsBackdated(db, booking.id)
+  else await syncLeadStageFromBooking(db, booking.id, userId)
   return { ok: true }
 }
 
 /**
- * After a booking is created / completed: an explicit pick from the wizard wins; `'none'` skips;
- * otherwise, when no deal took the booking, link the single strong candidate (if any).
+ * After a booking is created / completed: an explicit pick from the wizard wins; `'none'` ("none of
+ * these deals") skips the matching; otherwise, when no deal took the booking, link the single strong
+ * candidate (if any). Whatever is left without a deal then gets its own (ensureBookingDeal).
  */
 export async function linkBookingDealAfterCreate(db: PrismaClient, bookingId: string, pick: string | null | undefined, userId: string | null): Promise<void> {
-  if (pick === 'none') return
-  if (pick) {
+  if (pick && pick !== 'none') {
     const r = await attachDealToBooking(db, pick, bookingId, userId)
     if (!r.ok) console.error('[deal-booking] picked deal not linked:', r.error)
-    return
+  } else if (pick !== 'none') {
+    await autoLinkBookingDeal(db, bookingId, userId)
   }
+  await ensureBookingDeal(db, bookingId, userId)
+}
+
+/** The single strong open-deal candidate of a booking that has no deal yet, linked. */
+async function autoLinkBookingDeal(db: PrismaClient, bookingId: string, userId: string | null, opts: { backdate?: boolean } = {}): Promise<boolean> {
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
     select: { agentId: true, customerId: true, tripType: true, startDate: true, guestCount: true, salespersonId: true, status: true, isComplimentary: true, _count: { select: { deals: true } }, guests: { select: { customerId: true } } },
   })
   // Complimentary / collaboration trips are no sale — never put a pipeline deal on them by guesswork
-  if (!booking || booking._count.deals > 0 || booking.isComplimentary || booking.status === 'on_hold' || booking.status === 'cancelled') return
+  if (!booking || booking._count.deals > 0 || booking.isComplimentary || booking.status === 'on_hold' || booking.status === 'cancelled') return false
   const candidates = await dealCandidatesForBooking(db, {
     agentId: booking.agentId, customerIds: [booking.customerId, ...booking.guests.map(g => g.customerId).filter((x): x is string => !!x)],
     tripType: booking.tripType, startDate: booking.startDate, guestCount: booking.guestCount, salespersonId: booking.salespersonId,
+    includeWon: !!opts.backdate,
   })
   const pickDeal = pickAutoLinkDeal(candidates, booking.salespersonId)
-  if (pickDeal) await attachDealToBooking(db, pickDeal.id, bookingId, userId)
+  if (!pickDeal) return false
+  const r = await attachDealToBooking(db, pickDeal.id, bookingId, userId, opts)
+  return r.ok
+}
+
+// ── Every real booking has a deal (Roy, 19 Dec 2026) ─────────────────────────────────────────
+// A booking made without an enquiry on the board (a guest picked from the Guests list, a walk-in,
+// an agent booking nobody chatted about) still gets a Sales Pipeline card at Send Booking
+// Confirmation, owned by the booking's salesperson; invoice / payments then move it on like any
+// other. Never for on-hold / cancelled / complimentary bookings. A live booking for a trip that has
+// already ended (the admin back-filling past open trips) is skipped; the one-off backfill
+// (scripts/_backfill-booking-deals.tmp.ts) does those with their real dates instead.
+
+export type EnsureResult = { dealId: string; action: 'linked' | 'created' } | null
+
+export async function ensureBookingDeal(db: PrismaClient, bookingId: string, userId: string | null, opts: { backfill?: boolean } = {}): Promise<EnsureResult> {
+  const booking = await db.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true, status: true, isComplimentary: true, tripType: true, source: true, startDate: true, endDate: true, guestCount: true,
+      totalPrice: true, createdAt: true, agentId: true, customerId: true, salespersonId: true,
+      customer: { select: { name: true } }, yacht: { select: { name: true } }, _count: { select: { deals: true } },
+    },
+  })
+  if (!booking || booking._count.deals > 0 || booking.isComplimentary || booking.status === 'on_hold' || booking.status === 'cancelled') return null
+  if (!opts.backfill && booking.endDate < new Date()) return null
+
+  // Backfill: an open deal of the same person / agent + trip is this booking's — link it first
+  if (opts.backfill && await autoLinkBookingDeal(db, bookingId, userId, { backdate: true })) {
+    const d = await db.deal.findFirst({ where: { bookingId, deletedAt: null }, select: { id: true } })
+    return d ? { dealId: d.id, action: 'linked' } : null
+  }
+
+  const agent = booking.source === 'AGENT'
+  const enquiryChannel = agent ? 'AGENT' as const : null
+  const bookingType = agent ? 'AGENT' as const : await detectBookingType(db, { customerId: booking.customerId, enquiryChannel, at: booking.createdAt })
+  const at = opts.backfill ? booking.createdAt : new Date()
+  const d = await db.deal.create({
+    data: {
+      orderId: await nextDealOrderId(db), customerId: booking.customerId, bookingId: booking.id, brand: brandOfYacht(booking.yacht?.name),
+      tripType: booking.tripType, enquiryTripType: booking.tripType, stage: 'BOOKING_CONFIRMATION', stageUpdatedAt: at, stageUpdatedById: userId,
+      ownerId: booking.salespersonId, ownerAssignedAt: booking.salespersonId ? at : null,
+      travelStartDate: booking.startDate, travelEndDate: booking.endDate, guestCount: booking.guestCount,
+      // Booking.totalPrice is always USD (booking.currency is only how the guest is invoiced)
+      amount: booking.totalPrice, currency: 'USD', ...(await amountUsdFields(db, booking.totalPrice, 'USD')),
+      channel: 'BOOKING', productInterest: booking.yacht?.name ?? null, enquiryChannel, bookingType,
+      agentId: booking.agentId, guestName: agent ? booking.customer.name : null,
+      // Backfill: made when the booking was, and never sent to Google / Meta as a fresh conversion
+      ...(opts.backfill && { createdAt: booking.createdAt, neverUpload: true }),
+    },
+    select: { id: true },
+  })
+  await refreshDealAttribution(db, [d.id]).catch(e => console.error('[deal-booking] attribution', e))
+  if (opts.backfill) await syncBookingDealsBackdated(db, booking.id)
+  else await syncLeadStageFromBooking(db, booking.id, userId)
+  return { dealId: d.id, action: 'created' }
+}
+
+const earliest = (dates: (Date | null | undefined)[]) =>
+  dates.filter((d): d is Date => !!d).sort((a, b) => +a - +b)[0] ?? null
+
+/**
+ * syncLeadStageFromBooking with the booking's real dates instead of "now" (backfill): the deal
+ * enters Booking Confirmation when the booking was made, Invoice when it was first invoiced and Won
+ * when the first payment was confirmed — so the Won column and the stage history (DealStageChange,
+ * written by the deal_stage_history trigger from stageUpdatedAt) show when it really happened.
+ */
+export async function syncBookingDealsBackdated(db: PrismaClient, bookingId: string): Promise<void> {
+  const b = await db.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      status: true, depositPaid: true, totalPrice: true, createdAt: true,
+      payments: { select: { status: true, invoiceGeneratedAt: true, confirmedAt: true, paymentDate: true, createdAt: true } },
+      deals: { where: { deletedAt: null }, select: { id: true, stage: true, stageUpdatedAt: true, paymentStatus: true, amount: true } },
+    },
+  })
+  if (!b || b.deals.length === 0 || b.status === 'cancelled' || b.status === 'on_hold') return
+
+  const confirmed = b.payments.filter(p => p.status === 'confirmed')
+  const invoicedAt = earliest(b.payments.filter(p => !['cancelled', 'rejected'].includes(p.status)).map(p => p.invoiceGeneratedAt))
+  const paid = b.depositPaid > 0 || confirmed.length > 0 || ['partially_paid', 'fully_paid', 'completed'].includes(b.status)
+  const paidAt = paid ? (earliest(confirmed.map(p => p.confirmedAt ?? p.paymentDate ?? p.createdAt)) ?? invoicedAt ?? b.createdAt) : null
+  const payment = ['fully_paid', 'completed'].includes(b.status) ? 'PAID' : paid ? 'DEPOSIT_PAID' : null
+
+  const steps: [LeadStage, Date][] = [['BOOKING_CONFIRMATION', b.createdAt]]
+  if (invoicedAt && (!paidAt || invoicedAt <= paidAt)) steps.push(['INVOICE_SENT', invoicedAt])
+  if (paidAt) steps.push(['CLOSED_WON', paidAt])
+
+  for (const deal of b.deals) {
+    if (payment && deal.stage !== 'CLOSED_LOST' && deal.paymentStatus !== payment && !(deal.paymentStatus === 'PAID' && payment === 'DEPOSIT_PAID')) {
+      await db.deal.update({ where: { id: deal.id }, data: { paymentStatus: payment } })
+    }
+    if (deal.stage === 'CLOSED_WON' || deal.stage === 'CLOSED_LOST') continue
+    if (paidAt && !(deal.amount && deal.amount > 0) && b.totalPrice > 0) {
+      await db.deal.update({ where: { id: deal.id }, data: { amount: b.totalPrice, currency: 'USD', amountUsd: b.totalPrice, fxRate: 1 } })
+    }
+    let stage: LeadStage = deal.stage
+    let at = deal.stageUpdatedAt ?? b.createdAt
+    for (const [to, when] of steps) {
+      if (BOOKING_STAGES.indexOf(stage) >= BOOKING_STAGES.indexOf(to)) continue
+      if (when > at) at = when
+      const r = await db.deal.updateMany({ where: { id: deal.id, stage }, data: { stage: to, stageUpdatedAt: at, stageUpdatedById: null } })
+      if (!r.count) break
+      stage = to
+    }
+  }
 }

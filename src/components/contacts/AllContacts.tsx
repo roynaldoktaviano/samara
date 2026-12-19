@@ -13,6 +13,7 @@ import { nameInitials } from '@/components/leads/lead-ui'
 import { CONTACT_TAGS, CONTACT_TAG_CLASS, CONTACT_TAG_LABEL, type ContactTag } from '@/lib/contact-tags'
 import { LEAD_STAGE_COLOR, LEAD_STAGE_LABEL, type LeadStage } from '@/lib/lead-pipeline'
 import { formatDate } from '@/lib/format'
+import { ContactTagPills } from './ContactTagPills'
 
 type ContactRow = {
   key: string
@@ -27,6 +28,8 @@ type ContactRow = {
   owner: { id: string; name: string | null } | null
   stage: string | null
   leadCount: number
+  /** Duplicate records of this person folded into the row */
+  records: number
   trips: number
   sortAt: string
 }
@@ -43,12 +46,14 @@ const anchorOf = (o: ContactRow['open']) =>
  * leads, guests, lead-magnet downloaders and newsletter subscribers, tagged with all that apply.
  * A row opens the Contact profile (ContactProfile.tsx).
  */
-export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking }: {
+export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenDeal }: {
   onOpenWhatsapp?: (conversationId: string) => void
   onOpenMetaChat?: (conversationId: string) => void
   onOpenEmail?: (conversationId: string) => void
   onOpenLeadMagnet?: (sendId: string) => void
   onOpenBooking?: (bookingId: string) => void
+  /** A deal's page on Sales Pipeline (from the contact profile's Deals) */
+  onOpenDeal?: (dealId: string) => void
 }) {
   const [data, setData] = useState<ContactsResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -103,6 +108,7 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
         onOpenEmail={onOpenEmail}
         onOpenLeadMagnet={onOpenLeadMagnet}
         onOpenBooking={onOpenBooking}
+        onOpenDeal={onOpenDeal}
       />
     )
   }
@@ -224,7 +230,11 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
                           </div>
                           <div className="min-w-0">
                             <p className="font-medium truncate max-w-[220px]">{r.name || '—'}</p>
-                            {r.leadCount > 1 && <p className="text-xs text-muted-foreground">{r.leadCount} leads</p>}
+                            {(r.leadCount > 1 || r.records > 1) && (
+                              <p className="text-xs text-muted-foreground">
+                                {[r.leadCount > 1 && `${r.leadCount} leads`, r.customerId && r.records > 1 && `${r.records} guest profiles`].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
                           </div>
                         </div>
                       </TableCell>
@@ -237,9 +247,7 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          {r.tags.map(t => (
-                            <span key={t} className={`rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${CONTACT_TAG_CLASS[t]}`}>{CONTACT_TAG_LABEL[t]}</span>
-                          ))}
+                          <ContactTagPills tags={r.tags} />
                         </div>
                       </TableCell>
                       <TableCell className="text-sm whitespace-nowrap">{r.owner?.name ?? <span className="text-muted-foreground">—</span>}</TableCell>

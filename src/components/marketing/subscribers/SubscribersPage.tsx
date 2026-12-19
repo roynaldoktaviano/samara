@@ -77,13 +77,15 @@ function parseCsv(text: string): Record<string, string>[] {
   return (hasHeader ? nonEmpty.slice(1) : nonEmpty).map(r => Object.fromEntries(cols.map((k, i) => [k, (r[i] ?? '').trim()])))
 }
 
-export default function SubscribersPage({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking }: {
+export default function SubscribersPage({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenDeal }: {
   // Contact profile hand-offs (same as on Leads / Guests)
   onOpenWhatsapp?: (conversationId: string) => void
   onOpenMetaChat?: (conversationId: string) => void
   onOpenEmail?: (conversationId: string) => void
   onOpenLeadMagnet?: (sendId: string) => void
   onOpenBooking?: (bookingId: string) => void
+  /** A deal's page on Sales Pipeline (from the contact profile's Deals) */
+  onOpenDeal?: (dealId: string) => void
 } = {}) {
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
@@ -169,7 +171,7 @@ export default function SubscribersPage({ onOpenWhatsapp, onOpenMetaChat, onOpen
     {profileId && (
       <ContactProfile subscriberId={profileId} backLabel="Subscriber" onBack={closeProfile}
         onOpenWhatsapp={onOpenWhatsapp} onOpenMetaChat={onOpenMetaChat} onOpenEmail={onOpenEmail}
-        onOpenLeadMagnet={onOpenLeadMagnet} onOpenBooking={onOpenBooking} />
+        onOpenLeadMagnet={onOpenLeadMagnet} onOpenBooking={onOpenBooking} onOpenDeal={onOpenDeal} />
     )}
     {detailId && !profileId && <SubscriberDetailPage id={detailId} onBack={closeDetail} onOpenProfile={() => openProfile(detailId)} />}
     {/* The list stays mounted (hidden) under a detail page, so Back keeps filters and page. */}

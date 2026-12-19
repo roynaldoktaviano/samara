@@ -74,7 +74,7 @@ export default function BookingDealPicker({ agentId, customerIds, tripType, star
               {c.owner?.name ? ` · ${c.owner.name}` : ''}
             </SelectItem>
           ))}
-          <SelectItem value={NO_DEAL}>Don&apos;t link a deal</SelectItem>
+          <SelectItem value={NO_DEAL}>None of these — start a new deal</SelectItem>
         </SelectContent>
       </Select>
     </div>

@@ -12,9 +12,11 @@ import { leadMagnetSendIdOf } from '@/components/leads/lead-ui'
 import type { ContactInquiry } from './types'
 
 /** Website / instant-form enquiries and chat first-contacts of the person, one newest-first timeline. */
-export default function ContactActivity({ inquiries, contacts, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onAttribution }: {
+export default function ContactActivity({ inquiries, contacts, limit, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onAttribution }: {
   inquiries: ContactInquiry[] | null
   contacts: LeadContact[] | null
+  /** Newest N only (the profile's Overview); the full list lives in Enquiries & Chats. */
+  limit?: number
   onOpenWhatsapp?: (id: string) => void
   onOpenMetaChat?: (id: string) => void
   onOpenEmail?: (id: string) => void
@@ -26,7 +28,7 @@ export default function ContactActivity({ inquiries, contacts, onOpenWhatsapp, o
 
   return (
     <div className="space-y-2 text-sm">
-      {pairChatInquiries(contacts, inquiries).map(({ inq, chat }) => {
+      {pairChatInquiries(contacts, inquiries).slice(0, limit ?? Infinity).map(({ inq, chat }) => {
         if (chat) {
           const openChat = chat.whatsappConversationId && onOpenWhatsapp
             ? () => onOpenWhatsapp(chat.whatsappConversationId!)

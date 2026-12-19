@@ -359,8 +359,11 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           let chatLeadId: string | null = isNoLeadChatCategory(existing?.category) ? null : existing?.leadId ?? null
           let chatLeadJustLinked = false
           let leadCreated = false
+          // A reaction stays in the chat only — it makes/links no Lead and moves no pipeline or deal
+          // (Roy, 19 Dec 2026; same for Instagram/Messenger in src/lib/meta-dm.ts).
+          const isReaction = msg.type === 'reaction'
           try {
-            if (!chatLeadId && (isNewConversation || existing?.category === 'UNSORTED')) {
+            if (!isReaction && !chatLeadId && (isNewConversation || existing?.category === 'UNSORTED')) {
               ({ leadId: chatLeadId, created: leadCreated } = await autoLinkNewConversation(db, conversation.id, { createLead: true }))
             }
             chatLeadJustLinked = !!chatLeadId && !existing?.leadId
@@ -439,7 +442,7 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           // Then the contact goes into the lead's history: always when the chat just got its Lead,
           // else when they'd been quiet 24h+ (src/lib/lead-contact.ts).
           try {
-            const leadId = chatLeadId
+            const leadId = isReaction ? null : chatLeadId
             if (leadId && (chatLeadJustLinked || (existing && isNewContactSession(existing.lastInboundAt)))) {
               await recordLeadContact(db, { leadId, channel: 'WHATSAPP', brand, whatsappConversationId: conversation.id, message: preview, isFirstContact: leadCreated })
             }
@@ -466,7 +469,7 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
           // Deal rules (parity B, src/lib/deal-maker.ts): a new Sales chat contact opens a deal in New
           // Enquiry, or joins this brand's open deal (+ 4h task when it came from an ad / website tap).
           let dealMakerRan = false
-          if (chatLeadId && (chatLeadJustLinked || isSessionStart || origin?.kind === 'AD')) {
+          if (!isReaction && chatLeadId && (chatLeadJustLinked || isSessionStart || origin?.kind === 'AD')) {
             dealMakerRan = true
             await runChatDealMaker(db, { leadId: chatLeadId, brand, channel: 'WHATSAPP', whatsappConversationId: conversation.id, origin, text: preview, at: sentAt, tenantId: tenant.id, skipPushFor: alreadyBuzzed })
               .catch(e => console.error('[whatsapp webhook] deal maker failed', e))

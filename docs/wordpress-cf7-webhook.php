@@ -1,5 +1,7 @@
 <?php
-
+// LEGACY (Code Snippets version). Superseded on 19 Dec 2026 by the plugin
+// docs/wordpress-plugin/samara-erp-tracking/ (zip: docs/wordpress-plugin/samara-erp-tracking.zip) —
+// same behaviour; change the plugin, not this file.
 
 if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 

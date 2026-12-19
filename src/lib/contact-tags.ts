@@ -28,3 +28,10 @@ export const CONTACT_TAG_CLASS: Record<ContactTag, string> = {
   GUEST: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
   SUBSCRIBER: 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300',
 }
+
+/** Which of LEAD_FORM / IMPORTED / LEAD a lead is — the TS twin of FORM_LEAD / IMPORTED_LEAD in src/lib/contacts-list.ts. */
+export function leadContactTag(l: { entrySource: string | null; leadTag: string | null; freshsalesContactId: string | null; freshsalesDealId: string | null }): ContactTag {
+  if (l.entrySource === 'WEBSITE_FORM' || l.entrySource === 'INSTANT_FORM' || l.leadTag === 'FORM_LEAD') return 'LEAD_FORM'
+  if ((l.entrySource ?? 'OTHER') === 'OTHER' && (l.freshsalesContactId || l.freshsalesDealId)) return 'IMPORTED'
+  return 'LEAD'
+}

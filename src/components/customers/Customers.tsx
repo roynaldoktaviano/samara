@@ -46,11 +46,13 @@ interface Guest {
 }
 
 /* ─── Main Component ─────────────────────────────────────────────────────── */
-export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet }: {
+export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenDeal }: {
   // Opens this guest's Contact profile straight away (Sales Pipeline / Leads "Guest profile" link).
   deepLinkId?: string | null
   onDeepLinkHandled?: () => void
   onOpenBooking?: (bookingId: string) => void
+  /** A deal's page on Sales Pipeline (from the contact profile's Deals) */
+  onOpenDeal?: (dealId: string) => void
   // Contact profile hand-offs (chats / lead magnet), same as on Leads
   onOpenWhatsapp?: (conversationId: string) => void
   onOpenMetaChat?: (conversationId: string) => void
@@ -469,6 +471,7 @@ export default function Guests({ deepLinkId, onDeepLinkHandled, onOpenBooking, o
           onOpenEmail={onOpenEmail}
           onOpenLeadMagnet={onOpenLeadMagnet}
           onOpenBooking={onOpenBooking}
+          onOpenDeal={onOpenDeal}
         />
       )}
 

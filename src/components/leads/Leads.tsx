@@ -153,7 +153,7 @@ const FAILURE_REASON_LABEL: Record<WebhookFailure['reason'], string> = {
 }
 
 /* ─── Main Component ─────────────────────────────────────────────────────── */
-export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenGuest }: {
+export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenGuest, onOpenDeal }: {
   // "New lead" notice / push clicked → open that lead's detail once.
   deepLinkId?: string | null
   onDeepLinkHandled?: () => void
@@ -166,6 +166,8 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
   onOpenLeadMagnet?: (sendId: string) => void
   // Booking-history rows / guest profile link in the lead detail.
   onOpenBooking?: (bookingId: string) => void
+  /** A deal's page on Sales Pipeline (from the contact profile's Deals) */
+  onOpenDeal?: (dealId: string) => void
   onOpenGuest?: (guestId: string) => void
 } = {}) {
   const { data: session } = useSession()
@@ -1080,6 +1082,7 @@ export default function Leads({ deepLinkId, onDeepLinkHandled, onOpenWhatsapp, o
           onOpenEmail={onOpenEmail}
           onOpenLeadMagnet={onOpenLeadMagnet}
           onOpenBooking={onOpenBooking}
+          onOpenDeal={onOpenDeal}
         />
       )}
 

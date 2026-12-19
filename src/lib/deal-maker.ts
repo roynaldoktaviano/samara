@@ -8,6 +8,7 @@ import { formatDealName } from '@/lib/deal-name'
 import { detectBookingType, enquiryChannelOf } from '@/lib/deal-classify'
 import { refreshDealAttribution } from '@/lib/deal-attribution'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { guestFollowsLeadOwner } from '@/lib/customer-lead-link'
 
 /**
  * Deal maker — the ERP's version of Freshsales snippet 92 (go-live parity checklist, section B).
@@ -342,6 +343,7 @@ export async function runDealMaker(db: Db, input: DealMakerInput): Promise<DealM
     const { count } = await db.lead.updateMany({ where: { id: person.cardLeadId, ownerId: from }, data: { ownerId, ownerAssignedAt: at } })
     if (count) {
       await db.leadAssignmentLog.create({ data: { leadId: person.cardLeadId, fromUserId: from, toUserId: ownerId, reason: 'AUTO_DISTRIBUTION' } })
+      await guestFollowsLeadOwner(db, person.cardLeadId, ownerId)
       const heldByNobody = { leadId: person.cardLeadId, OR: [{ assignedToId: null }, ...(from ? [{ assignedToId: from }] : [])] }
       await db.whatsappConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })
       await db.instagramConversation.updateMany({ where: heldByNobody, data: { assignedToId: ownerId } })

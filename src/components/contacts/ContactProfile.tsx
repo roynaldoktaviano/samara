@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type React from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import {
@@ -13,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TabsContent } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -33,7 +32,9 @@ import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import EmailFollowUpDialog from '@/components/email-inbox/EmailFollowUpDialog'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
-import { DETAIL_TAB, LeadMagnetPill, OwnerChangeAck, SubscriberPill, TabCount, UNOWNED_OWNER, nameInitials, type SalesOwnerOption } from '@/components/leads/lead-ui'
+import { OwnerChangeAck, UNOWNED_OWNER, nameInitials, type SalesOwnerOption } from '@/components/leads/lead-ui'
+import { ContactTagPills } from './ContactTagPills'
+import { DetailList, LinkedRow, RecordHeading, RecordHero, RecordPage, RecordSection, StageProgress, Tile } from '@/components/shared/RecordPage'
 import ContactActivity from './ContactActivity'
 import ContactTrips from './ContactTrips'
 import ContactMarketing from './ContactMarketing'
@@ -41,9 +42,10 @@ import ContactRelated, { type OpenContact } from './ContactRelated'
 import LinkRecordDialog from './LinkRecordDialog'
 import type { ContactDeal, ContactGuestDetail, ContactInquiry, ContactLeadDetail, ContactMarketing as MarketingData, ContactPageView, ContactPerson, ContactRelated as RelatedData } from './types'
 
-const SECTION = 'text-xs font-semibold text-muted-foreground uppercase tracking-wide'
 // More leads than this for one person is a data problem, not a profile — the rest stay one click away.
 const MAX_LEADS_LOADED = 5
+/** Newest enquiries / chats shown on the Overview before "View all" (Enquiries & Chats tab). */
+const OVERVIEW_SUBMISSIONS = 3
 
 const byNewest = <T,>(at: (x: T) => string) => (a: T, b: T) => at(b).localeCompare(at(a))
 function mergeById<T extends { id: string }>(lists: T[][]): T[] {
@@ -53,33 +55,6 @@ function mergeById<T extends { id: string }>(lists: T[][]): T[] {
 }
 const getJson = <T,>(url: string, fallback: T): Promise<T> =>
   fetch(url).then(r => (r.ok ? r.json() : fallback)).catch(() => fallback)
-
-type DetailRow = [typeof Mail, string, string | number | null | undefined]
-function DetailList({ rows }: { rows: DetailRow[] }) {
-  const shown = rows.filter(([, , v]) => v !== null && v !== undefined && v !== '')
-  if (!shown.length) return <p className="text-xs text-muted-foreground">Nothing recorded yet</p>
-  return (
-    <dl className="space-y-2.5 text-sm">
-      {shown.map(([Icon, label, value]) => (
-        <div key={label} className="grid grid-cols-[16px_104px_minmax(0,1fr)] items-start gap-2.5">
-          <Icon className="h-4 w-4 text-muted-foreground mt-0.5" />
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="font-medium [overflow-wrap:anywhere] whitespace-pre-wrap">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-function Tile({ icon: Icon, label, onClick, children }: { icon: typeof Mail; label: string; onClick?: () => void; children: React.ReactNode }) {
-  const C = onClick ? 'button' : 'div'
-  return (
-    <C {...(onClick && { type: 'button' as const, onClick })} className={`text-left rounded-xl border bg-card p-4 min-w-0 ${onClick ? 'hover:bg-muted/40 transition-colors' : ''}`}>
-      <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Icon className="h-3.5 w-3.5" /> {label}</p>
-      {children}
-    </C>
-  )
-}
 
 /**
  * Contact profile — one page for one person (Freshsales-style): their lead(s), guest profile, deals,
@@ -100,6 +75,8 @@ type ContactProfileProps = {
   onOpenEmail?: (conversationId: string) => void
   onOpenLeadMagnet?: (sendId: string) => void
   onOpenBooking?: (bookingId: string) => void
+  /** The deal page on Sales Pipeline (src/components/leads/DealProfile.tsx). */
+  onOpenDeal?: (dealId: string) => void
 }
 
 /**
@@ -129,7 +106,7 @@ export default function ContactProfile(props: ContactProfileProps) {
 
 function ContactProfileView({
   leadId, customerId, subscriberId, backLabel, onBack, onChanged,
-  onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenContact,
+  onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenDeal, onOpenContact,
 }: ContactProfileProps & { onOpenContact?: OpenContact }) {
   const { data: session } = useSession()
   const role = (session?.user as { role?: string })?.role ?? ''
@@ -365,51 +342,48 @@ function ContactProfileView({
   const openDeals = deals.filter(d => d.stage !== 'CLOSED_WON' && d.stage !== 'CLOSED_LOST')
 
   return (
-    <div className="space-y-4" id="contact-profile-top">
-      <div className="flex items-center">
-        <Button variant="outline" size="sm" onClick={onBack} aria-label={`Back to ${backLabel}`} className="max-md:rounded-full">
-          <ChevronLeft className="h-4 w-4 mr-1" /> {backLabel}
-        </Button>
-      </div>
-
-      {!person ? (
-        <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <Skeleton className="h-96 rounded-xl" />
-          <Skeleton className="h-96 rounded-xl" />
-        </div>
-      ) : (
-        <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)] items-start">
-          {/* ── Profile ─────────────────────────────────────────────── */}
-          <div className="space-y-4 min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+    <>
+      <RecordPage
+        id="contact-profile-top"
+        backLabel={backLabel}
+        onBack={onBack}
+        loading={!person}
+        tab={tab}
+        onTabChange={setTab}
+        tabs={[
+          { value: 'overview', icon: LayoutGrid, label: 'Overview' },
+          { value: 'activity', icon: Inbox, label: 'Enquiries & Chats', count: timeline?.length },
+          { value: 'conversations', icon: MessagesSquare, label: 'Conversations', show: hasLead },
+          { value: 'trips', icon: Ship, label: 'Trips', count: guest ? trips.length : null, show: hasGuest },
+          { value: 'related', icon: Users, label: 'Related', count: related?.people.length, show: hasGuest },
+          { value: 'marketing', icon: Send, label: 'Marketing' },
+          { value: 'attribution', icon: Target, label: 'Attribution', show: hasLead || hasGuest },
+          { value: 'journey', icon: Route, label: 'Website Journey', count: pageViews?.length },
+        ]}
+        aside={person && (
+          <>
             <Card className="py-0 gap-0 overflow-hidden">
-              <div className="p-5 space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="h-14 w-14 rounded-full bg-primary/10 text-primary flex items-center justify-center text-lg font-semibold shrink-0" aria-hidden>
-                    {nameInitials(name)}
-                  </div>
-                  <div className="min-w-0 flex-1">
+              <RecordHero
+                kind={hasLead ? 'Contact' : hasGuest ? 'Guest' : 'Subscriber'}
+                initials={nameInitials(name)}
+                title={
+                  <>
                     <h3 className="text-xl font-bold tracking-tight leading-tight break-words">{name || '—'}</h3>
                     {lead?.dealName && lead.dealName !== name && (
-                      <p className="text-xs font-medium text-primary break-words mt-0.5">{lead.dealName}</p>
+                      <p className="text-xs font-medium text-primary-strong break-words mt-1">{lead.dealName}</p>
                     )}
-                    <div className="flex flex-wrap gap-1.5 mt-2">
+                  </>
+                }
+                badges={<>
                       {leadRow && <Badge className={`${LEAD_STAGE_COLOR[leadRow.stage]} border-transparent`}>{LEAD_STAGE_LABEL[leadRow.stage]}</Badge>}
-                      {hasGuest && (
-                        <Badge variant="outline" className="font-normal border-primary/30 text-primary">
-                          <Ship className="h-3 w-3" /> Guest{guest ? ` · ${realTrips.length} trip${realTrips.length === 1 ? '' : 's'}` : ''}
-                        </Badge>
-                      )}
-                      {!hasLead && !hasGuest && <Badge variant="outline" className="font-normal">Subscriber only</Badge>}
+                      <ContactTagPills size="md" tags={person.tags}
+                        extra={guest ? { GUEST: `${realTrips.length} trip${realTrips.length === 1 ? '' : 's'}` } : undefined} />
                       {leadRow?.entrySource && (
                         <Badge variant="outline" className="font-normal text-muted-foreground">via {LEAD_ENTRY_SOURCE_LABEL[leadRow.entrySource]}</Badge>
                       )}
-                      {subscriberSince && <SubscriberPill subscriber={{ source: subscriberSince.source, subscribedAt: subscriberSince.subscribedAt }} />}
-                      <LeadMagnetPill sends={marketing?.leadMagnets} />
                       {unsubscribed && <span className="inline-flex items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">Unsubscribed</span>}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
+</>}
+                actions={<>
                   {canFollowUp && phone && (
                     <Button size="sm" variant="outline" className="flex-1 text-success border-success/30 hover:bg-success/10 hover:text-success" onClick={() => setWaOpen(true)}>
                       <MessageCircle className="h-3.5 w-3.5 mr-1.5" /> WhatsApp
@@ -443,51 +417,64 @@ function ContactProfileView({
                       <Edit className="h-4 w-4" />
                     </Button>
                   )}
-                </div>
-              </div>
+</>}
+              />
 
-              <div className="border-t px-5 py-4">
-                <p className={`${SECTION} mb-3`}>Details</p>
-                <DetailList rows={[
-                  [Mail, 'Email', email],
+              <RecordSection title="Contact" icon={UserRound} tone="teal">
+                <DetailList empty="No contact details yet" rows={[
+                  [Mail, 'Email', email, true],
                   [Phone, 'Phone', phone],
-                  [Instagram, 'Instagram', lead?.instagram ? `@${lead.instagram}` : null],
                   [Globe, 'Country', lead?.nationality || guest?.nationality],
+                  [Instagram, 'Instagram', lead?.instagram ? `@${lead.instagram}` : null],
                   [UserRound, 'Sales Owner', isAdmin && leadRow ? null : (owner ? (owner.name || 'Unnamed rep') : hasLead || hasGuest ? 'Unassigned' : null)],
-                  [Ship, 'Interest', lead?.productInterest],
-                  [MapPin, 'Destination', lead?.destination?.name],
-                  [CalendarDays, 'Travel Dates', travelDates],
-                  [Users, 'Guests', lead?.guestCount],
-                  [Star, 'Lead Quality', lead?.leadQuality],
-                  [Wallet, 'Budget', lead && (lead.budgetMin || lead.budgetMax) ? `${lead.budgetCurrency ?? ''} ${lead.budgetMin ?? '?'} - ${lead.budgetMax ?? '?'}`.trim() : null],
-                  [Clock, 'Lead since', leadRow ? formatDate(leadRow.createdAt) : null],
-                  [Clock, 'Guest since', guest ? formatDate(guest.createdAt) : null],
                 ]} />
-              </div>
+              </RecordSection>
+
+              {lead && (
+                <RecordSection title="Trip interest" icon={Ship} tone="gold">
+                  <DetailList empty="Not shared yet" rows={[
+                    [Ship, 'Interest', lead.productInterest, true],
+                    [CalendarDays, 'Travel Dates', travelDates, true],
+                    [MapPin, 'Destination', lead.destination?.name],
+                    [Users, 'Guests', lead.guestCount],
+                    [Wallet, 'Budget', lead.budgetMin || lead.budgetMax ? `${lead.budgetCurrency ?? ''} ${lead.budgetMin ?? '?'} - ${lead.budgetMax ?? '?'}`.trim() : null],
+                    [Star, 'Lead Quality', lead.leadQuality],
+                  ]} />
+                </RecordSection>
+              )}
+
+              {(leadRow || guest) && (
+                <RecordSection title="Record" icon={Clock} tone="mist">
+                  <DetailList rows={[
+                    [Clock, 'Lead since', leadRow ? formatDate(leadRow.createdAt) : null],
+                    [Clock, 'Guest since', guest ? formatDate(guest.createdAt) : null],
+                  ]} />
+                </RecordSection>
+              )}
 
               {guest && (
-                <div className="border-t px-5 py-4">
-                  <p className={`${SECTION} mb-3`}>Guest profile</p>
+                <div className="border-t px-6 py-5">
+                  <div className="mb-4"><RecordHeading icon={Star} tone="gold">Guest profile</RecordHeading></div>
                   <DetailList rows={[
                     [UserRound, 'Gender', guest.gender],
                     [CalendarDays, 'Date of Birth', guest.dateOfBirth ? formatDate(guest.dateOfBirth) : null],
                     [Globe, 'Passport / ID', guest.passport],
                     [CalendarDays, 'Passport Expiry', guest.passportExpiry ? formatDate(guest.passportExpiry) : null],
-                    [MapPin, 'Address', guest.address],
+                    [MapPin, 'Address', guest.address, true],
                     [Phone, 'Emergency', guest.emergencyContact],
                     [Star, 'Dietary', guest.dietaryRequirements],
                     [Star, 'Allergies', guest.allergies],
                     [Star, 'Drinks', guest.drinkPreferences],
                     [Star, 'Equipment', guest.equipmentSizes],
-                    [Edit, 'Ops Notes', guest.operationalNotes],
+                    [Edit, 'Ops Notes', guest.operationalNotes, true],
                   ]} />
                 </div>
               )}
 
               {lead?.notes && (
-                <div className="border-t px-5 py-4 text-sm">
-                  <p className={`${SECTION} mb-2`}>Notes</p>
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{lead.notes}</p>
+                <div className="border-t px-6 py-5 text-sm">
+                  <div className="mb-3"><RecordHeading icon={Edit} tone="muted">Notes</RecordHeading></div>
+                  <p className="leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{lead.notes}</p>
                 </div>
               )}
             </Card>
@@ -495,11 +482,11 @@ function ContactProfileView({
             {/* ── Pipeline stage + sales owner (the selected lead) ── */}
             {leadRow && (
               <Card className="py-0 gap-0">
-                <div className="px-5 py-4 space-y-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <p className={SECTION}>Pipeline Stage</p>
-                    <Badge className={`${LEAD_STAGE_COLOR[leadRow.stage]} border-transparent`}>{LEAD_STAGE_LABEL[leadRow.stage]}</Badge>
-                  </div>
+                <div className="px-6 py-5 space-y-3">
+                  <RecordHeading icon={Target} tone="gold" action={<Badge className={`${LEAD_STAGE_COLOR[leadRow.stage]} border-transparent`}>{LEAD_STAGE_LABEL[leadRow.stage]}</Badge>}>
+                    Pipeline Stage
+                  </RecordHeading>
+                  <StageProgress stage={leadRow.stage} stages={LEAD_STAGES} />
                   {/* Won / Lost deals are read-only except for admins (parity B4) */}
                   <Select value={leadRow.stage} onValueChange={v => changeStage(v as LeadStage)}
                     disabled={!lead || stageBusy || ((leadRow.stage === 'CLOSED_WON' || leadRow.stage === 'CLOSED_LOST') && !isAdmin)}>
@@ -513,8 +500,8 @@ function ContactProfileView({
                   </p>
                 </div>
                 {isAdmin && (
-                  <div className="border-t px-5 py-4 space-y-2.5">
-                    <p className={SECTION}>Sales Owner</p>
+                  <div className="border-t px-6 py-5 space-y-3">
+                    <RecordHeading icon={UserRound} tone="mist">Sales Owner</RecordHeading>
                     <Select
                       value={leadRow.owner?.id ?? UNOWNED_OWNER}
                       onValueChange={v => {
@@ -545,14 +532,14 @@ function ContactProfileView({
 
             {/* ── Linked records: the lead(s), guest and subscriber this person is ── */}
             <Card className="py-0 gap-0">
-              <div className="px-5 py-4 space-y-3 text-sm">
-                <p className={SECTION}>Linked records</p>
+              <div className="px-6 py-5 space-y-4 text-sm">
+                <RecordHeading icon={Link2} tone="teal">Linked records</RecordHeading>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">Lead{person.leads.length > 1 ? `s (${person.leads.length})` : ''}</span>
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Lead{person.leads.length > 1 ? `s (${person.leads.length})` : ''}</span>
                     {hasGuest && (
-                      <button type="button" onClick={() => setLinkMode('lead')} className="text-[11px] text-primary hover:underline flex items-center gap-1">
+                      <button type="button" onClick={() => setLinkMode('lead')} className="text-[11px] font-medium text-primary-strong hover:underline flex items-center gap-1">
                         <Link2 className="h-3 w-3" /> Link lead
                       </button>
                     )}
@@ -560,27 +547,23 @@ function ContactProfileView({
                   {person.leads.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No lead — never enquired, or not linked yet.</p>
                   ) : person.leads.map(l => (
-                    <button key={l.id} type="button" onClick={() => setActiveLeadId(l.id)} disabled={person.leads.length === 1}
-                      className={`w-full text-left rounded-lg border px-2.5 py-1.5 transition-colors ${l.id === activeLeadId && person.leads.length > 1 ? 'border-primary bg-primary/5' : ''} ${person.leads.length > 1 ? 'hover:bg-muted/40' : ''}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium truncate">{l.name}</span>
-                        <span className={`shrink-0 text-[10px] rounded px-1.5 py-0.5 font-medium ${LEAD_STAGE_COLOR[l.stage]}`}>{LEAD_STAGE_LABEL[l.stage]}</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground truncate">
-                        {formatDate(l.createdAt)}{l.entrySource ? ` · ${LEAD_ENTRY_SOURCE_LABEL[l.entrySource]}` : ''}{l.owner ? ` · ${l.owner.name ?? 'Unnamed rep'}` : ''}
-                      </p>
-                    </button>
+                    <div key={l.id} className={l.id === activeLeadId && person.leads.length > 1 ? 'rounded-xl ring-1 ring-primary/60' : ''}>
+                      <LinkedRow icon={UserRound} tone="teal" title={l.name}
+                        meta={`${formatDate(l.createdAt)}${l.entrySource ? ` · ${LEAD_ENTRY_SOURCE_LABEL[l.entrySource]}` : ''}${l.owner ? ` · ${l.owner.name ?? 'Unnamed rep'}` : ''}`}
+                        right={<span className={`shrink-0 text-[10px] rounded-full px-2 py-0.5 font-medium ${LEAD_STAGE_COLOR[l.stage]}`}>{LEAD_STAGE_LABEL[l.stage]}</span>}
+                        onClick={person.leads.length > 1 ? () => setActiveLeadId(l.id) : undefined} />
+                    </div>
                   ))}
                   {person.hiddenLeadCount > 0 && (
                     <p className="text-[11px] text-muted-foreground">+{person.hiddenLeadCount} lead{person.hiddenLeadCount === 1 ? '' : 's'} owned by another rep</p>
                   )}
                 </div>
 
-                <div className="space-y-1.5 border-t pt-3">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">Guest</span>
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Guest{person.otherGuests.length ? `s (${person.otherGuests.length + 1})` : ''}</span>
                     {leadRow && !hasGuest && !person.customerHidden && (
-                      <button type="button" onClick={() => setLinkMode('guest')} className="text-[11px] text-primary hover:underline flex items-center gap-1">
+                      <button type="button" onClick={() => setLinkMode('guest')} className="text-[11px] font-medium text-primary-strong hover:underline flex items-center gap-1">
                         <Link2 className="h-3 w-3" /> Link guest
                       </button>
                     )}
@@ -591,58 +574,47 @@ function ContactProfileView({
                     )}
                   </div>
                   {person.customer ? (
-                    <div className="rounded-lg border px-2.5 py-1.5">
-                      <p className="font-medium truncate">{person.customer.name}</p>
-                      <p className="text-[11px] text-muted-foreground truncate">
-                        {guest ? `${realTrips.length} trip${realTrips.length === 1 ? '' : 's'}` : '…'}
-                        {leadRow?.customerLinkSource === 'MANUAL' ? ' · linked by hand' : leadRow?.customerLinkSource === 'AUTO' ? ' · matched automatically' : ''}
-                      </p>
-                    </div>
+                    <LinkedRow icon={Users} tone="gold" title={person.customer.name}
+                      meta={`${guest ? `${realTrips.length} trip${realTrips.length === 1 ? '' : 's'}` : '…'}${leadRow?.customerLinkSource === 'MANUAL' ? ' · linked by hand' : leadRow?.customerLinkSource === 'AUTO' ? ' · matched automatically' : ''}`} />
                   ) : person.customerHidden ? (
                     <p className="text-xs text-muted-foreground">Linked to a guest profile you can&rsquo;t open (another rep&rsquo;s guest).</p>
                   ) : (
                     <p className="text-xs text-muted-foreground">{leadRow?.customerLinkSource === 'MANUAL' ? 'Marked as not a guest.' : 'Not a guest yet — no booking under this email / phone.'}</p>
                   )}
+                  {person.otherGuests.map(g => (
+                    <LinkedRow key={g.id} icon={Users} tone="muted" title={g.name}
+                      meta={`Same person, another guest profile${g.email ? ` · ${g.email}` : ''}`}
+                      right={<span className="shrink-0 text-[10px] rounded-full px-2 py-0.5 font-medium bg-muted text-muted-foreground">Duplicate</span>}
+                      cta="Open" onClick={onOpenContact ? () => onOpenContact({ customerId: g.id }) : undefined} />
+                  ))}
                 </div>
 
-                <div className="space-y-1.5 border-t pt-3">
-                  <span className="text-xs text-muted-foreground">Subscriber</span>
+                <div className="space-y-2">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Subscriber</span>
                   {subscriberSince ? (
-                    <p className="text-xs">
-                      Since {formatDate(subscriberSince.subscribedAt)}
-                      <span className="text-muted-foreground"> · {marketing!.subscribers.length} subscription{marketing!.subscribers.length === 1 ? '' : 's'}</span>
-                    </p>
+                    <LinkedRow icon={Send} tone="info" title={`Since ${formatDate(subscriberSince.subscribedAt)}`}
+                      meta={`${marketing!.subscribers.length} subscription${marketing!.subscribers.length === 1 ? '' : 's'}`} />
                   ) : (
                     <p className="text-xs text-muted-foreground">{marketing ? 'Not on the subscriber list.' : '…'}</p>
                   )}
                 </div>
               </div>
             </Card>
-          </div>
-
-          {/* ── Tabs ────────────────────────────────────────────────── */}
-          <Tabs value={tab} onValueChange={setTab} className="gap-4 min-w-0">
-            <TabsList className="w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1">
-              <TabsTrigger value="overview" className={DETAIL_TAB}><LayoutGrid /> Overview</TabsTrigger>
-              <TabsTrigger value="activity" className={DETAIL_TAB}><Inbox /> Enquiries &amp; Chats{timeline && <TabCount n={timeline.length} />}</TabsTrigger>
-              {hasLead && <TabsTrigger value="conversations" className={DETAIL_TAB}><MessagesSquare /> Conversations</TabsTrigger>}
-              {hasGuest && <TabsTrigger value="trips" className={DETAIL_TAB}><Ship /> Trips{guest && <TabCount n={trips.length} />}</TabsTrigger>}
-              {hasGuest && <TabsTrigger value="related" className={DETAIL_TAB}><Users /> Related{related && <TabCount n={related.people.length} />}</TabsTrigger>}
-              <TabsTrigger value="marketing" className={DETAIL_TAB}><Send /> Marketing</TabsTrigger>
-              {(hasLead || hasGuest) && <TabsTrigger value="attribution" className={DETAIL_TAB}><Target /> Attribution</TabsTrigger>}
-              <TabsTrigger value="journey" className={DETAIL_TAB}><Route /> Website Journey{pageViews && <TabCount n={pageViews.length} />}</TabsTrigger>
-            </TabsList>
-
+          </>
+        )}
+      >
+        {person && (
+          <>
             {/* Overview: highlights, deals, recent trips, Freshsales history */}
-            <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <TabsContent value="overview" className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {(() => {
                   const latest = timeline?.[0]
                   const at = latest ? (latest.chat?.createdAt ?? latest.inq?.createdAt) : null
                   const label = latest?.chat ? CONTACT_CHANNEL_LABEL[latest.chat.channel] : latest?.inq ? LEAD_ORIGIN_LABEL[classifyLeadOrigin(latest.inq)] : null
                   const msg = latest?.chat?.message || latest?.inq?.message
                   return (
-                    <Tile icon={Inbox} label="Latest enquiry" onClick={() => setTab('activity')}>
+                    <Tile icon={Inbox} tone="info" label="Latest enquiry" onClick={() => setTab('activity')}>
                       {timeline === null ? <Skeleton className="h-4 w-24 mt-2" /> : !latest ? <p className="text-sm text-muted-foreground mt-2">None yet</p> : (
                         <>
                           <p className="text-sm font-medium mt-2 truncate">{label}</p>
@@ -653,7 +625,7 @@ function ContactProfileView({
                     </Tile>
                   )
                 })()}
-                <Tile icon={CalendarDays} label="Travel plan">
+                <Tile icon={CalendarDays} tone="gold" label="Travel plan">
                   {lead && (lead.travelStartDate || lead.travelSeason || lead.guestCount) ? (
                     <>
                       <p className="text-sm font-medium mt-2">{lead.travelStartDate ? formatDate(lead.travelStartDate) : (lead.travelSeason || 'Dates TBC')}</p>
@@ -667,7 +639,7 @@ function ContactProfileView({
                     </>
                   ) : <p className="text-sm text-muted-foreground mt-2">Not shared yet</p>}
                 </Tile>
-                <Tile icon={Target} label="Deals">
+                <Tile icon={Target} tone="teal" label="Deals">
                   {hasLead && Object.keys(leadDetails).length === 0 ? <Skeleton className="h-4 w-24 mt-2" /> : (
                     <>
                       <p className="text-sm font-medium mt-2">{openDeals.length} open · {deals.filter(d => d.stage === 'CLOSED_WON').length} won</p>
@@ -675,7 +647,7 @@ function ContactProfileView({
                     </>
                   )}
                 </Tile>
-                <Tile icon={Ship} label="Trips" onClick={hasGuest ? () => setTab('trips') : undefined}>
+                <Tile icon={Ship} tone="success" label="Trips" onClick={hasGuest ? () => setTab('trips') : undefined}>
                   {!hasGuest ? <p className="text-sm text-muted-foreground mt-2">Not a guest yet</p> : !guest ? <Skeleton className="h-4 w-24 mt-2" /> : (
                     <>
                       <p className="text-sm font-medium mt-2">{realTrips.length} trip{realTrips.length === 1 ? '' : 's'}</p>
@@ -683,7 +655,7 @@ function ContactProfileView({
                     </>
                   )}
                 </Tile>
-                <Tile icon={Route} label="Website visits" onClick={() => setTab('journey')}>
+                <Tile icon={Route} tone="mist" label="Website visits" onClick={() => setTab('journey')}>
                   {pageViews === null ? <Skeleton className="h-4 w-24 mt-2" /> : (
                     <>
                       <p className="text-sm font-medium mt-2">{pageViews.length} page view{pageViews.length === 1 ? '' : 's'}</p>
@@ -691,7 +663,7 @@ function ContactProfileView({
                     </>
                   )}
                 </Tile>
-                <Tile icon={Send} label="Marketing" onClick={() => setTab('marketing')}>
+                <Tile icon={Send} tone="warning" label="Marketing" onClick={() => setTab('marketing')}>
                   {!marketing ? <Skeleton className="h-4 w-24 mt-2" /> : (
                     <>
                       <p className="text-sm font-medium mt-2">{unsubscribed ? 'Unsubscribed' : subscriberSince ? 'Subscribed' : 'Not subscribed'}</p>
@@ -703,9 +675,22 @@ function ContactProfileView({
                 </Tile>
               </div>
 
+              {/* Submissions right on the Overview — one page shows the whole contact (form, deal, guest) */}
+              <Card className="py-0 gap-0 px-6 py-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <RecordHeading icon={Inbox} tone="info">Submissions</RecordHeading>
+                  {timeline && timeline.length > OVERVIEW_SUBMISSIONS && (
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setTab('activity')}>View all {timeline.length}</Button>
+                  )}
+                </div>
+                <ContactActivity inquiries={inquiries} contacts={contacts} limit={OVERVIEW_SUBMISSIONS}
+                  onOpenWhatsapp={onOpenWhatsapp} onOpenMetaChat={onOpenMetaChat} onOpenEmail={onOpenEmail}
+                  onOpenLeadMagnet={onOpenLeadMagnet} onAttribution={setAttributionInquiry} />
+              </Card>
+
               {(hasLead || hasGuest) && (
-                <Card className="py-0 gap-0 px-5 py-4 space-y-3">
-                  <p className="text-sm font-semibold flex items-center gap-2"><Target className="h-4 w-4 text-muted-foreground" /> Deals</p>
+                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
+                  <RecordHeading icon={Target} tone="teal">Deals</RecordHeading>
                   {hasLead && Object.keys(leadDetails).length === 0 ? (
                     <Skeleton className="h-14 w-full" />
                   ) : deals.length > 0 ? (
@@ -713,7 +698,10 @@ function ContactProfileView({
                       {deals.map(d => (
                         <div key={d.id} className="rounded-lg border p-3 text-sm flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="font-medium text-primary break-words">{d.name}</p>
+                            {onOpenDeal ? (
+                              <button type="button" onClick={() => onOpenDeal(d.id)} title="Open deal"
+                                className="text-left font-medium text-primary break-words hover:underline">{d.name}</button>
+                            ) : <p className="font-medium text-primary break-words">{d.name}</p>}
                             <p className="text-xs text-muted-foreground mt-0.5">
                               {formatDate(d.createdAt)}{d.owner?.name ? ` · ${d.owner.name}` : ''}
                               {d.amount ? ` · ${formatMoney(d.amount, { currency: d.currency || 'USD' })}` : ''}
@@ -747,9 +735,9 @@ function ContactProfileView({
               )}
 
               {hasGuest && (
-                <Card className="py-0 gap-0 px-5 py-4 space-y-3">
+                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold flex items-center gap-2"><Ship className="h-4 w-4 text-muted-foreground" /> Recent trips</p>
+                    <RecordHeading icon={Ship} tone="success">Recent trips</RecordHeading>
                     {trips.length > 3 && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setTab('trips')}>View all {trips.length}</Button>}
                   </div>
                   {!guest ? <Skeleton className="h-14 w-full" /> : <ContactTrips trips={trips} guestName={guest.name} limit={3} onOpenBooking={onOpenBooking} />}
@@ -757,9 +745,9 @@ function ContactProfileView({
               )}
 
               {hasGuest && !!related?.people.length && (
-                <Card className="py-0 gap-0 px-5 py-4 space-y-3">
+                <Card className="py-0 gap-0 px-6 py-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold flex items-center gap-2"><Users className="h-4 w-4 text-muted-foreground" /> Travel companions</p>
+                    <RecordHeading icon={Users} tone="gold">Travel companions</RecordHeading>
                     <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setTab('related')}>View all {related.people.length}</Button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -775,7 +763,7 @@ function ContactProfileView({
               )}
 
               {(lead?.id || person.customer?.id) && (
-                <div className="rounded-xl border bg-card px-5 py-4 empty:hidden">
+                <div className="rounded-xl border bg-card px-6 py-5 empty:hidden">
                   <FreshsalesHistory leadId={lead?.id ?? null} customerId={lead?.id ? null : person.customer?.id ?? null} />
                 </div>
               )}
@@ -824,9 +812,9 @@ function ContactProfileView({
             <TabsContent value="journey" className="text-sm">
               <WebsiteJourney pageViews={pageViews} />
             </TabsContent>
-          </Tabs>
-        </div>
-      )}
+          </>
+        )}
+      </RecordPage>
 
       {/* ── Dialogs ─────────────────────────────────────────────────── */}
       <InquiryAttributionDialog
@@ -946,7 +934,6 @@ function ContactProfileView({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-    </div>
+    </>
   )
 }
