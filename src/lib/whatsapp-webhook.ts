@@ -19,6 +19,10 @@ import { isViewing } from '@/lib/chat-presence'
 import { WHATSAPP_BRANDS, WHATSAPP_BRAND_RECEIVE_ONLY_KEYS, WHATSAPP_BRAND_SECRET_KEYS, WHATSAPP_BRAND_WEBHOOK_SECRET_KEYS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } from '@/lib/whatsapp-brands'
 import { chatLink, chatPushUrl } from '@/lib/chat-link'
 
+/** Shown for a WhatsApp message the Cloud API doesn't deliver (view-once photo / video, poll, edited message …). */
+export const UNSUPPORTED_WA_TEXT = "⚠️ The guest sent something WhatsApp doesn't pass on to the ERP (a view-once photo / video, a poll or an edited message). Ask them to send it again as a normal message."
+
+
 // WhatsApp Cloud API (Meta) webhook — handles both the one-time GET verification
 // handshake and the actual POST event deliveries. Samara Yachting has 3 separate
 // WhatsApp Business numbers (Samara/Mischief/Otium) that can all point at this same
@@ -112,6 +116,10 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
     interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string; description?: string } }
     reaction?: { emoji?: string; message_id?: string }
     location?: { latitude: number; longitude: number; name?: string; address?: string }
+    // A contact card the customer shared
+    contacts?: { name?: { formatted_name?: string }; phones?: { phone?: string; wa_id?: string }[] }[]
+    // Why WhatsApp couldn't pass the message on (type "unsupported")
+    errors?: { code: number; title?: string; message?: string; error_data?: { details?: string } }[]
     // Present when this message is a "swipe to reply" quote of an earlier message —
     // `id` is the WAMID (providerMessageId) of the message being replied to.
     context?: { id: string }
@@ -268,8 +276,14 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
               mediaType = ref.mime_type ?? (msg.type === 'sticker' ? 'image/webp' : `${msg.type === 'document' ? 'application' : msg.type}/octet-stream`)
             }
             text = ref?.caption ?? null
+          } else if (msg.type === 'contacts' && msg.contacts?.length) {
+            text = msg.contacts.map(c => `👤 Shared contact: ${[c.name?.formatted_name, c.phones?.[0]?.phone].filter(Boolean).join(' · ') || 'no details'}`).join('\n')
+          } else if (msg.type === 'unsupported') {
+            // WhatsApp's own "unsupported": view-once media, polls, edited messages … never reach the
+            // Cloud API. Say so in words a rep can act on (Marc, 19 Dec 2026: the raw label meant nothing).
+            text = UNSUPPORTED_WA_TEXT
           } else {
-            text = `[Unsupported message type: ${msg.type}]`
+            text = `⚠️ ${msg.type.replace(/_/g, ' ')} message — WhatsApp doesn't show this type in the ERP. Ask the guest to send it again as text or a photo.`
           }
 
           const preview = text ?? (!mediaType ? '' : mediaType.startsWith('image/') ? '📷 Photo' : mediaType.startsWith('video/') ? '🎥 Video' : mediaType.startsWith('audio/') ? '🎤 Audio' : '📎 Attachment')

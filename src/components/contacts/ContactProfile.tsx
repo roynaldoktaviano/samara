@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import {
-  CalendarDays, ChevronDown, ChevronLeft, Clock, Edit, Globe, Inbox, Instagram, LayoutGrid, Link2, Loader2, Mail,
+  BriefcaseBusiness, CalendarDays, ChevronDown, ChevronLeft, Clock, Edit, Globe, Inbox, Instagram, LayoutGrid, Link2, Loader2, Mail,
   MapPin, MessageCircle, MessagesSquare, Phone, Plus, Route, Send, Ship, Star, Target, Unlink, UserRound, Users, Wallet,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -30,6 +30,7 @@ import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import NewDealDialog from '@/components/leads/NewDealDialog'
+import { LatestRequest } from '@/components/contacts/LatestRequest'
 import DealRequirementsDialog, { missingFrom, type DealRequirementValues, type PendingRequirements } from '@/components/leads/DealRequirementsDialog'
 import EmailFollowUpDialog from '@/components/email-inbox/EmailFollowUpDialog'
 import { NewChatForm, type NewChatPayload } from '@/components/chat/UnifiedInbox'
@@ -198,7 +199,7 @@ function ContactProfileView({
     const known = new Set(fromLeads.map(d => d.id))
     const fromGuest: ContactDeal[] = (guest?.pipelineLeads ?? [])
       .filter(p => p.isDeal && !known.has(p.id))
-      .map(p => ({ id: p.id, name: p.dealName, stage: p.stage, createdAt: p.createdAt, owner: p.ownerName ? { id: '', name: p.ownerName } : null }))
+      .map(p => ({ id: p.id, name: p.dealName, stage: p.stage, createdAt: p.createdAt, owner: p.ownerName ? { id: '', name: p.ownerName } : null, guestName: p.guestName, agent: p.agent }))
     return [...fromLeads, ...fromGuest].sort(byNewest(d => d.createdAt))
   }, [leadDetails, guest])
   // Lead / guest page views + the visits behind their subscriber / lead-magnet forms
@@ -348,6 +349,14 @@ function ContactProfileView({
     ? `${formatDate(lead.travelStartDate)} → ${formatDate(lead.travelEndDate)}`
     : lead?.travelSeason
   const openDeals = deals.filter(d => d.stage !== 'CLOSED_WON' && d.stage !== 'CLOSED_LOST')
+  // Agent links (Marc, 19 Dec 2026: "the connection between the deals, the leads / clients and the
+  // agents"): a deal for someone else = this contact enquired as an agent for that guest; a deal with
+  // an Agent = it came through that travel agent.
+  const norm = (x: string | null | undefined) => (x ?? '').trim().toLowerCase()
+  const forGuest = (d: ContactDeal) => !!d.guestName?.trim() && norm(d.guestName) !== norm(name)
+  const clientDeals = deals.filter(forGuest)
+  const agents = [...new Map(deals.filter(d => d.agent).map(d => [d.agent!.id, d.agent!])).values()]
+    .map(a => ({ ...a, deals: deals.filter(d => d.agent?.id === a.id).length }))
 
   return (
     <>
@@ -427,6 +436,10 @@ function ContactProfileView({
                   )}
 </>}
               />
+
+              {/* What they asked for — always in view, phone included (the card above the fold) */}
+              <LatestRequest item={timeline === null ? undefined : (timeline[0] ?? null)} total={timeline?.length}
+                onShowAll={() => setTab('activity')} />
 
               <RecordSection title="Contact" icon={UserRound} tone="teal">
                 <DetailList empty="No contact details yet" rows={[
@@ -606,6 +619,28 @@ function ContactProfileView({
                   ))}
                 </div>
 
+                {agents.length > 0 && (
+                  <div className="space-y-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Agent{agents.length > 1 ? `s (${agents.length})` : ''}</span>
+                    {agents.map(a => (
+                      <LinkedRow key={a.id} icon={BriefcaseBusiness} tone="info" title={a.name}
+                        meta={`${a.deals} deal${a.deals === 1 ? '' : 's'} came through this agent`} />
+                    ))}
+                  </div>
+                )}
+
+                {clientDeals.length > 0 && (
+                  <div className="space-y-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Guests via this contact ({clientDeals.length})</span>
+                    {clientDeals.map(d => (
+                      <LinkedRow key={d.id} icon={Users} tone="gold" title={d.guestName}
+                        meta={`${d.name}${d.agent ? ` · via ${d.agent.name}` : ''}`}
+                        right={<span className={`shrink-0 text-[10px] rounded-full px-2 py-0.5 font-medium ${LEAD_STAGE_COLOR[d.stage]}`}>{LEAD_STAGE_LABEL[d.stage]}</span>}
+                        cta={onOpenDeal ? 'Open' : undefined} onClick={onOpenDeal ? () => onOpenDeal(d.id) : undefined} />
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Subscriber</span>
                   {subscriberSince ? (
@@ -726,6 +761,12 @@ function ContactProfileView({
                               <button type="button" onClick={() => onOpenDeal(d.id)} title="Open deal"
                                 className="text-left font-medium text-primary break-words hover:underline">{d.name}</button>
                             ) : <p className="font-medium text-primary break-words">{d.name}</p>}
+                            {(forGuest(d) || d.agent) && (
+                              <p className="text-xs mt-0.5 flex flex-wrap gap-x-2">
+                                {forGuest(d) && <span>for <span className="font-medium">{d.guestName}</span></span>}
+                                {d.agent && <span className="text-info inline-flex items-center gap-1"><BriefcaseBusiness className="h-3 w-3" /> via {d.agent.name}</span>}
+                              </p>
+                            )}
                             <p className="text-xs text-muted-foreground mt-0.5">
                               {formatDate(d.createdAt)}{d.owner?.name ? ` · ${d.owner.name}` : ''}
                               {d.amount ? ` · ${formatMoney(d.amount, { currency: d.currency || 'USD' })}` : ''}

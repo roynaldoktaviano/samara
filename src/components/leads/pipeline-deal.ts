@@ -34,6 +34,8 @@ export interface PipelineLead {
   name: string; phone: string | null; email: string | null; stage: LeadStage; stageUpdatedAt: string | null
   // Agent deal: the guest it's for (names the deal) and the agent it came through
   guestName: string | null; bookingType: string | null; agentName: string | null
+  /** What the guest asked, from the deal's newest enquiry (cut to 240 chars) */
+  request: string | null
   leadQuality: 'HOT' | 'WARM' | 'COLD' | null; guestCount: number | null; travelStartDate: string | null
   travelEndDate: string | null; travelSeason: string | null; productInterest: string | null
   budgetMin: number | null; budgetMax: number | null; budgetCurrency: string | null

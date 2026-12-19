@@ -18,6 +18,10 @@ import { adminUserIds, chatHolderState, handBackTarget } from '@/lib/chat-notice
 import { setLeadOwner } from '@/lib/whatsapp-lead'
 import { isAdReferral, recordMetaDmAd, type MetaDmReferral } from '@/lib/meta-dm-attribution'
 
+/** Shown for an Instagram / Messenger message Meta doesn't pass on (some reels, effects, stickers …). */
+export const UNSUPPORTED_META_TEXT = "⚠️ The guest sent something Meta doesn't pass on to the ERP (e.g. a reel, an effect or a special sticker). Open the chat in Meta Business Suite to see it."
+
+
 // Facebook Messenger + Instagram Direct, both through the Messenger Platform (one Meta
 // App, each brand's Facebook Page with its linked Instagram account). Inbound events come
 // in on /api/webhooks/meta-messaging; replies go out through the Page's Send API. Both
@@ -388,7 +392,7 @@ function describeMessage(msg: NonNullable<MetaMessagingEvent['message']>): { tex
     else if (url) lines.push(`🔗 ${a.payload?.title ? `${a.payload.title}\n` : ''}${url}`)
   }
   if (msg.text) lines.push(msg.text)
-  if (!lines.length && !media.length && msg.is_unsupported) lines.push('[Unsupported message — open it in the Meta app]')
+  if (!lines.length && !media.length && msg.is_unsupported) lines.push(UNSUPPORTED_META_TEXT)
   return { text: lines.join('\n') || null, media }
 }
 

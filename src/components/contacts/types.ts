@@ -66,6 +66,10 @@ export interface ContactDeal {
   lostReason?: string | null
   owner?: { id: string; name: string | null } | null
   booking?: { id: string; bookingCode: string } | null
+  /** Agent deal: the guest it is for (when an agent enquires for a client) */
+  guestName?: string | null
+  /** The travel agent the deal came through */
+  agent?: { id: string; name: string } | null
 }
 
 export interface ContactTrip {
@@ -111,7 +115,7 @@ export interface ContactGuestDetail {
   owner?: { id: string; name: string } | null
   tripHistory: ContactTrip[]
   /** The guest's deals (isDeal) + pre-Deal pipeline leads, newest first. */
-  pipelineLeads?: { id: string; dealName: string; stage: LeadStage; ownerName: string | null; createdAt: string; isDeal?: boolean }[]
+  pipelineLeads?: { id: string; dealName: string; stage: LeadStage; ownerName: string | null; createdAt: string; isDeal?: boolean; guestName?: string | null; agent?: { id: string; name: string } | null }[]
 }
 
 export interface ContactInquiry extends AttributionInquiry {
@@ -126,6 +130,8 @@ export interface ContactInquiry extends AttributionInquiry {
   website?: string | null
   url?: string | null
   whatsappConversationId?: string | null
+  /** The deal this enquiry opened or joined (src/lib/deal-maker.ts). */
+  dealId?: string | null
   createdAt: string
 }
 

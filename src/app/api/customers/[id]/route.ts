@@ -154,7 +154,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       take: 30,
       select: {
         id: true, leadId: true, stage: true, createdAt: true, tripType: true, productInterest: true, travelStartDate: true, travelEndDate: true, guestName: true, customName: true,
-        owner: { select: { name: true } },
+        owner: { select: { name: true } }, agent: { select: { id: true, name: true } },
         booking: { select: { tripType: true, startDate: true, endDate: true, destination: true, yacht: { select: { name: true } }, destinationRef: { select: { name: true } }, openTrip: { select: { destination: true } }, customer: { select: { name: true } } } },
       },
     })
@@ -171,7 +171,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
           }),
           stage: d.stage, ownerName: d.owner?.name ?? null, createdAt: d.createdAt,
           // A real Deal (opens on the Sales Pipeline), not a pre-Deal lead row
-          isDeal: true,
+          isDeal: true, guestName: d.guestName, agent: d.agent,
         }
       }),
       ...pipelineLeads.filter(l => !dealLeadIds.has(l.id))

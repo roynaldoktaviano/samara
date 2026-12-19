@@ -26,6 +26,7 @@ import { pairChatInquiries, CONTACT_CHANNEL_LABEL, type LeadContact } from '@/li
 import type { DealTripType } from '@/lib/deal-name'
 import { nameInitials } from '@/components/leads/lead-ui'
 import { DetailList, LinkedRow, RecordCard, RecordHeading, RecordHero, RecordPage, RecordSection, StageProgress, Tile } from '@/components/shared/RecordPage'
+import { LatestRequest } from '@/components/contacts/LatestRequest'
 import { WebsiteJourney } from '@/components/shared/WebsiteJourney'
 import { DealAttributionList } from '@/components/shared/DealAttributionList'
 import { InquiryAttributionDialog } from '@/components/shared/InquiryAttributionDialog'
@@ -276,6 +277,11 @@ export default function DealProfile({
             </>
           }
         />
+
+        {/* What they asked for — this deal's own enquiry first, else the person's latest */}
+        <LatestRequest
+          item={timeline === null ? undefined : (timeline.find(t => t.inq?.dealId === deal.id) ?? timeline[0] ?? null)}
+          total={timeline?.length} onShowAll={leadId ? () => setTab('activity') : undefined} />
 
         <RecordSection title="Contact" icon={UserRound} tone="teal">
           <DetailList empty="No contact details yet" rows={[

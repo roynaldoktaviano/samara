@@ -458,6 +458,9 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           </p>
                         )}
                         {summary && <p className="text-sm text-muted-foreground truncate">{summary}</p>}
+                        {l.request && (
+                          <p className="text-xs leading-snug text-foreground/80 line-clamp-2 [overflow-wrap:anywhere] border-l-2 border-info/40 pl-2" title={l.request}>{l.request}</p>
+                        )}
                         {l.booking && (
                           <p className="text-xs text-muted-foreground truncate">
                             {l.booking.bookingCode} · {l.booking.status.replace(/_/g, ' ')}

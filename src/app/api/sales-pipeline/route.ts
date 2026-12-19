@@ -109,6 +109,8 @@ export async function GET(req: NextRequest) {
     // Open tasks (src/app/api/deals/[id]/tasks) — the card's task icon: grey none / green upcoming / red overdue
     todos: { where: { status: { not: 'DONE' as const } }, take: 50, select: { id: true, dueAt: true, dueDate: true, freshsalesTaskId: true } },
     _count: { select: { inquiries: { where: WEBSITE_INQUIRY_WHERE } } },
+    // The guest's own words on the card (Marc, 19 Dec 2026: "the request is essential, always to see")
+    inquiries: { where: { message: { not: null } }, orderBy: { createdAt: 'desc' as const }, take: 1, select: { message: true } },
     customer: { select: { id: true, name: true, email: true, phone: true } },
     lead: {
       select: {
@@ -149,6 +151,8 @@ export async function GET(req: NextRequest) {
       name: l?.name ?? d.customer?.name ?? d.orderId ?? '—', phone: l?.phone ?? d.customer?.phone ?? null, email: l?.email ?? d.customer?.email ?? null,
       // Agent deal: the guest it's for (deal name) + the agent (lead / Agent) it came through
       guestName: d.guestName, bookingType: d.bookingType, agentName: d.agent?.name ?? null,
+      // Newest enquiry text of this deal, cut for the card
+      request: d.inquiries[0]?.message?.replace(/\s+/g, ' ').trim().slice(0, 240) || null,
       stage: d.stage, stageUpdatedAt: d.stageUpdatedAt, leadQuality: l?.leadQuality ?? null,
       guestCount: d.guestCount ?? l?.guestCount ?? null,
       travelStartDate: d.travelStartDate ?? l?.travelStartDate ?? null, travelEndDate: d.travelEndDate ?? l?.travelEndDate ?? null,
