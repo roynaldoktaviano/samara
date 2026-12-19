@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  BellRing, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Facebook, Globe, History, Inbox, Instagram,
+  BellRing, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Facebook, Globe, History, Inbox, Instagram,
   LayoutGrid, Link2, Loader2, Lock, Mail, MapPin, MessageCircle, MessagesSquare, Pencil, Phone, Plus, Route, Ship,
   Star, Target, UserPlus, UserRound, Users, Wallet, Zap,
 } from 'lucide-react'
@@ -33,6 +33,7 @@ import { InquiryAttributionDialog } from '@/components/shared/InquiryAttribution
 import ContactActivity from '@/components/contacts/ContactActivity'
 import type { ContactDeal, ContactInquiry, ContactLeadDetail, ContactPageView } from '@/components/contacts/types'
 import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
+import AgentProfileSheet from '@/components/agents/AgentProfileSheet'
 import LeadConversations, { type OpenConversation } from '@/components/leads/LeadConversations'
 import DealBookingHistory from '@/components/leads/DealBookingHistory'
 import { DealTasksSection } from '@/components/leads/DealTasks'
@@ -98,6 +99,7 @@ export default function DealProfile({
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [nameSaving, setNameSaving] = useState(false)
   const [attribution, setAttribution] = useState<ContactInquiry | null>(null)
+  const [agentOpen, setAgentOpen] = useState(false)
 
   // Mounted per deal (key = deal id in SalesPipeline), so another deal starts on Overview with no
   // half-typed name — and at the top of the page.
@@ -287,6 +289,10 @@ export default function DealProfile({
           <DetailList empty="No contact details yet" rows={[
             [UserRound, via ? 'Guest' : 'Name', via ? deal.guestName : deal.name],
             [Users, 'Enquiry via', via ? `${deal.name}${deal.agentName && deal.agentName !== deal.name ? ` (${deal.agentName})` : ''}` : null],
+            [BriefcaseBusiness, 'Agent', deal.agentId && deal.agentName ? (
+              <button type="button" onClick={() => setAgentOpen(true)} title="Open agent profile"
+                className="text-left text-info hover:underline">{deal.agentName} →</button>
+            ) : null],
             [Phone, 'Phone', deal.phone ? <a href={`tel:${deal.phone.replace(/[^\d+]/g, '')}`} className="hover:underline tabular-nums">{deal.phone}</a> : null],
             [Globe, 'Country', lead?.nationality],
             [Mail, 'Email', deal.email ? <span className="select-all">{deal.email}</span> : null, true],
@@ -719,6 +725,7 @@ export default function DealProfile({
         )}
       </RecordPage>
 
+      <AgentProfileSheet agentId={agentOpen ? deal.agentId : null} onClose={() => setAgentOpen(false)} onOpenDeal={onOpenDeal} />
       <InquiryAttributionDialog inquiry={attribution} onClose={() => setAttribution(null)}
         onUpdated={u => setAttribution(prev => (prev ? { ...prev, ...u } : prev))} />
     </>

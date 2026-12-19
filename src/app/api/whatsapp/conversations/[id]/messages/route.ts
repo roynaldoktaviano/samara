@@ -8,6 +8,7 @@ import { findWhatsappTemplate, missingTemplateParams, renderWhatsappTemplateBody
 import { claimWhatsappConversation } from '@/lib/whatsapp-distribution'
 import { recordStaffReply, syncLeadOwner } from '@/lib/whatsapp-lead'
 import { emitTenantEvent } from '@/lib/realtime-bus'
+import { checkStoredWhatsappPhone } from '@/lib/whatsapp-phone'
 
 // Admin composes a reply from the Chat UI. The message is saved immediately
 // (so the thread always reflects what was sent from here, regardless of
@@ -30,6 +31,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb(session)
   const conversation = await db.whatsappConversation.findUnique({ where: { id } })
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  // A chat the customer has written in on carries Meta's own copy of their number — trusted.
+  // One we opened ourselves may predate the new-chat number check (checkWhatsappPhone) and lack
+  // its country code; refuse here, before anything is saved, instead of letting Meta fail it.
+  // A number something already reached (delivered / read) is proven too — e.g. Mexico's old
+  // "521…" mobiles, which the length table would otherwise reject.
+  if (!conversation.lastInboundAt) {
+    const phoneCheck = checkStoredWhatsappPhone(conversation.phone)
+    if (!phoneCheck.ok) {
+      const reached = await db.whatsappMessage.findFirst({
+        where: { conversationId: id, OR: [{ direction: 'IN' }, { status: { in: ['DELIVERED', 'READ'] } }] },
+        select: { id: true },
+      })
+      if (!reached) return NextResponse.json({ error: phoneCheck.error }, { status: 400 })
+    }
+  }
   if (role === 'SALES' && conversation.assignedToId !== session.user.id) {
     if (conversation.assignedToId !== null) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     // Replying to an unassigned chat claims it — atomically, so if another rep got there

@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { isDuplicateAgent } from '@/lib/agent-duplicate'
+import { AGENT_SAFE_SELECT, toSafeAgent } from '@/lib/agent-select'
 
 async function requireManage() {
   const session = await getServerSession(authOptions)
@@ -20,12 +21,10 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   const db = await getDb(session)
   try {
     const { id } = await params
-    const agent = await db.agent.findUnique({
-      where: { id },
-      include: { _count: { select: { bookings: true } } },
-    })
+    // Safe fields only — never the portal password hash, calendar token or contract file (src/lib/agent-select.ts)
+    const agent = await db.agent.findUnique({ where: { id }, select: AGENT_SAFE_SELECT })
     if (!agent) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    return NextResponse.json(agent)
+    return NextResponse.json(toSafeAgent(agent))
   } catch (error) {
     console.error('Error fetching agent:', error)
     return NextResponse.json({ error: 'Failed to fetch agent' }, { status: 500 })
@@ -47,6 +46,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       const agent = await db.agent.update({
         where: { id },
         data: { contract: null, contractFile: null, contractFileName: null },
+        select: AGENT_SAFE_SELECT,
       })
       logActivity({
         userId:   session.user.id,
@@ -55,7 +55,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         action: 'UPDATE', entity: 'Agent', entityId: id,
         detail: `Void contract for agent: ${agent.name}`,
       }, db).catch(() => {})
-      return NextResponse.json(agent)
+      return NextResponse.json(toSafeAgent(agent))
     }
 
     const { name, commission, commissionOpenTrip, commissionPrivateCharter, commissionB2B, isActive, salespersonId, country, address, email, whatsapp, note, website, instagram, source, currentCondition, contract, contractFile, contractFileName } = body
@@ -95,6 +95,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         contractFile:     contractFile     !== undefined ? (contractFile     || null) : undefined,
         contractFileName: contractFileName !== undefined ? (contractFileName || null) : undefined,
       },
+      select: AGENT_SAFE_SELECT,
     })
 
     logActivity({
@@ -119,7 +120,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       sendPushToUsers(db, [agent.salespersonId], { title, body: notifBody }).catch(() => {})
     }
 
-    return NextResponse.json(agent)
+    return NextResponse.json(toSafeAgent(agent))
   } catch (error) {
     console.error('Error updating agent:', error)
     return NextResponse.json({ error: 'Failed to update agent' }, { status: 500 })

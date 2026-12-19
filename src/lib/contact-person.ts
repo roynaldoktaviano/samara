@@ -130,17 +130,25 @@ export async function resolveContactPerson(
   // Tags — the Contacts list's rules (src/lib/contacts-list.ts), for this one person
   const guestIds = [customer?.id, ...otherGuests.map(g => g.id)].filter((x): x is string => !!x)
   const byEmail = emails.map(e => ({ email: { equals: e, mode: 'insensitive' as const } }))
-  const [magnet, subscribed] = await Promise.all([
+  const leadIds = rows.map(l => l.id)
+  const ownerOr = [...(leadIds.length ? [{ leadId: { in: leadIds } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])]
+  const [magnet, subscribed, incomplete] = await Promise.all([
     db.leadMagnetSend.findFirst({
       where: { OR: [...byEmail, ...(rows.length ? [{ leadId: { in: rows.map(l => l.id) } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])] },
       select: { id: true },
     }).then(m => m ?? (byEmail.length ? db.newsletterSubscriber.findFirst({ where: { source: 'LEAD_MAGNET', OR: byEmail }, select: { id: true } }) : null)),
     byEmail.length ? db.newsletterSubscriber.findFirst({ where: { status: 'SUBSCRIBED', isJunk: false, OR: byEmail }, select: { id: true } }) : null,
+    // Incomplete Lead: a refused website form the ERP saved anyway (rescued / handed over from Freshsales)
+    ownerOr.length
+      ? db.formCapture.findFirst({ where: { outcome: 'rescued', OR: ownerOr }, select: { id: true } })
+        .then(f => f ?? db.inquiry.findFirst({ where: { rawPayload: { path: ['erp_via'], equals: 'freshsales' }, OR: ownerOr }, select: { id: true } }))
+      : null,
   ])
   const has = new Set<ContactTag>(rows.map(l => leadContactTag(l)))
   if (customerId) has.add('GUEST')
   if (magnet) has.add('LEAD_MAGNET')
   if (subscribed) has.add('SUBSCRIBER')
+  if (incomplete) has.add('INCOMPLETE_LEAD')
 
   return {
     leads: rows.map(({ deals, subscriberId: _s, leadTag: _t, freshsalesContactId: _c, freshsalesDealId: _d, ...l }) => ({ ...l, hasOpenDeal: deals.length > 0 })),

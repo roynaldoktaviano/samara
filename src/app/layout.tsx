@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from 'sonner'
 import { Providers } from "@/components/providers";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { InteractionGuard } from "@/components/InteractionGuard";
 import { PushNotificationPrompt } from "@/components/PushNotificationPrompt";
 
 const geistSans = Geist({
@@ -61,6 +62,7 @@ export default function RootLayout({
           <PushNotificationPrompt />
         </Providers>
         <ServiceWorkerRegister />
+        <InteractionGuard />
       </body>
     </html>
   );

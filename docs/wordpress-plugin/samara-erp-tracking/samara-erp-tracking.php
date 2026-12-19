@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Samara ERP Tracking
  * Description:       Sends website form submissions, page views and WhatsApp-button taps to the Samara ERP, and keeps a browser copy of every form submit so a form Contact Form 7 refuses still reaches the ERP.
- * Version:           2026.12.19.1
+ * Version:           2026.12.19.2
  * Requires PHP:      7.4
  * Author:            Samara Yachting
  * License:           Proprietary
@@ -20,7 +20,7 @@
 if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 
 final class Samara_ERP_Tracking {
-    const VERSION    = '2026.12.19.1';
+    const VERSION    = '2026.12.19.2';
     const BASE       = 'https://erp.samarayachting.com/api/webhooks';
     const TENANT     = 'samara';
     const TOUCH_KEYS = array('utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid');
@@ -54,6 +54,42 @@ final class Samara_ERP_Tracking {
     private static function legacy_snippet_active() {
         return defined('SAMARA_ERP_BASE') || function_exists('samara_erp_send') || function_exists('samara_erp_enrich')
             || function_exists('samara_erp_schedule_cf7_retry') || function_exists('samara_erp_visitor_ip');
+    }
+
+    // Where the old code lives (file:line), for the status page and the "paused" notice. It can sit in
+    // a Snippets plugin (eval'd code), the theme, mu-plugins, wp-config.php or another plugin; the old
+    // snippet's functions and its hook closures (REST /pv, footer tracker, CF7 send) point at it.
+    private static function legacy_locations() {
+        $found = array();
+        $add = function ($file, $line) use (&$found) {
+            if (!$file || $file === __FILE__) return;
+            $found[$file . ($line ? ':' . $line : '')] = true;
+        };
+        foreach (array('samara_erp_send', 'samara_erp_enrich', 'samara_erp_schedule_cf7_retry', 'samara_erp_visitor_ip') as $fn) {
+            if (!function_exists($fn)) continue;
+            try { $r = new ReflectionFunction($fn); $add($r->getFileName(), $r->getStartLine()); } catch (Exception $e) {}
+        }
+        global $wp_filter;
+        foreach (array('rest_api_init', 'wp_footer', 'wpcf7_mail_sent', 'wpcf7_before_send_mail', 'rest_post_dispatch') as $hook) {
+            if (empty($wp_filter[$hook]) || !is_object($wp_filter[$hook])) continue;
+            foreach ($wp_filter[$hook]->callbacks as $cbs) {
+                foreach ($cbs as $cb) {
+                    if (!($cb['function'] instanceof Closure)) continue;
+                    try { $r = new ReflectionFunction($cb['function']); } catch (Exception $e) { continue; }
+                    $file = $r->getFileName();
+                    if (!$file || $file === __FILE__) continue;
+                    // Only closures whose own lines mention the ERP (a file can hold other code too).
+                    $src = @file($file);
+                    if (!$src) { if (strpos($file, 'eval()') !== false) $add($file, $r->getStartLine()); continue; }
+                    $body = implode('', array_slice($src, max(0, $r->getStartLine() - 1), max(1, $r->getEndLine() - $r->getStartLine() + 1)));
+                    if (stripos($body, 'samara') !== false) $add($file, $r->getStartLine());
+                }
+            }
+        }
+        foreach (array(ABSPATH . 'wp-config.php', dirname(ABSPATH) . '/wp-config.php') as $cfg) {
+            if (is_readable($cfg) && strpos((string) @file_get_contents($cfg), 'SAMARA_ERP_BASE') !== false) $add($cfg, 0);
+        }
+        return array_keys($found);
     }
 
     // ── 1. Browser: page-view beacon (to this site) + first-touch cookies — no secret here ──
@@ -636,7 +672,10 @@ final class Samara_ERP_Tracking {
         if (!current_user_can('manage_options')) return;
         echo '<div class="notice notice-error"><p><strong>Samara ERP Tracking is paused.</strong> The old "Samara ERP" code is still active '
             . '(Snippets, the theme\'s functions.php or mu-plugins). Deactivate it — search Snippets for <code>samara_erp</code> — '
-            . 'and this plugin takes over on the next page load. Until then the old code keeps running, so nothing is lost.</p></div>';
+            . 'and this plugin takes over on the next page load. Until then the old code keeps running, so nothing is lost.</p>';
+        $where = self::legacy_locations();
+        if ($where) echo '<p>Old code found in: <code>' . implode('</code>, <code>', array_map('esc_html', $where)) . '</code></p>';
+        echo '</div>';
     }
 
     public static function secret_notice() {
@@ -659,6 +698,7 @@ final class Samara_ERP_Tracking {
         $rows  = array(
             'Plugin version'                     => self::VERSION,
             'Status'                             => self::$standing_down ? 'Paused — the old snippet is still active' : 'Active',
+            'Old code found in'                  => self::$standing_down ? (implode(' , ', self::legacy_locations()) ?: 'not located — search all files for SAMARA_ERP_BASE') : '—',
             'Form webhook secret (wp-config)'    => defined('SAMARA_ERP_WEBHOOK_SECRET') ? 'Set' : 'Missing',
             'Page-view secret (wp-config)'       => defined('SAMARA_ERP_PAGEVIEW_SECRET') ? 'Set' : 'Missing',
             'Contact Form 7'                     => class_exists('WPCF7_Submission') ? 'Found' : 'Not installed',

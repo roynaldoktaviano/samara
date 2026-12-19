@@ -1,11 +1,12 @@
 'use client'
 
 import type React from 'react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DETAIL_TAB, TabCount } from '@/components/leads/lead-ui'
 
@@ -51,8 +52,19 @@ export function RecordPage({ id, backLabel, onBack, nav, loading, aside, asideMo
   children: ReactNode
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
+  // Phone / tablet: the tabs sit below the record column, so a tab picked from a tile or the dropdown
+  // would change off-screen — bring the section into view (Roy, 19 Dec 2026: "gatau kalau ganti").
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const lastTab = useRef(tab)
+  useEffect(() => {
+    if (lastTab.current === tab) return
+    lastTab.current = tab
+    if (!window.matchMedia('(max-width: 1023px)').matches) return
+    tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [tab])
+  const visibleTabs = tabs.filter(t => t.show !== false)
   return (
-    <div className="space-y-4 sm:space-y-6 scroll-mt-24" id={id}>
+    <div className="space-y-4 sm:space-y-6 scroll-mt-24 max-md:pb-10" id={id}>
       <div className="flex items-center justify-between gap-2">
         <Button variant="outline" size="sm" onClick={onBack} aria-label={`Back to ${backLabel}`} className="max-md:rounded-full">
           <ChevronLeft className="h-4 w-4 mr-1" /> {backLabel}
@@ -80,10 +92,24 @@ export function RecordPage({ id, backLabel, onBack, nav, loading, aside, asideMo
               </>
             )}
           </div>
-          <Tabs value={tab} onValueChange={onTabChange} className="gap-4 sm:gap-6 min-w-0">
-            {/* Swipeable on a phone: no scrollbar, edge-to-edge */}
-            <TabsList className="w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {tabs.filter(t => t.show !== false).map(({ value, icon: Icon, label, count }) => (
+          <Tabs ref={tabsRef} value={tab} onValueChange={onTabChange} className="gap-6 min-w-0 scroll-mt-20">
+            {/* Phone: one dropdown instead of a long row of tabs to swipe through */}
+            <div className="md:hidden">
+              <Select value={tab} onValueChange={onTabChange}>
+                <SelectTrigger className="w-full data-[size=default]:h-11 bg-card font-medium" aria-label="Section">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {visibleTabs.map(({ value, icon: Icon, label, count }) => (
+                    <SelectItem key={value} value={value}>
+                      <Icon className="h-4 w-4 text-primary-strong" /> {label}{count != null && <TabCount n={count} />}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <TabsList className="max-md:hidden w-full h-auto justify-start overflow-x-auto bg-transparent p-0 rounded-none border-b gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {visibleTabs.map(({ value, icon: Icon, label, count }) => (
                 <TabsTrigger key={value} value={value} className={DETAIL_TAB}>
                   <Icon /> {label}{count != null && <TabCount n={count} />}
                 </TabsTrigger>

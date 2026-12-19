@@ -33,7 +33,7 @@ export interface PipelineLead {
   stageChanges: { id: string; fromStage: LeadStage | null; toStage: LeadStage; changedAt: string; source: string }[]
   name: string; phone: string | null; email: string | null; stage: LeadStage; stageUpdatedAt: string | null
   // Agent deal: the guest it's for (names the deal) and the agent it came through
-  guestName: string | null; bookingType: string | null; agentName: string | null
+  guestName: string | null; bookingType: string | null; agentName: string | null; agentId: string | null
   /** What the guest asked, from the deal's newest enquiry (cut to 240 chars) */
   request: string | null
   leadQuality: 'HOT' | 'WARM' | 'COLD' | null; guestCount: number | null; travelStartDate: string | null

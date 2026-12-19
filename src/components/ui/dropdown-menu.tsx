@@ -6,10 +6,16 @@ import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+// Non-modal by default (Roy, 19 Dec 2026: the PWA "tiba-tiba freeze, ga bisa klik apa-apa"). A modal
+// menu sets `pointer-events: none` on <body>; when one of its items opens a Dialog (Edit lead / Edit
+// guest, the calendar's Add menu…) the two layers hand that style to each other and Radix can leave it
+// behind once both are closed — the page looks fine but nothing takes a tap. A non-modal menu never
+// touches <body>; it still closes on an outside tap / Escape. See also InteractionGuard.
 function DropdownMenu({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
 }
 
 function DropdownMenuPortal({

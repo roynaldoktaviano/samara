@@ -90,3 +90,14 @@ export function checkWhatsappPhone(raw: string | null | undefined): WhatsappPhon
   }
   return { ok: true, phone: digits, fromLocalZero }
 }
+
+// For a chat that already exists: its stored number is bare digits ("17192149500"), so it's read
+// as international ("+" in front) and checked the same way. Catches chats opened before the
+// check above existed with the country code missing ("7192149500" → read as +7 with 9 digits),
+// which Meta would otherwise refuse every time with #131026.
+export function checkStoredWhatsappPhone(stored: string): WhatsappPhoneCheck {
+  const digits = stored.replace(INVISIBLE, '').replace(/\D/g, '')
+  const check = checkWhatsappPhone(`+${digits}`)
+  if (check.ok) return check
+  return { ok: false, error: `This chat's number (${stored}) is missing its country code or is wrong, so WhatsApp can't deliver to it. ${check.error} Start a new chat with the full number, including "+" and the country code.` }
+}

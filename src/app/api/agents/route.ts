@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
+import { AGENT_SAFE_SELECT, toSafeAgent } from '@/lib/agent-select'
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -27,8 +28,13 @@ export async function GET(request: NextRequest) {
       },
       orderBy: { name: 'asc' },
     })
-    // Never expose the password hash — reduce it to a boolean.
-    const result = agents.map(({ portalPasswordHash, ...a }) => ({ ...a, hasPortalPassword: !!portalPasswordHash }))
+    // Never expose the password hash — reduce it to a boolean. The calendar token (the agent's
+    // private calendar link) only goes to the roles the calendar-token route lets manage it.
+    const role = (session.user as { role?: string }).role ?? ''
+    const seesCalendarToken = roleMatches(role, ['ADMIN', 'SUPER_ADMIN', 'SALES'])
+    const result = agents.map(({ portalPasswordHash, calendarToken, ...a }) => ({
+      ...a, calendarToken: seesCalendarToken ? calendarToken : null, hasPortalPassword: !!portalPasswordHash,
+    }))
     return NextResponse.json(result)
   } catch (error) {
     console.error('Error fetching agents:', error)
@@ -82,6 +88,7 @@ export async function POST(request: NextRequest) {
         contractFile:     contractFile     || null,
         contractFileName: contractFileName || null,
       },
+      select: AGENT_SAFE_SELECT,
     })
 
     logActivity({
@@ -92,7 +99,7 @@ export async function POST(request: NextRequest) {
       detail: `Add agent: ${agent.name}`,
     }, db).catch(() => {})
 
-    return NextResponse.json(agent, { status: 201 })
+    return NextResponse.json(toSafeAgent(agent), { status: 201 })
   } catch (error) {
     console.error('Error creating agent:', error)
     return NextResponse.json({ error: 'Failed to create agent' }, { status: 500 })

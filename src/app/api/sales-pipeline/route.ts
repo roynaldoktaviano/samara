@@ -150,7 +150,7 @@ export async function GET(req: NextRequest) {
       openTasks: d.todos.map(t => ({ id: t.id, dueAt: t.dueAt, dueDate: t.dueDate, fs: !!t.freshsalesTaskId })),
       name: l?.name ?? d.customer?.name ?? d.orderId ?? '—', phone: l?.phone ?? d.customer?.phone ?? null, email: l?.email ?? d.customer?.email ?? null,
       // Agent deal: the guest it's for (deal name) + the agent (lead / Agent) it came through
-      guestName: d.guestName, bookingType: d.bookingType, agentName: d.agent?.name ?? null,
+      guestName: d.guestName, bookingType: d.bookingType, agentName: d.agent?.name ?? null, agentId: d.agent?.id ?? null,
       // Newest enquiry text of this deal, cut for the card
       request: d.inquiries[0]?.message?.replace(/\s+/g, ' ').trim().slice(0, 240) || null,
       stage: d.stage, stageUpdatedAt: d.stageUpdatedAt, leadQuality: l?.leadQuality ?? null,

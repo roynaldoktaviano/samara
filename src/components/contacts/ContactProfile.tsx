@@ -28,6 +28,7 @@ import FreshsalesHistory from '@/components/freshsales/FreshsalesHistory'
 import LeadConversations, { type OpenConversation } from '@/components/leads/LeadConversations'
 import LeadEditSheet from '@/components/leads/LeadEditSheet'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
+import AgentProfileSheet from '@/components/agents/AgentProfileSheet'
 import LostReasonDialog from '@/components/leads/LostReasonDialog'
 import NewDealDialog from '@/components/leads/NewDealDialog'
 import { LatestRequest } from '@/components/contacts/LatestRequest'
@@ -298,6 +299,7 @@ function ContactProfileView({
   const [linkMode, setLinkMode] = useState<'guest' | 'lead' | null>(null)
   const [newDealOpen, setNewDealOpen] = useState(false)
   const [unlinkOpen, setUnlinkOpen] = useState(false)
+  const [agentId, setAgentId] = useState<string | null>(null)
   const [unlinkBusy, setUnlinkBusy] = useState(false)
   const [attributionInquiry, setAttributionInquiry] = useState<ContactInquiry | null>(null)
   const afterChange = () => { reload(); onChanged?.() }
@@ -624,7 +626,8 @@ function ContactProfileView({
                     <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Agent{agents.length > 1 ? `s (${agents.length})` : ''}</span>
                     {agents.map(a => (
                       <LinkedRow key={a.id} icon={BriefcaseBusiness} tone="info" title={a.name}
-                        meta={`${a.deals} deal${a.deals === 1 ? '' : 's'} came through this agent`} />
+                        meta={`${a.deals} deal${a.deals === 1 ? '' : 's'} came through this agent`}
+                        cta="Profile" onClick={() => setAgentId(a.id)} />
                     ))}
                   </div>
                 )}
@@ -764,7 +767,12 @@ function ContactProfileView({
                             {(forGuest(d) || d.agent) && (
                               <p className="text-xs mt-0.5 flex flex-wrap gap-x-2">
                                 {forGuest(d) && <span>for <span className="font-medium">{d.guestName}</span></span>}
-                                {d.agent && <span className="text-info inline-flex items-center gap-1"><BriefcaseBusiness className="h-3 w-3" /> via {d.agent.name}</span>}
+                                {d.agent && (
+                                  <button type="button" onClick={() => setAgentId(d.agent!.id)} title="Open agent profile"
+                                    className="text-info inline-flex items-center gap-1 hover:underline">
+                                    <BriefcaseBusiness className="h-3 w-3" /> via {d.agent.name}
+                                  </button>
+                                )}
                               </p>
                             )}
                             <p className="text-xs text-muted-foreground mt-0.5">
@@ -921,6 +929,7 @@ function ContactProfileView({
         onClose={() => setEditLeadOpen(false)}
         onSaved={() => afterChange()}
       />
+      <AgentProfileSheet agentId={agentId} onClose={() => setAgentId(null)} onOpenDeal={onOpenDeal} />
       <GuestEditSheet
         open={editGuestOpen}
         guestId={editGuestOpen ? person?.customer?.id ?? null : null}
