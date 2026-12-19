@@ -472,7 +472,7 @@ export default function SalesPipeline({ onOpenChat, onOpenMetaChat, onOpenEmail,
                           ))}
                           {l.leadQuality && <span className={`text-[10px] rounded px-1.5 py-0.5 ${QUALITY_COLOR[l.leadQuality]}`}>{l.leadQuality}</span>}
                           {!l.owner && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5">No owner</span>}
-                          {!l.tripType && !isClosed(stage) && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5" title="Set Private Charter / Open Trip — needed before In Active Communication">Trip type?</span>}
+                          {!l.tripType && !isClosed(stage) && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5" title="Trip type not set — fill in Private Charter / Open Trip">Trip type?</span>}
                           {!isClosed(stage) && !knownDealYacht(l) && <span className="text-[10px] rounded bg-warning/10 text-warning px-1.5 py-0.5" title="Set the yacht — needed for moves from In Active Communication on">Yacht?</span>}
                           {stage === 'CLOSED_WON' && l.paymentStatus && <span className="text-[10px] rounded bg-success/10 text-success px-1.5 py-0.5">{DEAL_PAYMENT_STATUS_LABEL[l.paymentStatus]}</span>}
                           {stage === 'CLOSED_LOST' && l.lostReason && <span className="text-[10px] rounded bg-muted px-1.5 py-0.5">{LEAD_LOST_REASON_LABEL[l.lostReason]}</span>}

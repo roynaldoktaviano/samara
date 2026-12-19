@@ -171,14 +171,14 @@ export async function createDealFromLead(db: PrismaClient, p: {
   if (open) return { ok: true, dealId: open.id, created: false }
 
   // Where the conversation already is: we wrote → Initial Message Sent; they answered us → In Active
-  // Communication (only with a trip type, parity C3); else New Enquiry.
+  // Communication (with or without a trip type — Roy, 19 Dec 2026); else New Enquiry.
   // The chat thread's own timestamps count too — replies copied in from Freshchat don't touch the lead's.
   const conv = p.whatsappConversationId
     ? await db.whatsappConversation.findUnique({ where: { id: p.whatsappConversationId }, select: { lastInboundAt: true, lastOutboundAt: true } })
     : null
   const later = (a?: Date | null, b?: Date | null) => (a && b ? (a > b ? a : b) : a ?? b ?? null)
   const out = later(lead.lastOutboundAt, conv?.lastOutboundAt), inb = later(lead.lastInboundAt, conv?.lastInboundAt)
-  const initialStage: LeadStage = !out ? 'NEW' : inb && inb > out && lead.tripType ? 'ACTIVE_COMMUNICATION' : 'INITIAL_MESSAGE_SENT'
+  const initialStage: LeadStage = !out ? 'NEW' : inb && inb > out ? 'ACTIVE_COMMUNICATION' : 'INITIAL_MESSAGE_SENT'
   const origin = p.whatsappConversationId ? await whatsappChatOrigin(db, p.whatsappConversationId) : null
   const made = await runDealMakerLocked(db, {
     leadId: p.leadId,

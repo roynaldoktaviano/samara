@@ -39,9 +39,8 @@ export async function recordLeadInbound(db: PrismaClient, leadId: string, at = n
     await db.lead.update({ where: { id: leadId }, data: { lastInboundAt: at } })
   }
   for (const d of await conversationDeals(db, leadId)) {
-    // Parity C3: no In Active Communication before the trip type is confirmed — the deal waits (its
-    // card shows "Trip type?") and moves as soon as sales set it (updateDealFields in deal-stage.ts).
-    if (!d.tripType) continue
+    // An answer moves the deal even without a trip type (Roy, 19 Dec 2026: "tetep pindahkan") — the
+    // card shows "Trip type?" and the chat panel asks sales to fill it in (ChatLeadSection.tsx).
     if (d.stage === 'INITIAL_MESSAGE_SENT' || d.stage === 'FOLLOW_UP_1' || d.stage === 'FOLLOW_UP_2') {
       await moveDealStage(db, d.id, d.stage, 'ACTIVE_COMMUNICATION', null)
     }
@@ -68,9 +67,9 @@ export async function recordLeadOutbound(db: PrismaClient, leadId: string, userI
   for (const d of await conversationDeals(db, leadId)) {
     if (d.stage === 'NEW') { await moveDealStage(db, d.id, 'NEW', 'INITIAL_MESSAGE_SENT', userId); continue }
     if (!unanswered || !gapReached) continue
-    // The customer answered at this stage but the deal waits for its trip type (recordLeadInbound):
-    // leave it, so setting the trip type still moves it to In Active Communication (and the AC
-    // conversion isn't lost).
+    // A deal left waiting for its trip type before 19 Dec 2026 (the customer answered but the old rule
+    // held it here): leave it, so setting the trip type still moves it to In Active Communication
+    // (and the AC conversion isn't lost) — see updateDealFields in deal-stage.ts.
     if (!d.tripType && lead.lastInboundAt && lead.lastInboundAt > (d.stageUpdatedAt ?? d.createdAt)) continue
     if (d.stage === 'INITIAL_MESSAGE_SENT' || d.stage === 'ACTIVE_COMMUNICATION') await moveDealStage(db, d.id, d.stage, 'FOLLOW_UP_1', userId)
     else if (d.stage === 'FOLLOW_UP_1') await moveDealStage(db, d.id, 'FOLLOW_UP_1', 'FOLLOW_UP_2', userId)

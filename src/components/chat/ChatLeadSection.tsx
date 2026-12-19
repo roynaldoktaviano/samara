@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { BriefcaseBusiness, ChevronRight, History, Loader2, Lock, Plus, UserPlus, UserRound } from 'lucide-react'
+import { AlertTriangle, BriefcaseBusiness, ChevronRight, History, Loader2, Lock, Plus, UserPlus, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -108,6 +108,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   const closedStage = stage === 'CLOSED_WON' || stage === 'CLOSED_LOST'
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
+  const sectionRef = useRef<HTMLElement>(null)
 
   const load = useCallback(async (initial: boolean, force = false) => {
     if (!leadId) return
@@ -357,7 +358,7 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
   }
 
   return (
-    <section className="space-y-4">
+    <section ref={sectionRef} className="space-y-4">
       {hasOpenDeal && openDeals.length > 1 ? (
         // An agent with several guests: one open deal each — pick which one this panel works on
         <div className="space-y-1.5">
@@ -450,6 +451,23 @@ export default function ChatLeadSection({ channel, conversationId, leadId, assig
               <Button size="sm" variant="outline" className="h-7 flex-1 text-xs" onClick={() => setWonPending(false)} disabled={stageBusy}>Cancel</Button>
               <Button size="sm" className="h-7 flex-1 text-xs" disabled={!wonPayment || !(Number(wonAmount) > 0)} loading={stageBusy}
                 onClick={() => wonPayment && Number(wonAmount) > 0 && moveStage('CLOSED_WON', { paymentStatus: wonPayment, amount: Number(wonAmount), currency: wonCurrency })}>Mark Won</Button>
+            </div>
+          </div>
+        )}
+        {/* The deal moves on through the chat without a trip type (lead-stage-auto.ts) — so ask for it here. */}
+        {!closedStage && !saved.tripType && (
+          <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs text-foreground">
+            <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-warning" />
+            <div className="space-y-1">
+              <p><b className="font-semibold">Trip type not set.</b> Fill in Private Charter or Open Trip for this deal.</p>
+              {canEdit && (
+                <button type="button" className="font-medium text-primary underline-offset-2 hover:underline"
+                  onClick={() => {
+                    const el = sectionRef.current?.querySelector<HTMLElement>('#lead-trip-type')
+                    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    el?.focus()
+                  }}>Set trip type</button>
+              )}
             </div>
           </div>
         )}

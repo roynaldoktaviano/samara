@@ -191,7 +191,8 @@ export async function updateDealFields(db: PrismaClient, p: {
   }
   await db.deal.update({ where: { id: p.dealId }, data: changed })
   // Trip type just confirmed on a deal the guest already answered → it can now enter In Active
-  // Communication (the automatic move waits for the trip type, see lead-stage-auto.ts).
+  // Communication. Since 19 Dec 2026 an answer moves the deal without one (lead-stage-auto.ts); this
+  // catches deals the old rule left waiting.
   if (!deal.tripType && changed.tripType && deal.leadId && (deal.stage === 'INITIAL_MESSAGE_SENT' || deal.stage === 'FOLLOW_UP_1' || deal.stage === 'FOLLOW_UP_2')) {
     const lead = await db.lead.findUnique({ where: { id: deal.leadId }, select: { lastInboundAt: true } })
     if (lead?.lastInboundAt && (!deal.stageUpdatedAt || lead.lastInboundAt > deal.stageUpdatedAt)) {
