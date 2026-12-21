@@ -69,9 +69,11 @@ interface UnsortedChat {
 const QUALITY_COLOR = { HOT: 'bg-destructive/15 text-destructive', WARM: 'bg-warning/15 text-warning', COLD: 'bg-info/15 text-info' }
 
 // Hours the customer has been waiting on a reply — across this lead's WhatsApp chats and the
-// lead's own last in/out timestamps (all channels). null = nobody waiting.
+// lead's own last in/out timestamps (all channels). null = nobody waiting. A WhatsApp chat counts
+// as answered when we wrote on any channel after it (asked on WhatsApp, answered by email).
 function waitingHours(lead: PipelineLead): number | null {
   const chats = lead.whatsappConversations
+  const leadOut = lead.lastOutboundAt ? new Date(lead.lastOutboundAt) : null
   let max: number | null = null
   if (lead.lastInboundAt && (!lead.lastOutboundAt || new Date(lead.lastOutboundAt) < new Date(lead.lastInboundAt))) {
     max = (Date.now() - new Date(lead.lastInboundAt).getTime()) / 3600000
@@ -79,6 +81,7 @@ function waitingHours(lead: PipelineLead): number | null {
   for (const c of chats) {
     if (!c.lastInboundAt) continue
     if (c.lastOutboundAt && new Date(c.lastOutboundAt) >= new Date(c.lastInboundAt)) continue
+    if (leadOut && leadOut >= new Date(c.lastInboundAt)) continue
     const h = (Date.now() - new Date(c.lastInboundAt).getTime()) / 3600000
     if (max === null || h > max) max = h
   }

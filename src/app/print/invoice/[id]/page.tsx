@@ -166,7 +166,6 @@ export default function InvoicePage() {
   }
 
   const b              = payment.booking
-  const tripName       = b.tripType === 'OPEN_TRIP' ? (b.openTrip?.title ?? '—') : (b.yacht?.name ?? '—')
   const destination    = b.destination ?? b.openTrip?.destination ?? '—'
   const vesselName     = b.tripType === 'OPEN_TRIP' ? (b.openTrip?.yacht?.name ?? b.yacht?.name ?? '—') : (b.yacht?.name ?? '—')
   const isAgentBooking = b.source === 'AGENT' && !!b.agent
@@ -174,7 +173,7 @@ export default function InvoicePage() {
 
   const nights         = Math.max(1, Math.round((new Date(b.endDate).getTime() - new Date(b.startDate).getTime()) / 86400000))
   const days           = nights + 1
-  const packageLabel   = `${b.tripType === 'OPEN_TRIP' ? 'Shared Trip' : 'Private Charter'} – ${days} Days / ${nights} Nights ${vesselName}`
+  const packageLabel   = `${b.tripType === 'OPEN_TRIP' ? 'Shared Trip' : 'Private Charter'} Tour Package – ${days} Days / ${nights} Nights`
 
   const invoiceCurrency = currencyOverride ?? (payment.currency !== 'USD' ? payment.currency : null) ?? b.currency ?? 'USD'
   const rate             = invoiceCurrency === 'USD' ? 1
@@ -525,6 +524,7 @@ export default function InvoicePage() {
             <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: 2, color: ACCENT, textTransform: 'uppercase', marginBottom: 7 }}>Booking Details</div>
             {([
               ['Booking No.',   b.bookingCode],
+              ['Yacht',         vesselName],
               ['Package',       packageLabel],
               ['Destination',   destination],
               ['Sailing Dates', `${fmtDateShort(b.startDate)} – ${fmtDateShort(b.endDate)}`],
@@ -553,9 +553,9 @@ export default function InvoicePage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '9px 10px', borderBottom: showCommissionNote ? 'none' : '1px solid #f3f4f6' }}>
             <div>
               <div style={{ fontWeight: 600, color: '#111827', fontSize: 11 }}>
-                {b.tripType === 'OPEN_TRIP' ? 'Open Trip — Cabin Booking' : 'Private Charter'}
+                {packageLabel}
               </div>
-              <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 1 }}>{tripName} · {destination}</div>
+              <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 1 }}>{vesselName} – {destination}</div>
               {hasCabins && (
                 <div style={{ marginTop: 4 }}>
                   {cabinGroups.map((grp, i) => (

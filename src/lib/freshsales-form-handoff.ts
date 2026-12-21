@@ -64,15 +64,36 @@ function withCountryCode(phone: string, country: string): string {
   return /^\d{6,13}$/.test(digits) ? `+${code}${digits}` : phone
 }
 
+// Only the keys read below — a free-text field in the note may itself hold ", " so nothing else is trusted.
+const NOTE_KEYS = ['vx_url', 'ft_utm_campaign', 'utm_campaign', 'field_NumbGuests', 'field_CheckIn', 'field_CheckOut', 'field_Destination'] as const
+function noteFields(note: unknown): Partial<Record<(typeof NOTE_KEYS)[number], string>> {
+  const n = s(note)
+  if (!n.startsWith('{')) return {}
+  const out: Partial<Record<(typeof NOTE_KEYS)[number], string>> = {}
+  for (const k of NOTE_KEYS) {
+    const m = n.match(new RegExp(`(?:^\\{|, )${k}=([^,}]*)`))
+    if (m?.[1]?.trim()) out[k] = m[1].trim()
+  }
+  return out
+}
+// Landing page without its query (the ad's utm / fbclid are kept in their own fields)
+function pageOf(url: unknown): string {
+  try { const u = new URL(s(url)); return `${u.origin}${u.pathname}` } catch { return '' }
+}
+
 /** The CF7-webhook-shaped payload of one Freshsales form submit: deal custom fields first, then the contact's. */
 function formPayload(c: { id: string; name: string | null; email: string | null; phone: string | null; raw: unknown }, deal: { id: string; customFields: unknown } | null, eventKey: string): Json {
   const raw = (c.raw ?? {}) as Json
   const cf = (raw.custom_field ?? {}) as Json
   const dcf = (deal?.customFields ?? {}) as Json
   const tripType = first(dcf.cf_trip_type_form, cf.cf_trip_type, cf.cf_art_der_reise)
-  const campaign = first(dcf.cf_utm_campaign, cf.cf_utm_campaign)
+  // Freshsales' CF7 integration keeps the whole post as the contact's note ("{vx_url=…, ft_utm_campaign=…,
+  // field_NumbGuests=1, …}") while the custom fields of a Mischief landing-page form hold only trip type +
+  // ad set — without the note those came over as Samara with no page / campaign (Teresa Spence, 21 Dec 2026).
+  const note = noteFields(raw.recent_note)
+  const campaign = first(dcf.cf_utm_campaign, cf.cf_utm_campaign, note.ft_utm_campaign, note.utm_campaign)
   // cf_door_opener = the page the form sat on; cf_referer_field is often the page before it (google.com).
-  const pageUrl = http(dcf.cf_landing_url, cf.cf_door_opener, cf.cf_referer_field, cf.cf_telefon_wa_lead_field, dcf.cf_website)
+  const pageUrl = http(dcf.cf_landing_url, cf.cf_door_opener, cf.cf_referer_field, cf.cf_telefon_wa_lead_field, dcf.cf_website, pageOf(note.vx_url))
   // Brand when the trip type / page / campaign names it (Otium lead-magnet form: trip type "lead_magnet",
   // campaign "01.11 Otium Raja TOFU Campaign"); else the intake decides from the trip type and site.
   const brandText = [tripType, pageUrl, campaign, s(cf.cf_referer_field)].join(' ')
@@ -87,9 +108,11 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
     phone: withCountryCode(first(dcf.cf_phonewa_form, cf.cf_whatsapp_number, raw.mobile_number, c.phone, raw.work_number, cf.cf_mobile_number_backup, cf.cf_telefon_wa_lead_field && !/^https?:/i.test(s(cf.cf_telefon_wa_lead_field)) ? cf.cf_telefon_wa_lead_field : ''), s(raw.country)),
     country_name: s(raw.country),
     'trip-type': tripType,
-    'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date),
-    'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date),
-    guests: first(dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste),
+    'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date, note.field_CheckIn),
+    'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date, note.field_CheckOut),
+    guests: first(dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste, note.field_NumbGuests),
+    // Mischief LP "Destination" dropdown ("Tailor-Made Voyage / Raja Ampat") lives only in the note.
+    destination: s(note.field_Destination),
     // Freshsales' older form mapping put click ids in cf_duration ("0AAAAADCOH…") — only real durations.
     duration: /^\d{1,2}$/.test(nights) ? `${nights} nights` : /\d+\s*(nights?|days?|D\s*\d+\s*N)/i.test(nights) && nights.length <= 40 ? nights : '',
     message: first(dcf.cf_request_form, cf.cf_details_and_special_requests, cf.cf_anfrage, cf.cf_comments),
@@ -208,7 +231,8 @@ export async function handOffFreshsalesForms(
   const done = new Set((await db.$queryRawUnsafe<{ k: string }[]>(
     `SELECT "rawPayload"->>'fs_event' k FROM "Inquiry" WHERE "rawPayload"->>'fs_event' = ANY($1::text[])`, events.map(e => e.key))).map(x => x.k))
 
-  const only = opts.contactIds ? new Set(opts.contactIds) : null
+  // Manual catch-up for named Freshsales contacts only (scripts/freshsales-form-handoff.ts ids=…)
+  const only = opts.contactIds?.length ? new Set(opts.contactIds) : null
   for (const ev of events.sort((a, b) => +a.at - +b.at)) {
     if (only && !only.has(ev.contactId)) continue
     if (done.has(ev.key)) { r.done++; continue }

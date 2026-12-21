@@ -30,6 +30,8 @@ const positiveAmount = (v: unknown) => {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null
 }
 
+const OUTBOUND_STAGES: LeadStage[] = ['INITIAL_MESSAGE_SENT', 'FOLLOW_UP_1', 'FOLLOW_UP_2']
+
 // Stage history rows written in this transaction are labelled MANUAL (deal_stage_history trigger).
 const asManual = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT set_config('app.stage_source', 'MANUAL', true)`
 
@@ -68,7 +70,7 @@ export async function changeDealStage(db: PrismaClient, p: {
 }): Promise<StageChangeResult> {
   if (!isLeadStage(p.stage)) return { ok: false, status: 400, error: 'Invalid stage' }
   const target = p.stage as LeadStage
-  const deal = await db.deal.findFirst({ where: { id: p.dealId, deletedAt: null, ...dealAccessScope(p.user.role, p.user.id) }, select: { id: true, stage: true, brand: true, tripType: true, productInterest: true, paymentStatus: true, amount: true, currency: true, bookingType: true, enquiryChannel: true, guestName: true, lead: { select: { productInterest: true } } } })
+  const deal = await db.deal.findFirst({ where: { id: p.dealId, deletedAt: null, ...dealAccessScope(p.user.role, p.user.id) }, select: { id: true, leadId: true, stage: true, brand: true, tripType: true, productInterest: true, paymentStatus: true, amount: true, currency: true, bookingType: true, enquiryChannel: true, guestName: true, lead: { select: { productInterest: true } } } })
   if (!deal) return { ok: false, status: 404, error: 'Not found' }
   if (deal.stage === target) return { ok: false, status: 409, error: `Already in ${LEAD_STAGE_LABEL[target]}` }
   const isAdmin = roleMatches(p.user.role, ['ADMIN'])
@@ -129,6 +131,13 @@ export async function changeDealStage(db: PrismaClient, p: {
       },
     })
   })
+  // These stages mean "we wrote to the customer" — moving a deal there by hand is sales saying they
+  // replied outside the ERP (own Gmail, phone WhatsApp). Count it as our last message so the card
+  // stops showing "No reply" and the Follow-up due clock starts from now. Only ever forward.
+  if (deal.leadId && OUTBOUND_STAGES.includes(target)) {
+    const now = new Date()
+    await db.lead.updateMany({ where: { id: deal.leadId, OR: [{ lastOutboundAt: null }, { lastOutboundAt: { lt: now } }] }, data: { lastOutboundAt: now } })
+  }
   if (target === 'CLOSED_WON' && isDealPaymentStatus(payment)) {
     await db.dealNote.create({ data: { dealId: deal.id, kind: 'SYSTEM', body: `Marked Won — ${DEAL_PAYMENT_STATUS_LABEL[payment]}`, createdById: p.user.id } })
   }
