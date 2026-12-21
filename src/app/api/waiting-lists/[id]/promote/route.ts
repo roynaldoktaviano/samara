@@ -120,6 +120,7 @@ async function promoteDirect(db: PrismaClient, entry: {
       totalPrice:  0,
       depositPaid: 0,
       discount:    0,
+      vatOnServices: true,
       status:      'on_hold',
       holdUntil,
       guestCount:  1,

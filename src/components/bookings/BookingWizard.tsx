@@ -703,14 +703,15 @@ export function BookingWizard({ open, onOpenChange, onSuccess, preselectedDate, 
     return b * (parseFloat(discPct) || 0) / 100
   }, [basePrice, discPct, discFixed, discMode, voucherApplied])
 
-  // VAT is either a flat $ amount or a % of the base price after discount — additional services
-  // aren't taxed (src/lib/booking-vat.ts).
+  // VAT is either a flat $ amount or a % of (base after discount + additional services) —
+  // new bookings are saved with vatOnServices = true (src/lib/booking-vat.ts).
   const vatAmt = useMemo(() => {
     const b = parseFloat(basePrice) || 0
+    const s = services.reduce((sum, x) => sum + (parseFloat(x.price) || 0) * (parseInt(x.qty) || 1), 0)
     return vatMode === 'amount'
       ? bookingVatAmount(0, 'FIXED', parseFloat(vatFixed) || 0)
-      : bookingVatAmount(Math.max(0, b - discountAmt), 'PERCENT', parseFloat(vatPct) || 0)
-  }, [basePrice, discountAmt, vatMode, vatPct, vatFixed])
+      : bookingVatAmount(Math.max(0, b - discountAmt) + s, 'PERCENT', parseFloat(vatPct) || 0)
+  }, [basePrice, discountAmt, services, vatMode, vatPct, vatFixed])
 
   const total = useMemo(() => {
     const b = parseFloat(basePrice) || 0

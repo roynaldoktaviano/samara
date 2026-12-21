@@ -292,6 +292,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             discountValue: parseFloat(discountValue) || 0,
             vatType:       vatType || null,
             vatValue:      parseFloat(vatValue) || 0,
+            vatOnServices: true, // the wizard prices with the new rule — src/lib/booking-vat.ts
             depositDueDate: depositDueDate ? new Date(depositDueDate) : null,
             finalDueDate:   finalDueDate   ? new Date(finalDueDate)   : null,
             currency:      currency || 'USD',

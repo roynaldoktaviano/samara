@@ -62,6 +62,7 @@ interface PaymentDetail {
     showDiscountOnInvoice?: boolean | null
     vatType?: string | null
     vatValue?: number
+    vatOnServices?: boolean
     guestCount: number
     salesperson?: string
     currency?: string
@@ -203,8 +204,8 @@ export default function InvoicePage() {
   // (base - discount + services) + VAT) — strip VAT back out first (it's shown as its own
   // line, not baked into "base", so agent commission below is never computed on top of it),
   // then discount is already netted into what's left.
-  // VAT is charged on the base (after discount) only, never on services — src/lib/booking-vat.ts.
-  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(b.totalPrice, servicesTotal, vatType, vatValue)
+  // % VAT is on (base − discount) + services, or the base only for older bookings — src/lib/booking-vat.ts.
+  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(b.totalPrice, servicesTotal, vatType, vatValue, b.vatOnServices)
   const baseAfterDisc  = subtotalBeforeVat - servicesTotal
   const baseRaw        = baseAfterDisc + discountAmt // reconstructed pre-discount price, for display only
   // Clawback entries auto-deducted for this booking are stored as negative amounts.
@@ -220,6 +221,9 @@ export default function InvoicePage() {
   const showDiscount   = discountAmt > 0 && (showDiscountOverride ?? b.showDiscountOnInvoice ?? !isAgentBooking)
   const discountPctLbl = b.discountType === 'PERCENT' && (b.discountValue ?? 0) > 0 ? ` (${b.discountValue}%)` : ''
   const mainLineAmt    = (showCommissionNote ? baseAfterDisc : displayBase) + (showDiscount ? discountAmt : 0)
+  // Line order: Public Price (− Discount) → Additional Services → Total Trip Cost → VAT → Total
+  // → Less Commission/Clawback → Total Due (= afterDiscount).
+  const tripCostAmt    = (showCommissionNote ? baseAfterDisc : displayBase) + servicesTotal
 
   type HistoryEntry = NonNullable<PaymentDetail['history']>[number] & { ordinal: number; cumAfter: number }
   const historyRows = (payment.history ?? []).reduce<HistoryEntry[]>((acc, h, i) => {
@@ -550,7 +554,7 @@ export default function InvoicePage() {
           </div>
 
           {/* Main item */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '9px 10px', borderBottom: showCommissionNote ? 'none' : '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '9px 10px', borderBottom: '1px solid #f3f4f6' }}>
             <div>
               <div style={{ fontWeight: 600, color: '#111827', fontSize: 11 }}>
                 {packageLabel}
@@ -580,34 +584,6 @@ export default function InvoicePage() {
             </div>
           )}
 
-          {/* Clawback breakdown — only when explicitly disclosed on the invoice */}
-          {showCommissionNote && clawbackAmt > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px 9px', borderBottom: '1px solid #f3f4f6' }}>
-              <span style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic' }}>Less: Clawback</span>
-              <span style={{ fontSize: 10, color: '#9ca3af', whiteSpace: 'nowrap', marginLeft: 16 }}>
-                −{fmtAmt(clawbackAmt)}
-              </span>
-            </div>
-          )}
-
-          {/* Commission breakdown — only when explicitly disclosed on the invoice */}
-          {showCommissionNote && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px 9px', borderBottom: '1px solid #f3f4f6' }}>
-              <span style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic' }}>Less: Agent Commission ({commissionPct}%)</span>
-              <span style={{ fontSize: 10, color: '#9ca3af', whiteSpace: 'nowrap', marginLeft: 16 }}>
-                −{fmtAmt(commissionAmt)}
-              </span>
-            </div>
-          )}
-
-          {/* VAT — added on top, shown as its own line rather than folded into the base above */}
-          {vatAmt > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
-              <span style={{ color: '#374151', fontSize: 10 }}>VAT{vatType === 'PERCENT' ? ` (${vatValue}%)` : ''}</span>
-              <span style={{ color: '#374151', fontSize: 10 }}>+{fmtAmt(vatAmt)}</span>
-            </div>
-          )}
-
           {/* Additional services */}
           {b.services.length > 0 && (
             <div style={{ borderBottom: '1px solid #f3f4f6' }}>
@@ -626,10 +602,52 @@ export default function InvoicePage() {
             </div>
           )}
 
+          {/* Total Trip Cost — package (after discount) + additional services */}
+          {(b.services.length > 0 || showDiscount) && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ color: '#111827', fontSize: 10, fontWeight: 600 }}>Total Trip Cost</span>
+              <span style={{ color: '#111827', fontSize: 10, fontWeight: 600 }}>{fmtAmt(tripCostAmt)}</span>
+            </div>
+          )}
+
+          {/* VAT — added on top, then the VAT-inclusive Total */}
+          {vatAmt > 0 && (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
+                <span style={{ color: '#374151', fontSize: 10 }}>VAT{vatType === 'PERCENT' ? ` (${vatValue}%)` : ''}</span>
+                <span style={{ color: '#374151', fontSize: 10 }}>+{fmtAmt(vatAmt)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
+                <span style={{ color: '#111827', fontSize: 10, fontWeight: 600 }}>Total</span>
+                <span style={{ color: '#111827', fontSize: 10, fontWeight: 600 }}>{fmtAmt(tripCostAmt + vatAmt)}</span>
+              </div>
+            </>
+          )}
+
+          {/* Clawback breakdown — only when explicitly disclosed on the invoice */}
+          {showCommissionNote && clawbackAmt > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic' }}>Less: Clawback</span>
+              <span style={{ fontSize: 10, color: '#9ca3af', whiteSpace: 'nowrap', marginLeft: 16 }}>
+                −{fmtAmt(clawbackAmt)}
+              </span>
+            </div>
+          )}
+
+          {/* Commission breakdown (on the public price) — only when explicitly disclosed on the invoice */}
+          {showCommissionNote && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic' }}>Less: Agent Commission ({commissionPct}%)</span>
+              <span style={{ fontSize: 10, color: '#9ca3af', whiteSpace: 'nowrap', marginLeft: 16 }}>
+                −{fmtAmt(commissionAmt)}
+              </span>
+            </div>
+          )}
+
           {/* Payment summary */}
           <div style={{ backgroundColor: '#f9fafb', borderRadius: '0 0 5px 5px', padding: '10px', marginBottom: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 6, borderBottom: '1px solid #e5e7eb', marginBottom: 6 }}>
-              <span style={{ color: '#6b7280', fontSize: 10 }}>Package Total</span>
+              <span style={{ color: '#6b7280', fontSize: 10 }}>Total Due</span>
               <span style={{ color: '#111827', fontSize: 10, fontWeight: 600 }}>{fmtAmt(afterDiscount)}</span>
             </div>
 

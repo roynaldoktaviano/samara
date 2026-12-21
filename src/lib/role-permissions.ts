@@ -54,7 +54,10 @@ export const CONTACTS_LEGACY_MODULES = ['leads', 'customers', 'marketing-subscri
 
 export function effectiveModulesFromOverride(role: Role, overrideModules: string[] | null): string[] {
   const saved = overrideModules ?? defaultModulesForRole(role)
-  const modules = saved.some(m => CONTACTS_LEGACY_MODULES.includes(m)) ? [...saved, 'contacts'] : saved
+  const withContacts = saved.some(m => CONTACTS_LEGACY_MODULES.includes(m)) ? [...saved, 'contacts'] : saved
+  // Flywire Links is part of the Payments workflow (its button lives in Generate Invoice) —
+  // whoever can open Payments gets it, so saved overrides from before it existed still show it.
+  const modules = withContacts.includes('payments') ? [...withContacts, 'finance-flywire'] : withContacts
   const forced = getForcedModules(role)
   const blocked = NEVER_ON[role]
   return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))

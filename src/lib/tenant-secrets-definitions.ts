@@ -94,6 +94,10 @@ export type TenantSecretKey =
   | 'metaAdsMischiefAccountIds'
   | 'metaAdsOtiumAccountIds'
   | 'metaAdsSiloinaAccountIds'
+  | 'flywireApiKey'
+  | 'flywireSharedSecret'
+  | 'flywireRecipientId'
+  | 'flywireEnvironment'
 
 export interface TenantSecrets {
   freshsalesApiKey?: string
@@ -187,6 +191,10 @@ export interface TenantSecrets {
   metaAdsMischiefAccountIds?: string
   metaAdsOtiumAccountIds?: string
   metaAdsSiloinaAccountIds?: string
+  flywireApiKey?: string
+  flywireSharedSecret?: string
+  flywireRecipientId?: string
+  flywireEnvironment?: string
 }
 
 export const TENANT_SECRET_DEFINITIONS: {
@@ -243,6 +251,10 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'metaAdsMischiefAccountIds', label: 'Meta Ad Account IDs — Mischief', description: 'Comma-separated ad account IDs whose campaigns are Mischief\'s (may repeat an account shared with another brand)', envFallback: 'META_ADS_MISCHIEF_ACCOUNT_IDS' },
   { key: 'metaAdsOtiumAccountIds', label: 'Meta Ad Account IDs — Otium', description: 'Comma-separated ad account IDs whose campaigns are Otium\'s', envFallback: 'META_ADS_OTIUM_ACCOUNT_IDS' },
   { key: 'metaAdsSiloinaAccountIds', label: 'Meta Ad Account IDs — Siloina', description: 'Comma-separated ad account IDs whose campaigns are Siloina\'s — set it on the Siloina tenant', envFallback: 'META_ADS_SILOINA_ACCOUNT_IDS' },
+  { key: 'flywireApiKey', label: 'Flywire API Key', description: 'Sent as X-Authentication-Key on every Flywire API call (Finance › Flywire Links). Sandbox and live keys differ — must match Flywire Environment', envFallback: 'FLYWIRE_API_KEY' },
+  { key: 'flywireSharedSecret', label: 'Flywire Shared Secret', description: 'Verifies the X-Flywire-Digest signature on payment callbacks (/api/webhooks/flywire?tenant=<slug>). Empty = every callback rejected', envFallback: 'FLYWIRE_SHARED_SECRET' },
+  { key: 'flywireRecipientId', label: 'Flywire Recipient ID (portal code)', description: 'Portal code payment links are created for, e.g. D0398 (demo). Its booking_reference field carries the ERP reference', envFallback: 'FLYWIRE_RECIPIENT_ID' },
+  { key: 'flywireEnvironment', label: 'Flywire Environment', description: '"sandbox" (api-platform-sandbox.flywire.com, test cards only) or "production" (real money). Empty = sandbox', envFallback: 'FLYWIRE_ENVIRONMENT' },
   { key: 'metaLeadsWebhookSecret', label: 'Meta Lead Ads Webhook Secret', description: 'Verify token for the Meta leadgen webhook subscription, and the header secret for flat payloads (Zapier/Make: X-Webhook-Secret or Authorization: Bearer)', envFallback: 'META_LEADS_WEBHOOK_SECRET' },
   { key: 'metaLeadsPageToken', label: 'Meta Lead Ads Page Access Token', description: 'Page token with leads_retrieval — used to fetch the lead details Meta only references by leadgen_id', envFallback: 'META_LEADS_PAGE_TOKEN' },
   { key: 'metaLeadsAppSecret', label: 'Meta Lead Ads App Secret', description: 'Verifies leadgen webhook signatures (X-Hub-Signature-256) — same as the WhatsApp App Secret if both live in one Meta App', envFallback: 'META_LEADS_APP_SECRET' },
@@ -310,6 +322,7 @@ export const TENANT_SECRET_GROUPS: { id: string; label: string; match: (key: Ten
   { id: 'meta-leads', label: 'Meta Lead Ads', match: k => k.startsWith('metaLeads') },
   { id: 'meta-ads', label: 'Meta Ads (stats)', match: k => k.startsWith('metaAds') },
   { id: 'freshsales', label: 'Freshsales', match: k => k.startsWith('freshsales') },
+  { id: 'flywire', label: 'Flywire (payment links)', match: k => k.startsWith('flywire') },
   { id: 'other', label: 'Other', match: () => true },
 ]
 

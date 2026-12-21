@@ -1516,6 +1516,9 @@ model Booking {
   // flat USD amount; 'PERCENT' means vatValue is a percentage of that subtotal.
   vatType                       String?
   vatValue                      Float                     @default(0)
+  // true = % VAT is on (base − discount) + additional services (bookings created from 21 Dec 2026);
+  // false = older bookings, % VAT on (base − discount) only. See src/lib/booking-vat.ts.
+  vatOnServices                 Boolean                   @default(false)
   // Open Trip only: a negotiated base price (the cabins part, before services/discount/VAT) typed
   // in by sales. When set, recalcOpenTripPrice uses it instead of the cabin rate card; null = follow the cabins.
   basePriceOverride             Float?
@@ -1575,6 +1578,7 @@ model Booking {
   services                      BookingService[]
   budgetItems                   BookingBudgetItem[]
   payments                      Payment[]
+  flywireRequests               FlywirePaymentRequest[]
   expenses                      Expense[]
   notifications                 Notification[]
   waitingList                   WaitingList[]             @relation("BookingWaitingList")
@@ -1759,29 +1763,29 @@ model Bank {
 }
 
 model Payment {
-  id                   String         @id @default(cuid())
+  id                   String                  @id @default(cuid())
   bookingId            String
-  invoiceNumber        String         @unique
-  paymentType          String         @default("DP")
+  invoiceNumber        String                  @unique
+  paymentType          String                  @default("DP")
   paymentMethod        String?
   amount               Float
-  previouslyPaid       Float          @default(0)
+  previouslyPaid       Float                   @default(0)
   paymentDate          DateTime?
-  currency             String         @default("USD")
+  currency             String                  @default("USD")
   exchangeRate         Float?
-  status               PaymentStatus  @default(pending_confirmation)
+  status               PaymentStatus           @default(pending_confirmation)
   notes                String?
   proofOfTransfer      String?
   // Extra transfer proofs when one payment was paid in several transfers (first file stays in proofOfTransfer).
-  proofOfTransferExtra String[]       @default([])
+  proofOfTransferExtra String[]                @default([])
   // Optional note + evidence Finance attaches when editing an already-generated invoice (e.g.
   // "amount received doesn't match the DP on file") — shown to Sales on the booking so they
   // know what changed and why, without forcing them to resubmit proof of transfer.
   changeProofNote      String?
   changeProofUrl       String?
   billToType           String?
-  showNetAmount        Boolean        @default(false)
-  showCommissionNote   Boolean        @default(false)
+  showNetAmount        Boolean                 @default(false)
+  showCommissionNote   Boolean                 @default(false)
   bankId               String?
   paymentLink          String?
   submittedByUserId    String?
@@ -1792,15 +1796,17 @@ model Payment {
   confirmedAt          DateTime?
   // hasDocument=false: an additional DP tacked onto parentPayment's invoice — no new invoice
   // document was generated, sales attaches proof of transfer directly at creation.
-  hasDocument          Boolean        @default(true)
+  hasDocument          Boolean                 @default(true)
   parentPaymentId      String?
-  createdAt            DateTime       @default(now())
-  updatedAt            DateTime       @updatedAt
-  booking              Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  bank                 Bank?          @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+  booking              Booking                 @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  bank                 Bank?                   @relation(fields: [bankId], references: [id], onDelete: SetNull)
   notifications        Notification[]
-  parentPayment        Payment?       @relation("PaymentParent", fields: [parentPaymentId], references: [id], onDelete: SetNull)
-  childPayments        Payment[]      @relation("PaymentParent")
+  parentPayment        Payment?                @relation("PaymentParent", fields: [parentPaymentId], references: [id], onDelete: SetNull)
+  childPayments        Payment[]               @relation("PaymentParent")
+  flywireRequests      FlywirePaymentRequest[]
+  flywireInstallments  FlywireInstallment[]
 
   @@index([bookingId])
   @@index([status])
@@ -6732,4 +6738,99 @@ model WorkflowLog {
   @@unique([enrollmentId, stepId])
   @@index([workflowId, createdAt])
   @@index([resendId])
+}
+
+// Flywire payment links (Finance › Flywire Links). One row per Payment Request created
+// through the Flywire API. Flywire's callbacks carry no request id, so `reference` (sent as
+// the portal's booking_reference field, e.g. "SL1-ST-0208-FW1") is unique per link and is
+// how /api/webhooks/flywire finds the row — after which the row is refreshed from
+// GET /payment-requests/{flywireId}, the source of truth. Amounts are in the portal's
+// billing currency, in subunits (cents), exactly as Flywire takes them. src/lib/flywire.ts
+model FlywirePaymentRequest {
+  id              String                @id @default(cuid())
+  flywireId       String                @unique
+  reference       String                @unique
+  publicLink      String
+  environment     String                @default("sandbox") // sandbox | production
+  // SINGLE = one amount for one invoice. INSTALLMENTS = Deposit + Balance on one link; the
+  // deposit installment belongs to the invoice the link was made from, the balance one gets
+  // its PELUNASAN invoice when it's paid (src/lib/flywire.ts › onInstallmentPaid).
+  mode            String                @default("SINGLE")
+  // Guest must save their card (createOptions.requireSavePaymentMethod) — lets Flywire charge
+  // dated installments on their due date.
+  autoCharge      Boolean               @default(false)
+  bookingId       String?
+  paymentId       String?
+  currency        String                @default("USD")
+  amountCents     Int
+  amountPaidCents Int                   @default(0)
+  // ACTIVE | PAID | CANCELLED | FAILED | EXPIRED (EXPIRED is ours, from the expired callback)
+  status          String                @default("ACTIVE")
+  description     String?
+  payerFirstName  String?
+  payerLastName   String?
+  payerEmail      String?
+  payerPhone      String?
+  payerCountry    String?
+  expiresAt       DateTime?
+  viewedAt        DateTime?
+  paidAt          DateTime?
+  cancelledAt     DateTime?
+  lastEventType   String?
+  lastEventAt     DateTime?
+  lastSyncedAt    DateTime?
+  createdById     String?
+  createdByName   String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  booking         Booking?              @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  payment         Payment?              @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  events          FlywireWebhookEvent[]
+  installments    FlywireInstallment[]
+
+  @@index([bookingId])
+  @@index([paymentId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// Raw Flywire callbacks, kept for the timeline on a link and for debugging unmatched ones.
+model FlywireWebhookEvent {
+  id         String                 @id @default(cuid())
+  requestId  String?
+  type       String
+  reference  String?
+  payload    Json
+  matched    Boolean                @default(false)
+  receivedAt DateTime               @default(now())
+  request    FlywirePaymentRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  @@index([requestId])
+  @@index([receivedAt])
+}
+
+// One installment of a Flywire link, in the order sent (seq 1 = deposit). kind: FULL (single
+// link) | DEPOSIT | BALANCE. paymentId = the ERP invoice this installment pays.
+model FlywireInstallment {
+  id                   String                @id @default(cuid())
+  requestId            String
+  seq                  Int
+  kind                 String                @default("FULL")
+  description          String?
+  flywireInstallmentId String?
+  amountCents          Int
+  amountPaidCents      Int                   @default(0)
+  dueDate              DateTime?
+  // Flywire installment status: NOT_INITIATED | VERIFICATION | PAID | FAILED | CANCELLED
+  status               String                @default("NOT_INITIATED")
+  paidAt               DateTime?
+  failedAt             DateTime?
+  paymentId            String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  request              FlywirePaymentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  payment              Payment?              @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([requestId, seq])
+  @@index([paymentId])
 }

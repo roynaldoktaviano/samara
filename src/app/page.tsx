@@ -41,6 +41,7 @@ import PurchaseOrderPayments from '@/components/finance/PurchaseOrderPayments'
 import POReimbursements from '@/components/finance/POReimbursements'
 import BusinessTripReimbursements from '@/components/finance/BusinessTripReimbursements'
 import AgentClawbacks from '@/components/finance/AgentClawbacks'
+import FlywireLinks from '@/components/finance/flywire/FlywireLinks'
 import DeliveryFeePayments from '@/components/finance/DeliveryFeePayments'
 import DeliveryFeeReimbursements from '@/components/finance/DeliveryFeeReimbursements'
 import AgentLeadsPage from '@/components/agents/AgentLeadsPage'
@@ -595,10 +596,10 @@ export default function Home() {
 
   const fetchPendingPayments = useCallback(async () => {
     try {
-      const res = await fetch('/api/payments')
+      const res = await fetch('/api/payments?count=pending')
       if (res.ok) {
         const data = await res.json()
-        setPendingPayments(data.filter((p: { status: string }) => p.status === 'pending_confirmation' || p.status === 'requested').length)
+        setPendingPayments(typeof data.count === 'number' ? data.count : 0)
       }
     } catch { /* silent */ }
   }, [])
@@ -1169,6 +1170,7 @@ export default function Home() {
       case 'finance-delivery-fee-payments': return <DeliveryFeePayments deepLinkId={deepLink?.view === 'finance-delivery-fee-payments' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'finance-delivery-fee-reimbursements': return <DeliveryFeeReimbursements deepLinkId={deepLink?.view === 'finance-delivery-fee-reimbursements' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'finance-agent-clawback': return <AgentClawbacks />
+      case 'finance-flywire': return <FlywireLinks />
       case 'vouchers':      return <Vouchers />
       case 'marketing-dashboard': return <CommandCenterPage onNavigate={setCurrentView} />
       case 'marketing-campaign-hub': return <CampaignHubPage />

@@ -20,7 +20,7 @@ import {
   FileText, Search, X, Loader2, CheckCircle2, XCircle, Clock,
   TrendingUp, AlertCircle, Check, Ban,
   Receipt, Building2, User, Ship, Calendar, Download, UserCheck, RotateCw,
-  FilePlus, Eye, CreditCard, ArrowLeftRight, Banknote,
+  FilePlus, Eye, CreditCard, ArrowLeftRight, Banknote, Link2, Copy,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { compressImage } from '@/lib/compressImage'
@@ -31,6 +31,7 @@ import TripSheet from './TripSheet'
 import { getAgentCommissionPct } from '@/lib/agent-commission'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
+import CreateFlywireLinkDialog, { partLabel } from '@/components/finance/flywire/CreateFlywireLinkDialog'
 
 interface Bank {
   id: string
@@ -180,6 +181,16 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
   const [genInvShowNote,     setGenInvShowNote]    = useState(false)
   const [genInvShowDiscount, setGenInvShowDiscount] = useState(false)
   const [banks,              setBanks]             = useState<Bank[]>([])
+  // Flywire payment link for the open invoice (newest one) — see src/components/finance/flywire
+  const [flywireOpen,        setFlywireOpen]       = useState(false)
+  const [flywireLink,        setFlywireLink]       = useState<{
+    id: string; reference: string; publicLink: string; status: string; currency: string; amountCents: number; amountPaidCents: number
+    viewedAt: string | null; paidAt: string | null; mode?: string
+    installments?: { seq: number; kind: string; amountCents: number; amountPaidCents: number; status: string; paidAt: string | null; dueDate: string | null; payment: { id: string } | null }[]
+  } | null>(null)
+  // The installment of that link that pays THIS invoice (deposit, balance, or the single payment).
+  const flywireInst = flywireLink?.installments?.find(i => i.payment?.id === selected?.id) ?? null
+  const flywirePaidHere = flywireInst ? flywireInst.status === 'PAID' : flywireLink?.status === 'PAID'
   // Optional "what changed" note + evidence Finance can attach when editing an already-generated
   // invoice — shown to Sales on the booking instead of forcing them to resubmit proof of transfer.
   const [changeProofNote,    setChangeProofNote]   = useState('')
@@ -569,6 +580,13 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
     setGenInvConfirmEdit(false)
     setChangeProofNote(p.changeProofNote ?? '')
     setChangeProofUrl('')
+    setFlywireLink(null)
+    if (isFinance) {
+      fetch(`/api/finance/flywire?paymentId=${encodeURIComponent(p.id)}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(j => { if (j?.rows?.[0]) setFlywireLink(prev => prev ?? j.rows[0]) })
+        .catch(() => {})
+    }
     setConvertOpen(false)
     const savedCurrency = p.currency !== 'USD' ? p.currency : (p.booking.currency !== 'USD' ? p.booking.currency : 'EUR')
     setConvertCurrency(savedCurrency)
@@ -1096,7 +1114,7 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
       {/* ── Detail Dialog ── */}
       {selected && (
         <Dialog open={!!selected} onOpenChange={v => { if (!v) setSelected(null) }}>
-          <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto overflow-x-hidden grid-cols-[minmax(0,1fr)]">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-muted-foreground" />
@@ -1104,7 +1122,7 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
               </DialogTitle>
             </DialogHeader>
 
-            <div className="space-y-4">
+            <div className="space-y-4 min-w-0">
               {/* Status badge + Download Invoice */}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 {(() => {
@@ -1734,6 +1752,7 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                           <SelectItem value="Cash">Cash</SelectItem>
                           <SelectItem value="Credit Card">Credit Card</SelectItem>
                           <SelectItem value="PayPal">PayPal</SelectItem>
+                          <SelectItem value="Flywire">Flywire (online payment link)</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -1780,6 +1799,43 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                             })()}
                           </div>
                         )}
+
+                        {/* Flywire — create a real payment link and drop it into the Payment Link field */}
+                        {isFinance && (() => {
+                          const live = flywireLink && ['ACTIVE', 'PAID'].includes(flywireLink.status) ? flywireLink : null
+                          if (live) {
+                            const paid = flywirePaidHere
+                            return (
+                              <div className={`rounded-lg border p-3 flex items-center justify-between gap-3 ${paid ? 'border-success/30 bg-success/5' : 'border-primary/30 bg-primary/5'}`}>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-medium flex items-center gap-1.5">
+                                    <Link2 className="h-3.5 w-3.5" /> Flywire {live.reference} ·{' '}
+                                    {paid ? <span className="text-success">Paid</span> : live.viewedAt ? <span className="text-info">Opened by guest</span> : <span className="text-warning">Waiting for payment</span>}
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground truncate">
+                                    {live.mode === 'INSTALLMENTS' && live.installments?.length
+                                      ? live.installments.map(i => `${partLabel(i.kind, i.seq)} ${formatMoney(i.amountCents / 100, { currency: live.currency })}${i.status === 'PAID' ? ' ✓' : ''}`).join(' + ')
+                                      : formatMoney(live.amountCents / 100, { currency: live.currency })} · {live.publicLink}
+                                  </p>
+                                </div>
+                                <Button type="button" variant="outline" size="sm" className="h-7 shrink-0" onClick={() => { navigator.clipboard.writeText(live.publicLink).then(() => toast.success('Link copied'), () => {}) }}>
+                                  <Copy className="h-3.5 w-3.5 mr-1" /> Copy
+                                </Button>
+                              </div>
+                            )
+                          }
+                          return (
+                            <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex items-center justify-between gap-3">
+                              <div>
+                                <p className="text-xs font-medium flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5 text-primary" /> Let the guest pay online with Flywire</p>
+                                <p className="text-[11px] text-muted-foreground">Card or bank transfer in their own currency. The link goes on the invoice; we&apos;re notified when it&apos;s paid.</p>
+                              </div>
+                              <Button type="button" size="sm" className="shrink-0" onClick={() => setFlywireOpen(true)} disabled={(parseFloat(genInvAmount) || 0) <= 0}>
+                                Create link
+                              </Button>
+                            </div>
+                          )
+                        })()}
 
                         {/* Pay link toggle */}
                         <div className="flex items-center gap-2">
@@ -1963,6 +2019,22 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                     )
                   })()}
                 </>
+              )}
+
+              {/* Paid through Flywire — no transfer proof, the callback is the proof */}
+              {isFinance && flywireLink && flywirePaidHere && (
+                <div className="rounded-md border border-success/30 bg-success/10 p-3 text-sm flex gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-medium text-success">
+                      {flywireInst && flywireInst.kind !== 'FULL' ? partLabel(flywireInst.kind, flywireInst.seq) : 'Paid'} via Flywire —{' '}
+                      {formatMoney(((flywireInst ? flywireInst.amountPaidCents || flywireInst.amountCents : flywireLink.amountPaidCents || flywireLink.amountCents)) / 100, { currency: flywireLink.currency })}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {flywireLink.reference}{(flywireInst?.paidAt ?? flywireLink.paidAt) ? ` · ${formatDate((flywireInst?.paidAt ?? flywireLink.paidAt)!, 'datetime')}` : ''}. Check the amount, then Confirm Payment to book it on the booking.
+                    </p>
+                  </div>
+                </div>
               )}
 
               {/* Finance: confirm/reject (pending_confirmation) */}
@@ -2229,6 +2301,29 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
         )
       })()}
 
+      {/* Flywire payment link for the open invoice */}
+      <CreateFlywireLinkDialog
+        open={flywireOpen}
+        onOpenChange={setFlywireOpen}
+        paymentId={selected?.id ?? null}
+        defaultAmount={parseFloat(genInvAmount) || null}
+        onCreated={link => {
+          setGenInvUsePayLink(true)
+          setGenInvPayLink(link.publicLink)
+          setGenInvMethod('Flywire')
+          // The invoice now carries what the link charges for it (the deposit, in Deposit + Balance mode).
+          if (link.invoiceAmount > 0) setGenInvAmount(link.invoiceAmount.toFixed(2))
+          setFlywireLink({
+            id: link.id, reference: link.reference, publicLink: link.publicLink, status: 'ACTIVE', currency: link.currency,
+            amountCents: link.amountCents, amountPaidCents: 0, viewedAt: null, paidAt: null, mode: link.mode,
+            installments: link.installments.map(i => ({ ...i, amountPaidCents: 0, status: 'NOT_INITIATED', paidAt: null, payment: i.seq === 1 && selected ? { id: selected.id } : null })),
+          })
+          if (selected) {
+            setSelected(prev => prev ? { ...prev, paymentLink: link.publicLink } : prev)
+            setPayments(prev => prev.map(p => p.id === selected.id ? { ...p, paymentLink: link.publicLink } : p))
+          }
+        }}
+      />
     </div>
   )
 }

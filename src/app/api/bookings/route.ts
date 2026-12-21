@@ -92,7 +92,7 @@ export async function GET(request: NextRequest) {
       select: {
         id: true, bookingCode: true, source: true, tripType: true, tripNumber: true,
         startDate: true, endDate: true, status: true,
-        totalPrice: true, depositPaid: true, discount: true, discountType: true, discountValue: true, showDiscountOnInvoice: true, vatType: true, vatValue: true, basePriceOverride: true,
+        totalPrice: true, depositPaid: true, discount: true, discountType: true, discountValue: true, showDiscountOnInvoice: true, vatType: true, vatValue: true, vatOnServices: true, basePriceOverride: true,
         depositDueDate: true, finalDueDate: true, holdUntil: true,
         guestCount: true, destination: true, destinationId: true, notes: true, salesperson: true, salespersonId: true, cancelReason: true,
         refundStatus: true, refundDecision: true, refundReason: true, refundProof: true, refundConfirmedAt: true, refundConfirmedBy: true,
@@ -470,6 +470,7 @@ export async function POST(request: NextRequest) {
         discountValue: comp ? 0 : (parseFloat(discountValue) || 0),
         vatType:       comp ? null : (vatType || null),
         vatValue:      comp ? 0 : (parseFloat(vatValue) || 0),
+        vatOnServices: true, // new rule: % VAT on (base − discount) + services — src/lib/booking-vat.ts
         depositDueDate: depositDueDate && !comp ? new Date(depositDueDate) : null,
         finalDueDate:   finalDueDate   && !comp ? new Date(finalDueDate)   : null,
         holdUntil:      isOnHold && holdUntil ? new Date(holdUntil) : null,

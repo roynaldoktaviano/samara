@@ -30,6 +30,7 @@ interface BookingDetail {
   depositPaid: number
   discount: number
   vatType: string | null
+  vatOnServices?: boolean
   vatValue: number
   currency: string
   exchangeRate: number | null
@@ -140,8 +141,8 @@ export default function BookingConfirmationLetterPage() {
   const servicesTotal    = booking.services.reduce((s, x) => s + x.price * (x.quantity ?? 1), 0)
   const vatType           = booking.vatType === 'PERCENT' ? 'PERCENT' : 'FIXED'
   const vatValue           = booking.vatValue ?? 0
-  // VAT is charged on the base (after discount) only, never on services — src/lib/booking-vat.ts.
-  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(booking.totalPrice, servicesTotal, vatType, vatValue)
+  // % VAT is on (base − discount) + services, or the base only for older bookings — src/lib/booking-vat.ts.
+  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(booking.totalPrice, servicesTotal, vatType, vatValue, booking.vatOnServices)
   const discountAmt        = booking.discount || 0
   const baseAfterDisc      = subtotalBeforeVat - servicesTotal
   const baseRaw            = baseAfterDisc + discountAmt

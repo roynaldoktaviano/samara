@@ -19,7 +19,7 @@ export async function recalcOpenTripPrice(db: Db, bookingId: string) {
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
     select: {
-      tripType: true, status: true, isComplimentary: true, depositPaid: true, discount: true, discountType: true, discountValue: true, vatType: true, vatValue: true, basePriceOverride: true,
+      tripType: true, status: true, isComplimentary: true, depositPaid: true, discount: true, discountType: true, discountValue: true, vatType: true, vatValue: true, vatOnServices: true, basePriceOverride: true,
       openTrip: { select: { startDate: true, endDate: true, pricePerCabin: true, destinationId: true } },
       guests:   { select: { cabinId: true } },
       services: { select: { price: true, quantity: true } },
@@ -63,8 +63,8 @@ export async function recalcOpenTripPrice(db: Db, bookingId: string) {
   const discount = booking.discountType === 'PERCENT'
     ? cabinTotal * (booking.discountValue ?? 0) / 100
     : (booking.discount ?? 0)
-  // VAT is on the cabins (after discount) only — services aren't taxed (src/lib/booking-vat.ts).
-  const newTotal = bookingTotal(cabinTotal, servicesTotal, discount, booking.vatType, booking.vatValue)
+  // % VAT on (cabins − discount) + services, or cabins only for older bookings (src/lib/booking-vat.ts).
+  const newTotal = bookingTotal(cabinTotal, servicesTotal, discount, booking.vatType, booking.vatValue, booking.vatOnServices)
   if (newTotal <= 0) return
 
   const newStatus = calcPaymentStatus(booking.depositPaid, newTotal)

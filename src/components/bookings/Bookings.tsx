@@ -55,6 +55,7 @@ interface BookingRecord {
   showDiscountOnInvoice?: boolean | null
   vatType?: string | null
   vatValue?: number
+  vatOnServices?: boolean
   basePriceOverride?: number | null
   guestCount: number
   status: string
@@ -152,9 +153,9 @@ interface PaymentRecord {
 const netBook = (b: BookingRecord) => {
   const svcTotal  = b.services?.reduce((s, x) => s + x.price * (x.quantity ?? 1), 0) ?? 0
   // totalPrice is already net of discount and VAT-inclusive (see BookingWizard: total =
-  // max(0, base - discountAmt) + services + VAT on the base only) — strip VAT back out first so agent
+  // max(0, base - discountAmt) + services + VAT, see src/lib/booking-vat.ts) — strip VAT back out first so agent
   // commission below isn't computed on top of it, then discount is already netted.
-  const { subtotalBeforeVat, vatAmt } = splitVat(b.totalPrice, svcTotal, b.vatType, b.vatValue)
+  const { subtotalBeforeVat, vatAmt } = splitVat(b.totalPrice, svcTotal, b.vatType, b.vatValue, b.vatOnServices)
   const afterDisc = Math.max(0, subtotalBeforeVat - svcTotal)
   // Clawback entries auto-deducted for this booking are stored as negative amounts.
   const clawbackAmt = b.source === 'AGENT'
@@ -191,21 +192,21 @@ const getDays = (s: string, e: string) =>
 
 type VatType = 'FIXED' | 'PERCENT'
 // Total = (base - discount) + services + VAT, where VAT is either a flat $ amount or a % of
-// the base after discount only — services aren't taxed (src/lib/booking-vat.ts). Same helper
+// (base after discount + services), or the base only for older bookings (src/lib/booking-vat.ts). Same helper
 // pair as the reverse derivation below, so the two can't drift apart.
-const calcAutoTotal = (basePrice: number, svcTotal: number, discount: number, vatType: VatType, vatValue: number) =>
-  bookingTotal(basePrice, svcTotal, discount, vatType, vatValue)
+const calcAutoTotal = (basePrice: number, svcTotal: number, discount: number, vatType: VatType, vatValue: number, vatOnServices?: boolean) =>
+  bookingTotal(basePrice, svcTotal, discount, vatType, vatValue, vatOnServices)
 // Inverse of calcAutoTotal — reconstructs the pure yacht base price from a booking's saved
 // totalPrice, given its current services/discount/VAT. Needed because openEdit only has the
 // saved totalPrice to work from (not the original base), and re-deriving it naively (just
 // subtracting services) would drift on every re-edit once discount/VAT actually affect the total.
-const deriveBasePrice = (totalPrice: number, svcTotal: number, discount: number, vatType: VatType, vatValue: number) =>
-  splitBookingTotal(totalPrice, svcTotal, vatType, vatValue).baseAfterDiscount + discount
+const deriveBasePrice = (totalPrice: number, svcTotal: number, discount: number, vatType: VatType, vatValue: number, vatOnServices?: boolean) =>
+  splitBookingTotal(totalPrice, svcTotal, vatType, vatValue, vatOnServices).baseAfterDiscount + discount
 // Splits a saved totalPrice back into { subtotalBeforeVat, vatAmt } — used by read-only
 // summaries (netBook, Booking Detail Modal) that reconstruct a breakdown from totalPrice
 // alone rather than tracking base/discount/VAT as separate live state like the edit form does.
-const splitVat = (totalPrice: number, svcTotal: number, vatType?: string | null, vatValue?: number) => {
-  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(totalPrice, svcTotal, vatType, vatValue)
+const splitVat = (totalPrice: number, svcTotal: number, vatType?: string | null, vatValue?: number, vatOnServices?: boolean) => {
+  const { subtotalBeforeVat, vatAmt } = splitBookingTotal(totalPrice, svcTotal, vatType, vatValue, vatOnServices)
   return { subtotalBeforeVat, vatAmt }
 }
 
@@ -529,7 +530,7 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
     // deriveBasePrice's comment).
     const currentSvcs = b.services ?? []
     const svcTotal = currentSvcs.reduce((s, x) => s + x.price * (x.quantity ?? 1), 0)
-    setEditBasePrice(Math.round(deriveBasePrice(b.totalPrice, svcTotal, b.discount, (b.vatType as VatType) || 'FIXED', b.vatValue ?? 0) * 100) / 100)
+    setEditBasePrice(Math.round(deriveBasePrice(b.totalPrice, svcTotal, b.discount, (b.vatType as VatType) || 'FIXED', b.vatValue ?? 0, b.vatOnServices) * 100) / 100)
     setEditBaseMode('keep')
     setEditServices(currentSvcs.map(s => ({ name: s.name, price: String(s.price), quantity: s.quantity ?? 1 })))
 
@@ -558,7 +559,7 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
     const canEditTrip = editBooking.status === 'pending' && !hasInvoice
     try {
       const svcTotal  = editServices.reduce((s, x) => s + (parseFloat(x.price) || 0) * x.quantity, 0)
-      const autoTotal = calcAutoTotal(editBasePrice, svcTotal, editDiscountAmt, editVatType, parseFloat(editVatValue) || 0)
+      const autoTotal = calcAutoTotal(editBasePrice, svcTotal, editDiscountAmt, editVatType, parseFloat(editVatValue) || 0, editBooking.vatOnServices)
       const useOverride = isAdmin && editTotalOverrideOn && editTotalOverride.trim() !== ''
       const finalTotal = useOverride ? (parseFloat(editTotalOverride) || 0) : autoTotal
 
@@ -2034,6 +2035,7 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                         <SelectItem value="Cash">Cash</SelectItem>
                         <SelectItem value="Credit Card">Credit Card</SelectItem>
                         <SelectItem value="PayPal">PayPal</SelectItem>
+                        <SelectItem value="Flywire">Flywire (online payment link)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -2274,7 +2276,7 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                 const isFullyPaid    = editBooking.status === 'fully_paid'
                 const isPartiallyPaid = editBooking.status === 'partially_paid'
                 const svcTotal = editServices.reduce((s, x) => s + (parseFloat(x.price) || 0) * x.quantity, 0)
-                const autoTotal = calcAutoTotal(editBasePrice, svcTotal, editDiscountAmt, editVatType, parseFloat(editVatValue) || 0)
+                const autoTotal = calcAutoTotal(editBasePrice, svcTotal, editDiscountAmt, editVatType, parseFloat(editVatValue) || 0, editBooking.vatOnServices)
                 const discountLabel = editDiscountAmt > 0
                   ? `${formatMoney(editDiscountAmt, { currency: 'USD' })}${editDiscountType === 'PERCENT' ? ` (${editDiscount}%)` : ''}`
                   : '—'
@@ -2880,7 +2882,7 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
             const svcTotal   = (db_.services ?? []).reduce((s, x) => s + x.price * (x.quantity ?? 1), 0)
             // totalPrice is already net of discount and VAT-inclusive — strip VAT back out
             // first (shown as its own line below) so agent commission isn't computed on top of it.
-            const { subtotalBeforeVat, vatAmt } = splitVat(db_.totalPrice, svcTotal, db_.vatType, db_.vatValue)
+            const { subtotalBeforeVat, vatAmt } = splitVat(db_.totalPrice, svcTotal, db_.vatType, db_.vatValue, db_.vatOnServices)
             const afterDisc  = Math.max(0, subtotalBeforeVat - svcTotal)
             const basePrice  = afterDisc + db_.discount // reconstructed pre-discount price, for display only
             // Clawback entries auto-deducted for this booking are stored as negative amounts.

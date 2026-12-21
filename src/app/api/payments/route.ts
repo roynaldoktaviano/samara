@@ -7,8 +7,12 @@ import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
 import { emitTenantEvent } from '@/lib/realtime-bus'
 import { sendPushToUsers } from '@/lib/push'
+import { Prisma } from '@prisma/client'
 
-export async function GET(_: NextRequest) {
+// GET /api/payments            → the list (Payments page, Bookings)
+// GET /api/payments?count=pending → { count } of invoices waiting on Finance (sidebar badge) —
+//   one COUNT query instead of downloading the whole list every 2 minutes on every page.
+export async function GET(request: NextRequest) {
   const session  = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const userRole = (session?.user as { role?: string })?.role ?? ''
@@ -17,11 +21,31 @@ export async function GET(_: NextRequest) {
   try {
 
     // SALES: only their own payments (matched via booking.salespersonId)
-    const where = roleMatches(userRole, ['SALES']) && userId
+    const salesOnly = roleMatches(userRole, ['SALES']) && userId
+    const where = salesOnly
       ? { booking: { salespersonId: userId } }
       : {}
 
-    const payments = await withRetry(db, () => db.payment.findMany({
+    if (request.nextUrl.searchParams.get('count') === 'pending') {
+      const count = await withRetry(db, () => db.payment.count({
+        where: { ...where, status: { in: ['pending_confirmation', 'requested'] } },
+      }))
+      return NextResponse.json({ count })
+    }
+
+    // Proof images are base64 in the row (~6 MB over the list) — the list only needs to know
+    // whether one exists, so ask Postgres for that instead of downloading them. Runs alongside
+    // the main query (same filter / order / limit) and is matched by id.
+    const proofFlags = () => db.$queryRaw<{ id: string; has_proof: boolean; has_change: boolean }[]>`
+      SELECT p.id,
+             (p."proofOfTransfer" IS NOT NULL AND p."proofOfTransfer" <> '') AS has_proof,
+             (p."changeProofUrl"  IS NOT NULL AND p."changeProofUrl"  <> '') AS has_change
+      FROM "Payment" p
+      ${salesOnly ? Prisma.sql`JOIN "Booking" b ON b.id = p."bookingId" WHERE b."salespersonId" = ${userId}` : Prisma.empty}
+      ORDER BY p."createdAt" DESC
+      LIMIT 500`
+
+    const [payments, flags] = await Promise.all([withRetry(db, () => db.payment.findMany({
       where,
       select: {
         id: true,
@@ -35,9 +59,7 @@ export async function GET(_: NextRequest) {
         exchangeRate: true,
         status: true,
         notes: true,
-        proofOfTransfer: true,
         changeProofNote: true,
-        changeProofUrl: true,
         billToType: true,
         showNetAmount: true,
         showCommissionNote: true,
@@ -87,12 +109,12 @@ export async function GET(_: NextRequest) {
       },
       orderBy: { createdAt: 'desc' },
       take: 500,
-    }))
-    // Strip base64 proof from list; return a boolean flag instead
-    const result = payments.map(({ proofOfTransfer, changeProofUrl, ...p }) => ({
+    })), withRetry(db, proofFlags)])
+    const flagById = new Map(flags.map(f => [f.id, f]))
+    const result = payments.map(p => ({
       ...p,
-      hasProof: !!proofOfTransfer,
-      hasChangeProof: !!changeProofUrl,
+      hasProof: !!flagById.get(p.id)?.has_proof,
+      hasChangeProof: !!flagById.get(p.id)?.has_change,
     }))
     return NextResponse.json(result)
   } catch (error) {
