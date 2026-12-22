@@ -115,7 +115,7 @@ export function PayslipEmailSettingsDialog({ open, onOpenChange, onLocked }: {
                 </div>
                 <Textarea id="pe-body" rows={11} value={form.body} onChange={set('body')} placeholder={defaults?.body} className="text-sm" />
                 <p className="text-[11px] text-muted-foreground">
-                  Leave a blank line between paragraphs. A short confidentiality note is added at the bottom automatically.
+                  Leave a blank line between paragraphs. The Samara logo, the payslip details (period, pay date, attachment), the PDF password hint and a small footer are added around it automatically.
                 </p>
               </div>
 

@@ -60,7 +60,11 @@ export async function POST(req: NextRequest) {
     fromName,
     subject: `[TEST] ${fillPlaceholders(settings.subject, vars)}`,
     replyTo: session.user.email ?? undefined,
-    recipients: [{ email: to, htmlFor: payslipEmailHtml(settings.body, vars), attachments: [{ filename: payslipFileName(detail), content: pdf }] }],
+    recipients: [{
+      email: to,
+      htmlFor: payslipEmailHtml(settings.body, vars, { payDate: detail.payrollPeriod.payDate ?? new Date(Date.UTC(detail.payrollPeriod.year, detail.payrollPeriod.month - 1, 25)), fileName: payslipFileName(detail), company }),
+      attachments: [{ filename: payslipFileName(detail), content: pdf }],
+    }],
   })
   const error = Object.values(result.failures)[0]
   if (error) return NextResponse.json({ error: `Resend: ${error}` }, { status: 502 })

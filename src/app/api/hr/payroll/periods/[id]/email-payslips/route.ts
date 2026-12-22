@@ -122,7 +122,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!targets.length) return NextResponse.json({ error: 'None of the selected employees can be emailed.' }, { status: 400 })
 
   const periodLabel = `${MONTH_NAMES[period.month - 1]} ${period.year}`
-  const prepared: { entryId: string; name: string; email: string; filename: string; pdf: Buffer }[] = []
+  const prepared: { entryId: string; name: string; email: string; filename: string; pdf: Buffer; payDate: Date | null }[] = []
   const failed: { name: string; error: string }[] = []
   for (const t of targets) {
     try {
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const password = payslipPdfPassword(detail.employee.birthDate)
       if (!password) throw new Error('No date of birth for the PDF password')
       const pdf = await renderPayslipPdf(detail, company, { password })
-      prepared.push({ entryId: t.entryId, name: t.name, email: t.email!, filename: payslipFileName(detail), pdf })
+      prepared.push({ entryId: t.entryId, name: t.name, email: t.email!, filename: payslipFileName(detail), pdf, payDate: detail.payrollPeriod.payDate ?? new Date(Date.UTC(detail.payrollPeriod.year, detail.payrollPeriod.month - 1, 25)) })
     } catch (e) {
       failed.push({ name: t.name, error: `Could not build the PDF: ${(e as Error).message}` })
     }
@@ -152,7 +152,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     recipients: [...byEmail.values()].map(p => ({
       email: p.email,
       subject: fillPlaceholders(settings.subject, vars(p.name)),
-      htmlFor: payslipEmailHtml(settings.body, vars(p.name)),
+      htmlFor: payslipEmailHtml(settings.body, vars(p.name), { payDate: p.payDate, fileName: p.filename, company }),
       attachments: [{ filename: p.filename, content: p.pdf }],
     })),
     onSent: async (email, r) => {

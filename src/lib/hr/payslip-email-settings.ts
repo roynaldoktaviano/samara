@@ -54,24 +54,91 @@ export function fillPlaceholders(template: string, v: PayslipEmailVars) {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 
-/** The plain-text body as the email's HTML, plus the fixed PDF-password hint and confidentiality line. */
-export function payslipEmailHtml(body: string, v: PayslipEmailVars) {
+// Samara palette, kept quiet: white page, one gold accent line, navy text.
+const NAVY = '#0B1A2C'
+const GOLD = '#B08D57'
+const LINE = '#ECE7DE'
+const TEXT = '#4A4A4A'
+const MUTED = '#8A8A8A'
+const FONT = "'Helvetica Neue', Arial, sans-serif"
+
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://erp.samarayachting.com').replace(/\/+$/, '')
+const LOGO_URL = `${APP_URL}/brand/samara-yachting-logo-gold.png`
+
+export type PayslipEmailExtra = {
+  payDate?: Date | null
+  fileName: string
+  company: PayslipCompany
+}
+
+/**
+ * The payslip email — deliberately plain (user's call, 2026-12-22): a dark navy header band with
+ * the gold Samara logo and a gold rule, the editable body (Email Settings), a few detail lines, the PDF password hint and
+ * a small grey footer. No salary figure in the body — it only lives in the password-protected
+ * PDF. Table layout + inline styles for Gmail/Outlook.
+ */
+export function payslipEmailHtml(body: string, v: PayslipEmailVars, extra: PayslipEmailExtra) {
+  const p = (html: string) => `<p style="margin:0 0 16px;font-family:${FONT};font-size:14px;line-height:23px;color:${TEXT};">${html}</p>`
   const paragraphs = fillPlaceholders(body, v)
     .split(/\n\s*\n/)
-    .map(p => p.trim())
+    .map(x => x.trim())
     .filter(Boolean)
-    .map(p => `<p>${esc(p).replace(/\n/g, '<br/>')}</p>`)
-    .join('\n      ')
-  return `
-    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;font-size:14px;line-height:1.6;">
-      ${paragraphs}
-      <p style="background:#f3f4f6;border-radius:6px;padding:10px 12px;font-size:13px;">
-        🔒 The attached PDF is password-protected. The password is your date of birth in <strong>DDMMYYYY</strong> format — e.g. 17 August 1990 → 17081990.
-      </p>
-      <p style="color:#6b7280;font-size:12px;border-top:1px solid #e5e7eb;padding-top:12px;margin-top:24px;">
-        This email and its attachment are confidential and intended only for ${esc(v.name)}. If you received it by mistake, please delete it and let us know.
-      </p>
-    </div>`
+    .map(x => p(esc(x).replace(/\n/g, '<br/>')))
+    .join('\n            ')
+  const payDate = extra.payDate
+    ? extra.payDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    : null
+  const detail = (label: string, value: string) =>
+    `<tr><td style="padding:3px 16px 3px 0;font-family:${FONT};font-size:13px;color:${MUTED};white-space:nowrap;">${label}</td><td style="padding:3px 0;font-family:${FONT};font-size:13px;color:${NAVY};">${value}</td></tr>`
+  const c = extra.company
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>${esc(`Payslip — ${v.period}`)}</title>
+</head>
+<body style="margin:0;padding:0;background:#ffffff;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td align="center" style="padding:32px 20px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+        <tr>
+          <td align="center" style="background:${NAVY};padding:22px 24px;border-bottom:2px solid ${GOLD};">
+            <img src="${LOGO_URL}" width="130" alt="${esc(c.name)}" style="display:block;width:130px;height:auto;border:0;">
+          </td>
+        </tr>
+        <tr>
+          <td style="padding-top:28px;">
+            ${paragraphs}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:16px 0;border-top:1px solid ${LINE};border-bottom:1px solid ${LINE};">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              ${detail('Period', esc(v.period))}
+              ${payDate ? detail('Pay date', esc(payDate)) : ''}
+              ${detail('Attachment', esc(extra.fileName))}
+            </table>
+            <p style="margin:12px 0 0;font-family:${FONT};font-size:13px;line-height:20px;color:${TEXT};">
+              The PDF is password-protected — use your date of birth as <strong>DDMMYYYY</strong> (e.g. 17 August 1990 → 17081990).
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding-top:20px;font-family:${FONT};font-size:11px;line-height:17px;color:${MUTED};">
+            ${esc(c.name)}${c.address ? ` · ${esc(c.address)}` : ''}<br>
+            This email and its attachment are confidential and intended only for ${esc(v.name)}. If you received it by mistake, please delete it and let us know.
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>`
 }
 
 const COMPANY_DEFAULT: PayslipCompany = {
