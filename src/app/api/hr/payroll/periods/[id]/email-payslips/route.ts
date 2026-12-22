@@ -9,9 +9,9 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 import { sendBulkEmail } from '@/lib/resend-mailer'
 import { logActivity } from '@/lib/activity'
 import { loadPayslipDetail } from '@/lib/hr/payslip-detail'
-import { payslipFileName, renderPayslipPdf, type PayslipCompany } from '@/lib/hr/payslip-pdf'
+import { payslipFileName, renderPayslipPdf } from '@/lib/hr/payslip-pdf'
 import { closePayrollPeriod } from '@/lib/hr/payroll-close'
-import { fillPlaceholders, loadPayslipEmailSettings, payslipEmailHtml } from '@/lib/hr/payslip-email-settings'
+import { fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
 
 // HR › Payroll › Email Payslips: each employee gets their own payslip as a PDF attachment
 // (no password — user's call, 2026-12-22). Scope for now (agreed 2026-12-22): Bali office staff
@@ -28,12 +28,6 @@ const ACTION = 'PAYSLIP_EMAILED'
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-const COMPANY_DEFAULT: PayslipCompany = {
-  name: 'Samara Yachting',
-  address: 'Jalan Tukad Badung IXB No.9, Renon, Denpasar Selatan, Kota Denpasar, Bali 80234',
-  phone: '+62 859-5495-1085',
-  email: 'inquiry@samaraliveaboard.com',
-}
 
 async function guard() {
   const session = await getServerSession(authOptions)
@@ -47,30 +41,14 @@ async function guard() {
 const periodAllowed = (p: { year: number; month: number }) =>
   p.year * 12 + p.month >= FIRST_EMAIL_PERIOD.year * 12 + FIRST_EMAIL_PERIOD.month
 
-/** Company details, the saved email template and the resolved From address/name. */
-async function sender(db: PrismaClient, tenantId: string | null | undefined) {
-  const [inboxFrom, companyRow, settings] = await Promise.all([
-    tenantId ? getTenantSecret(tenantId, 'emailInboxFromAddress') : Promise.resolve(null),
-    db.systemSetting.findUnique({ where: { key: 'company_info' } }),
-    loadPayslipEmailSettings(db),
-  ])
-  let company = COMPANY_DEFAULT
-  try { if (companyRow?.textValue) company = { ...COMPANY_DEFAULT, ...JSON.parse(companyRow.textValue) } } catch { /* keep default */ }
-  // Default: noreply on the same (already Resend-verified) domain as the inbox sender.
-  const domain = inboxFrom?.match(/@([^\s>]+)/)?.[1] ?? 'samarayachting.com'
-  const fromEmail = settings.fromEmail ?? `noreply@${domain}`
-  const fromName = fillPlaceholders(settings.fromName, { name: '', period: '', company: company.name }).trim()
-  return { company, settings, fromEmail, fromName }
-}
-
-// Bali entries of the period with where each would go. Work email (ERP account) first,
-// personal email as the fallback.
+// Bali entries of the period with where each would go: the employee's Personal Email
+// only — never the ERP login/work email (user's call, 2026-12-22).
 async function recipients(db: PrismaClient, periodId: string) {
   const entries = await db.payslipEntry.findMany({
     where: { payrollPeriodId: periodId },
     select: {
       id: true, fullNameSnap: true, takeHomePay: true, workLocationSnap: true,
-      employee: { select: { personalEmail: true, location: { select: { name: true } }, user: { select: { email: true } } } },
+      employee: { select: { personalEmail: true, location: { select: { name: true } } } },
     },
     orderBy: { fullNameSnap: 'asc' },
   })
@@ -84,12 +62,12 @@ async function recipients(db: PrismaClient, periodId: string) {
     : []
   return scoped.map(e => {
     const last = logs.find(l => l.entityId === e.id)
-    const email = e.employee.user?.email?.trim() || e.employee.personalEmail?.trim() || null
+    const email = e.employee.personalEmail?.trim() || null
     return {
       entryId: e.id,
       name: e.fullNameSnap,
       email,
-      problem: !email ? 'No email on file' : null,
+      problem: !email ? 'No personal email in their employee data' : null,
       lastSentAt: last?.createdAt ?? null,
       lastSentTo: last?.detail ?? null,
       lastSentBy: last?.userName ?? null,
@@ -106,7 +84,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   const allowed = periodAllowed(period)
   const [list, from] = await Promise.all([
     allowed ? recipients(g.db, id) : Promise.resolve([]),
-    sender(g.db, g.session.user.tenantId),
+    resolvePayslipSender(g.db, g.session.user.tenantId),
   ])
   const periodLabel = `${MONTH_NAMES[period.month - 1]} ${period.year}`
   return NextResponse.json({
@@ -135,7 +113,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const tenantId = session.user.tenantId
   const [apiKey, { company, settings, fromEmail, fromName }] = await Promise.all([
     tenantId ? getTenantSecret(tenantId, 'resendApiKey') : Promise.resolve(process.env.RESEND_API_KEY ?? null),
-    sender(db, tenantId),
+    resolvePayslipSender(db, tenantId),
   ])
   if (!apiKey) return NextResponse.json({ error: 'Email sending is not set up for this company (Resend API key missing).' }, { status: 400 })
 

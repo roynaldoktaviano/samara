@@ -84,7 +84,7 @@ export function EmailPayslipsDialog({ periodId, periodLabel, open, onOpenChange,
         <DialogHeader className="px-6 py-4 border-b shrink-0">
           <DialogTitle className="font-bold text-sm pr-6">Email Payslips — {periodLabel}</DialogTitle>
           <DialogDescription className="text-xs">
-            {data ? `${data.locations.join(', ')} staff only. ` : ''}Sent to the work email, or the personal email when there is none.
+            {data ? `${data.locations.join(', ')} staff only. ` : ''}Sent to each employee's Personal Email (employee data).
             {data && <span className="block mt-1">From <span className="text-foreground">{data.from}</span> · Subject <span className="text-foreground">{data.subject}</span></span>}
           </DialogDescription>
         </DialogHeader>

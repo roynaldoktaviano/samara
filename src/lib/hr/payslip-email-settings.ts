@@ -4,6 +4,8 @@
 //
 // Placeholders, in subject and body: {name} {firstName} {period} {company}
 import type { PrismaClient } from '@prisma/client'
+import { getTenantSecret } from '@/lib/tenant-secrets'
+import type { PayslipCompany } from '@/lib/hr/payslip-pdf'
 
 export const PAYSLIP_EMAIL_KEY = 'payslip_email'
 
@@ -67,4 +69,35 @@ export function payslipEmailHtml(body: string, v: PayslipEmailVars) {
         This email and its attachment are confidential and intended only for ${esc(v.name)}. If you received it by mistake, please delete it and let us know.
       </p>
     </div>`
+}
+
+const COMPANY_DEFAULT: PayslipCompany = {
+  name: 'Samara Yachting',
+  address: 'Jalan Tukad Badung IXB No.9, Renon, Denpasar Selatan, Kota Denpasar, Bali 80234',
+  phone: '+62 859-5495-1085',
+  email: 'inquiry@samaraliveaboard.com',
+}
+
+/**
+ * Company details, the email template and the resolved From address/name. `override` (the
+ * Email Settings form, for a test send) replaces the saved template field by field; empty
+ * fields still fall back to the defaults.
+ */
+export async function resolvePayslipSender(db: PrismaClient, tenantId: string | null | undefined, override?: Partial<PayslipEmailSettings>) {
+  const [inboxFrom, companyRow, saved] = await Promise.all([
+    tenantId ? getTenantSecret(tenantId, 'emailInboxFromAddress') : Promise.resolve(null),
+    db.systemSetting.findUnique({ where: { key: 'company_info' } }),
+    loadPayslipEmailSettings(db),
+  ])
+  let company = COMPANY_DEFAULT
+  try { if (companyRow?.textValue) company = { ...COMPANY_DEFAULT, ...JSON.parse(companyRow.textValue) } } catch { /* keep default */ }
+  const pick = (k: 'fromName' | 'subject' | 'body') => (override?.[k]?.trim() || (override ? PAYSLIP_EMAIL_DEFAULTS[k] : saved[k]))
+  const settings: PayslipEmailSettings = override
+    ? { fromEmail: override.fromEmail?.trim() || null, fromName: pick('fromName'), subject: pick('subject'), body: pick('body') }
+    : saved
+  // Default: noreply on the same (already Resend-verified) domain as the inbox sender.
+  const domain = inboxFrom?.match(/@([^\s>]+)/)?.[1] ?? 'samarayachting.com'
+  const fromEmail = settings.fromEmail ?? `noreply@${domain}`
+  const fromName = fillPlaceholders(settings.fromName, { name: '', period: '', company: company.name }).trim()
+  return { company, settings, fromEmail, fromName }
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -23,6 +24,7 @@ export function PayslipEmailSettingsDialog({ open, onOpenChange, onLocked }: {
   const [form, setForm] = useState<Form | null>(null)
   const [defaults, setDefaults] = useState<Form | null>(null)
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [error, setError] = useState('')
 
   // State resets on close (not when opening), so the effect below only fetches.
@@ -56,12 +58,27 @@ export function PayslipEmailSettingsDialog({ open, onOpenChange, onLocked }: {
     } finally { setSaving(false) }
   }
 
+  // Sends the signed-in user's own payslip to their own email with the form as it is now.
+  const sendTest = async () => {
+    if (!form) return
+    setTesting(true); setError('')
+    try {
+      const r = await fetch('/api/hr/payroll/email-settings/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      if (r.status === 423) { close(); onLocked(); return }
+      const d = await r.json().catch(() => null)
+      if (!r.ok) { setError(d?.error ?? 'Could not send the test email'); return }
+      toast.success(`Test email sent to ${d.to}`, { description: `Your ${d.period} payslip, from ${d.from}` })
+    } catch {
+      setError('Could not send the test email. Check your connection.')
+    } finally { setTesting(false) }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={o => { if (!o && !saving) close() }}>
+    <Dialog open={open} onOpenChange={o => { if (!o && !saving && !testing) close() }}>
       <DialogContent className="sm:max-w-xl p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col" onInteractOutside={e => e.preventDefault()}>
         <DialogHeader className="px-6 py-4 border-b shrink-0">
           <DialogTitle className="font-bold text-sm">Payslip Email Settings</DialogTitle>
-          <DialogDescription className="text-xs">Used by Email Payslips. Each employee gets their payslip PDF attached.</DialogDescription>
+          <DialogDescription className="text-xs">Used by Email Payslips. Each employee gets their payslip PDF attached, sent to the Personal Email in their employee data.</DialogDescription>
         </DialogHeader>
 
         <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1">
@@ -112,7 +129,10 @@ export function PayslipEmailSettingsDialog({ open, onOpenChange, onLocked }: {
         </div>
 
         <DialogFooter className="px-6 py-4 border-t bg-muted/50 shrink-0">
-          <Button variant="outline" onClick={close} disabled={saving}>Cancel</Button>
+          <Button variant="ghost" onClick={sendTest} loading={testing} disabled={!form || saving} className="mr-auto gap-1.5" title="Sends your own payslip to your Personal Email (employee data), using what's in this form">
+            <Send className="size-3.5" /> Send test email
+          </Button>
+          <Button variant="outline" onClick={close} disabled={saving || testing}>Cancel</Button>
           <Button onClick={save} loading={saving} disabled={!form} className="font-semibold">Save</Button>
         </DialogFooter>
       </DialogContent>
