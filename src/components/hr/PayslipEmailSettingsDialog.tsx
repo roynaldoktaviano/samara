@@ -63,7 +63,7 @@ export function PayslipEmailSettingsDialog({ open, onOpenChange, onLocked }: {
     if (!form) return
     setTesting(true); setError('')
     try {
-      const r = await fetch('/api/hr/payroll/email-settings/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      const r = await fetch('/api/hr/payroll/email-settings/send-test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
       if (r.status === 423) { close(); onLocked(); return }
       const d = await r.json().catch(() => null)
       if (!r.ok) { setError(d?.error ?? 'Could not send the test email'); return }
