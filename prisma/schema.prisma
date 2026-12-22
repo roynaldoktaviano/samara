@@ -5773,7 +5773,8 @@ model EmailInboxMessage {
   direction         EmailInboxDirection
   // Plain text — used for previews/search and the text/plain part
   body              String?
-  // Sanitized HTML from the rich-text composer (OUT only; null for inbound and older messages)
+  // OUT: sanitized HTML from the rich-text composer. IN: the email's own HTML part, sanitized
+  // (src/lib/email-inbound-html.ts) and shown in a sandboxed iframe. Null for older messages.
   bodyHtml          String?
   // Signature exactly as it was appended when this OUT message was sent (later edits don't rewrite history)
   signatureHtml     String?

@@ -14,6 +14,7 @@ import { attachSubscriberHistoryToLead } from '@/lib/lead-magnet-lead'
 import { createSubscriberLead, subscriberReplyRouting } from '@/lib/subscriber-lead'
 import { findEmailThreadLeadId } from '@/lib/email-inbox-lead'
 import { isNewContactSession, recordLeadContact } from '@/lib/lead-contact'
+import { sanitizeInboundEmailHtml } from '@/lib/email-inbound-html'
 
 // Resend Inbound webhook (event: email.received). Point the Resend webhook at:
 //   https://<app-domain>/api/webhooks/email-inbox?tenant=<slug>
@@ -185,6 +186,8 @@ export async function POST(request: NextRequest) {
       conversationId: conversation.id,
       direction: 'IN',
       body: text || null,
+      // the sender's own layout, shown in a sandboxed frame (InboundEmailFrame); text stays for previews/search
+      bodyHtml: sanitizeInboundEmailHtml(email.html),
       attachmentUrls: [],
       status: 'DELIVERED',
       providerMessageId: emailId,

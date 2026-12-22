@@ -23,6 +23,7 @@ import ChatLeadSection, { CHAT_LEAD_PANEL_KEY } from '@/components/chat/ChatLead
 import ChatVendorLink from '@/components/chat/ChatVendorLink'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { DraftSaver, draftStatusLabel, type DraftStatus } from './draft-saver'
+import { InboundEmailFrame } from './InboundEmailFrame'
 import { parseEmailList, MAX_EMAIL_LIST } from '@/lib/email-list'
 import { EMAIL_CATEGORIES, EMAIL_CATEGORY_COLOR, EMAIL_CATEGORY_LABEL, NO_LEAD_EMAIL_CATEGORIES, type EmailCategory } from '@/lib/email-category'
 
@@ -564,7 +565,8 @@ export default function EmailInboxPage({ initialConversationId }: { initialConve
     if (!last) return
     const out = last.direction === 'OUT'
     const from = out ? (last.sentByName ?? 'Samara Yachting') : `${d.fromName ? `${d.fromName} ` : ''}&lt;${escapeHtml(d.fromEmail)}&gt;`
-    const bodyHtml = last.bodyHtml || `<p>${escapeHtml(last.body ?? '').replace(/\n/g, '<br>')}</p>`
+    // An inbound email's own HTML is a full document (newsletter tables etc.) the composer can't edit — forward its text
+    const bodyHtml = (out && last.bodyHtml) || `<p>${escapeHtml(last.body ?? '').replace(/\n/g, '<br>')}</p>`
     const html =
       `<p></p><p>---------- Forwarded message ---------</p>` +
       `<p>From: <strong>${out ? escapeHtml(from) : from}</strong><br>Date: ${escapeHtml(fmtDateTime(last.createdAt))}<br>Subject: ${escapeHtml(d.subject)}<br>To: ${escapeHtml(out ? d.fromEmail : 'Samara Yachting')}</p><p></p>` +
@@ -1063,7 +1065,9 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
       <div className="mt-4 md:pl-[56px]">
         {/* Newsletter-style HTML (fixed-width tables) scrolls sideways inside the message instead of widening the phone screen. */}
         <div className="text-sm overflow-x-auto">
-          {m.bodyHtml
+          {!out && m.bodyHtml
+            ? <InboundEmailFrame html={m.bodyHtml} />
+            : m.bodyHtml
             ? <div className={`break-words ${EMAIL_BODY_CLASSES}`} dangerouslySetInnerHTML={{ __html: m.bodyHtml }} />
             : m.body && <p className="whitespace-pre-wrap break-words leading-relaxed">{tidyBlankLines(m.body)}</p>}
         </div>
