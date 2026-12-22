@@ -4685,12 +4685,15 @@ model PerformanceReview {
   @@index([status])
 }
 
+// Since 2026-12-22 the app only uses OPEN and PAID, shown as Open / Closed: a period closes
+// itself when its payslips are emailed (src/lib/hr/payroll-close.ts). The approval values
+// are kept only so old rows still parse.
 enum PayrollPeriodStatus {
   OPEN // HR/Finance generating & editing entries
-  SUBMITTED // sent for Head-of-Finance approval
-  APPROVED // approved, ready to execute
-  REJECTED // sent back — reopen to OPEN before resubmitting
-  PAID // Finance executed payroll (bank transfer done)
+  SUBMITTED // (unused) sent for Head-of-Finance approval
+  APPROVED // (unused) approved, ready to execute
+  REJECTED // (unused) sent back
+  PAID // "Closed": payslips emailed, figures locked (paidAt/paidById = closed at/by)
 }
 
 // Cutoff on the 20th → HR/Finance fill PayslipEntry rows while OPEN → submit →

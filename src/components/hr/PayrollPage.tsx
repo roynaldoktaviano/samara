@@ -3,9 +3,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
 import { payrollPeriodLabel } from '@/lib/payroll'
-import { Plus, Banknote, Lock } from 'lucide-react'
-import { roleMatches } from '@/lib/role-utils'
-import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
+import { Plus, Banknote, Lock, Mail } from 'lucide-react'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { formatDate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -14,6 +14,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 import { usePasswordGate } from '@/components/ui/password-gate'
 import PayrollPeriodDetail from './PayrollPeriodDetail'
+import { PayslipEmailSettingsDialog } from './PayslipEmailSettingsDialog'
 
 interface PeriodListItem {
   id: string
@@ -21,23 +22,10 @@ interface PeriodListItem {
   month: number
   status: 'OPEN' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'PAID'
   payDate: string | null
-  submittedBy: { id: string; name: string | null } | null
-  approvedBy: { id: string; name: string | null } | null
-  rejectedBy: { id: string; name: string | null } | null
   paidBy: { id: string; name: string | null } | null
   _count: { entries: number }
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  OPEN: 'Open', SUBMITTED: 'Submitted', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid',
-}
-const STATUS_TONE: Record<string, StatusTone> = {
-  OPEN: 'neutral',
-  SUBMITTED: 'info',
-  APPROVED: 'success',
-  REJECTED: 'destructive',
-  PAID: 'success',
-}
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 const UNLOCK_URL = '/api/hr/payroll/unlock'
@@ -75,6 +63,8 @@ function PayrollPeriods({ onLocked }: { onLocked: () => void }) {
   const { data: session } = useSession()
   const role = (session?.user as { role?: string })?.role ?? ''
   const canManage = roleMatches(role, ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE'])
+  const canEmail = roleMatches(hrAccessRole(session?.user as { role?: string; accountRole?: string } | undefined), ['OWNER', 'HR'])
+  const [emailSettingsOpen, setEmailSettingsOpen] = useState(false)
 
   const [periods, setPeriods] = useState<PeriodListItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -128,13 +118,20 @@ function PayrollPeriods({ onLocked }: { onLocked: () => void }) {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Payroll</h2>
-          <p className="text-muted-foreground text-sm mt-1">Cut off on the 20th → HR & Finance input → Head of Finance approval → Finance executes on the 25th</p>
+          <p className="text-muted-foreground text-sm mt-1">Open while HR & Finance fill it in · Closed once the payslips are emailed</p>
         </div>
-        {canManage && (
-          <Button onClick={openAdd}>
-            <Plus className="h-4 w-4" /> New Period
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {canEmail && (
+            <Button variant="outline" onClick={() => setEmailSettingsOpen(true)}>
+              <Mail className="h-4 w-4" /> Email Settings
+            </Button>
+          )}
+          {canManage && (
+            <Button onClick={openAdd}>
+              <Plus className="h-4 w-4" /> New Period
+            </Button>
+          )}
+        </div>
       </div>
 
       {loading ? (
@@ -160,12 +157,14 @@ function PayrollPeriods({ onLocked }: { onLocked: () => void }) {
                     {p.payDate ? ` · Pay date ${formatDate(p.payDate)}` : ''}
                   </p>
                 </div>
-                <StatusBadge tone={STATUS_TONE[p.status]} className="px-2.5 py-1 font-semibold">{STATUS_LABEL[p.status]}</StatusBadge>
+                <StatusBadge tone={p.status === 'OPEN' ? 'neutral' : 'success'} className="px-2.5 py-1 font-semibold">{p.status === 'OPEN' ? 'Open' : 'Closed'}</StatusBadge>
               </div>
             </button>
           ))}
         </div>
       )}
+
+      <PayslipEmailSettingsDialog open={emailSettingsOpen} onOpenChange={setEmailSettingsOpen} onLocked={onLocked} />
 
       <Dialog open={modal} onOpenChange={o => { if (!o) setModal(false) }}>
         <DialogContent className="sm:max-w-sm p-0 gap-0 overflow-hidden" onInteractOutside={e => e.preventDefault()}>

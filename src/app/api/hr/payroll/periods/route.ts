@@ -19,9 +19,6 @@ export async function GET() {
     orderBy: [{ year: 'desc' }, { month: 'desc' }],
     include: {
       _count: { select: { entries: true } },
-      submittedBy: { select: { id: true, name: true } },
-      approvedBy: { select: { id: true, name: true } },
-      rejectedBy: { select: { id: true, name: true } },
       paidBy: { select: { id: true, name: true } },
     },
   })

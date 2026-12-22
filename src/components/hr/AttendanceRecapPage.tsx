@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 
-interface EmployeeLite { id: string; fullName: string; employeeNumber: string; department: string | null; locationId: string | null }
+interface EmployeeLite { id: string; fullName: string; employeeNumber: string; department: string | null; locationId: string | null; joinDate: string | null }
 interface CellRecord { status: string; note: string | null; leaveRequestId: string | null }
 interface HolidayInfo { name: string; excludedLocationIds: string[] }
 interface AttendanceData {
@@ -137,7 +137,8 @@ export default function AttendanceRecapPage() {
   async function saveBulk() {
     if (!bulkTarget || !data) return
     setBulkSaving(true)
-    const dates = data.days.filter(d => d >= bulkStart && d <= bulkEnd && !dayInfo(d).isWeekend)
+    const joinDate = data.employees.find(e => e.id === bulkTarget.employeeId)?.joinDate
+    const dates = data.days.filter(d => d >= bulkStart && d <= bulkEnd && !dayInfo(d).isWeekend && !(joinDate && d < joinDate))
     const ok = await setCell(bulkTarget.employeeId, dates, bulkStatus, bulkNote)
     setBulkSaving(false)
     if (ok) { setBulkTarget(null); load() }
@@ -221,6 +222,12 @@ export default function AttendanceRecapPage() {
                     </td>
                     {data.days.map(d => {
                       const info = dayInfo(d)
+                      // Before their first day there's nothing to record — not an implicit Present.
+                      if (emp.joinDate && d < emp.joinDate) {
+                        return <td key={d} className="px-1.5 py-2 text-center" title={`Not joined yet — first day ${emp.joinDate}`}>
+                          <span className="inline-block h-px w-2.5 bg-muted-foreground/25 align-middle" />
+                        </td>
+                      }
                       const rec = statusFor(emp.id, d)
                       if (info.isWeekend && rec.status === 'HADIR') {
                         return <td key={d} className="px-1.5 py-2 text-center bg-muted/20">
@@ -297,7 +304,7 @@ export default function AttendanceRecapPage() {
               <Textarea id="attendance-bulk-note" rows={2} value={bulkNote} onChange={e => setBulkNote(e.target.value)} className="resize-none" />
             </div>
             {bulkTarget && (
-              <p className="text-[11px] text-muted-foreground">Weekends in this range are skipped automatically — they're never working days.</p>
+              <p className="text-[11px] text-muted-foreground">Weekends (and days before the employee joined) in this range are skipped automatically.</p>
             )}
           </div>
           <DialogFooter className="px-6 py-4 border-t bg-muted/50">

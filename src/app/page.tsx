@@ -135,8 +135,7 @@ import ContactsShell, { CONTACTS_VIEWS, isContactsView, type ContactsView } from
 import AllContacts from '@/components/contacts/AllContacts'
 import LeadMagnetTemplatePage from '@/components/marketing/lead-magnet/LeadMagnetTemplatePage'
 import SubscriberTemplatePage from '@/components/marketing/subscribers/SubscriberTemplatePage'
-import AutomationsPage from '@/components/marketing/automations/AutomationsPage'
-import WorkflowsPage from '@/components/marketing/workflows/WorkflowsPage'
+import AutomationsHub from '@/components/marketing/automations/AutomationsHub'
 import CommandCenterPage from '@/components/marketing/dashboard/CommandCenterPage'
 import PerformancePage from '@/components/marketing/performance/PerformancePage'
 import CollaborationBooksReport from '@/components/marketing/reports/CollaborationBooksReport'
@@ -1176,8 +1175,8 @@ export default function Home() {
       case 'marketing-campaign-hub': return <CampaignHubPage />
       case 'marketing-campaigns': return <CampaignsPage />
       case 'marketing-calendar': return <MarketingComingSoon title="Content Calendar" desc="See every campaign, email send, and scheduled post in one calendar." icon={Calendar} />
-      case 'marketing-automations': return <AutomationsPage />
-      case 'marketing-workflows': return <WorkflowsPage />
+      case 'marketing-automations': return <AutomationsHub />
+      case 'marketing-workflows': return <AutomationsHub initialTab="workflows" />
       case 'marketing-audiences': return <AudiencesPage />
       case 'marketing-subscribers': return inContacts(<SubscribersPage onOpenDeal={canOpen('sales-pipeline') ? id => { setDeepLink({ view: 'sales-pipeline', id }); setCurrentView('sales-pipeline') } : undefined} onOpenBooking={canOpen('bookings') ? id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') } : undefined} onOpenWhatsapp={canOpen('chat-inbox') ? id => { setWhatsappDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenMetaChat={canOpen('chat-inbox') ? id => { setInstagramDeepLinkId(id); setCurrentView('chat-inbox') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} onOpenLeadMagnet={canOpen('marketing-lead-magnet') ? id => { setDeepLink({ view: 'marketing-lead-magnet', id }); setCurrentView('marketing-lead-magnet') } : undefined} />)
       case 'marketing-lead-magnet': return inContacts(<LeadMagnetPage deepLinkId={deepLink?.view === 'marketing-lead-magnet' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} onOpenLead={canOpen('leads') ? id => { setDeepLink({ view: 'leads', id }); setCurrentView('leads') } : undefined} onOpenEmail={canOpen('chat-email') ? id => { setEmailDeepLinkId(id); setCurrentView('chat-email') } : undefined} />)

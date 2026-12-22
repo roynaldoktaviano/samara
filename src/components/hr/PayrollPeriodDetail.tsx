@@ -3,17 +3,17 @@
 import { Fragment, useState, useEffect, useCallback, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
 import {
-  ChevronLeft, Pencil, Printer, Trash2, Send, ThumbsUp, ThumbsDown, RotateCcw, Wallet, X,
+  ChevronLeft, Pencil, Printer, Trash2, RotateCcw, X, Mail,
 } from 'lucide-react'
-import { roleMatches } from '@/lib/role-utils'
+import { hrAccessRole, roleMatches } from '@/lib/role-utils'
+import { EmailPayslipsDialog } from '@/components/hr/EmailPayslipsDialog'
 import { RupiahInput } from '@/components/ui/rupiah-input'
-import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Label } from '@/components/ui/label'
 import { formatDate, formatMoney } from '@/lib/format'
@@ -61,29 +61,11 @@ interface Period {
   cutoffDate: string | null
   payDate: string | null
   notes: string | null
-  submittedBy: { id: string; name: string | null } | null
-  submittedAt: string | null
-  approvedBy: { id: string; name: string | null } | null
-  approvedAt: string | null
-  approvalNote: string | null
-  rejectedBy: { id: string; name: string | null } | null
-  rejectedAt: string | null
-  rejectionNote: string | null
   paidBy: { id: string; name: string | null } | null
   paidAt: string | null
   entries: PayslipEntry[]
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  OPEN: 'Open', SUBMITTED: 'Submitted', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid',
-}
-const STATUS_TONE: Record<string, StatusTone> = {
-  OPEN: 'neutral',
-  SUBMITTED: 'info',
-  APPROVED: 'success',
-  REJECTED: 'destructive',
-  PAID: 'success',
-}
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 const EDIT_FIELDS = [
@@ -109,8 +91,10 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
   const { data: session } = useSession()
   const role = (session?.user as { role?: string })?.role ?? ''
   const canManage = roleMatches(role, ['ADMIN', 'SUPER_ADMIN', 'HR', 'FINANCE'])
-  const isApprover = roleMatches(role, ['FINANCE_DIRECTOR', 'ADMIN', 'SUPER_ADMIN'])
-  const canPay = roleMatches(role, ['FINANCE', 'FINANCE_DIRECTOR', 'ADMIN', 'SUPER_ADMIN'])
+  // Emailing payslips (which closes the period) and reopening: OWNER/HR only, from the December
+  // 2026 period on (earlier ones were test runs).
+  const canEmailPayslips = roleMatches(hrAccessRole(session?.user as { role?: string; accountRole?: string } | undefined), ['OWNER', 'HR'])
+  const [emailOpen, setEmailOpen] = useState(false)
 
   const [period, setPeriod] = useState<Period | null>(null)
   const [loading, setLoading] = useState(true)
@@ -123,10 +107,6 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
   const [savingEntry, setSavingEntry] = useState(false)
 
   const confirm = useConfirm()
-
-  const [decision, setDecision] = useState<'approve' | 'reject' | null>(null)
-  const [decisionNote, setDecisionNote] = useState('')
-  const [deciding, setDeciding] = useState(false)
 
   const [actionError, setActionError] = useState('')
 
@@ -154,6 +134,8 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
   }, [periodId, onLocked])
 
   useEffect(() => { load() }, [load])
+  // Sending closes the period, so reload when the dialog shuts. Stable: the dialog's effect depends on it.
+  const onEmailOpenChange = useCallback((o: boolean) => { setEmailOpen(o); if (!o) load() }, [load])
 
   async function runAction(action: string, extra?: Record<string, unknown>) {
     setBusy(true); setActionError('')
@@ -182,11 +164,13 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
     if (ok) { setPayDateOpen(false); toast.success('Pay date updated') }
   }
 
-  async function decide() {
-    if (!decision) return
-    setDeciding(true)
-    await runAction(decision, decision === 'approve' ? { approvalNote: decisionNote } : { rejectionNote: decisionNote })
-    setDeciding(false); setDecision(null); setDecisionNote('')
+  async function reopen() {
+    if (!(await confirm({
+      title: 'Reopen this period?',
+      description: 'Entries become editable again. Payslips already emailed are not recalled — if you change figures, email the affected employees again (sending closes the period again).',
+      confirmLabel: 'Reopen',
+    }))) return
+    if (await runAction('reopen')) toast.success('Period reopened')
   }
 
   function openEdit(entry: PayslipEntry) {
@@ -265,7 +249,7 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
         <div>
           <div className="flex items-center gap-2.5">
             <h2 className="text-2xl font-bold tracking-tight">{MONTH_NAMES[period.month - 1]} {period.year}</h2>
-            <StatusBadge tone={STATUS_TONE[period.status]} className="px-2.5 py-1 font-semibold">{STATUS_LABEL[period.status]}</StatusBadge>
+            <StatusBadge tone={isOpen ? 'neutral' : 'success'} className="px-2.5 py-1 font-semibold">{isOpen ? 'Open' : 'Closed'}</StatusBadge>
           </div>
           <div className="text-xs text-muted-foreground mt-1 space-y-0.5">
             <p>
@@ -277,10 +261,7 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
                 </Button>
               )}
             </p>
-            {period.submittedBy && <p>Submitted by {period.submittedBy.name ?? '—'}{period.submittedAt ? ` on ${formatDate(period.submittedAt)}` : ''}</p>}
-            {period.approvedBy && <p>Approved by {period.approvedBy.name ?? '—'}{period.approvalNote ? ` — "${period.approvalNote}"` : ''}</p>}
-            {period.rejectedBy && <p>Rejected by {period.rejectedBy.name ?? '—'}{period.rejectionNote ? ` — "${period.rejectionNote}"` : ''}</p>}
-            {period.paidBy && <p>Marked paid by {period.paidBy.name ?? '—'}</p>}
+            {!isOpen && <p>Closed{period.paidAt ? ` on ${formatDate(period.paidAt, 'datetimeShort')}` : ''}{period.paidBy?.name ? ` by ${period.paidBy.name}` : ''} — payslips emailed, figures locked</p>}
           </div>
         </div>
 
@@ -290,32 +271,14 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
               {period.entries.length > 0 ? 'Regenerate Entries' : 'Generate Entries'}
             </Button>
           )}
-          {isOpen && canManage && period.entries.length > 0 && (
-            <Button onClick={() => runAction('submit')} disabled={busy} className="gap-1.5">
-              <Send className="size-3.5" /> Submit for Approval
-            </Button>
-          )}
-          {period.status === 'SUBMITTED' && isApprover && (
-            <>
-              <Button variant="success-soft" onClick={() => setDecision('approve')} disabled={busy} className="gap-1.5">
-                <ThumbsUp className="size-3.5" /> Approve
-              </Button>
-              <Button variant="destructive-soft" onClick={() => setDecision('reject')} disabled={busy} className="gap-1.5">
-                <ThumbsDown className="size-3.5" /> Reject
-              </Button>
-            </>
-          )}
-          {period.status === 'SUBMITTED' && !isApprover && (
-            <span className="text-xs text-muted-foreground">Waiting for Head of Finance approval.</span>
-          )}
-          {period.status === 'REJECTED' && canManage && (
-            <Button variant="outline" onClick={() => runAction('reopen')} disabled={busy} className="gap-1.5">
+          {!isOpen && canEmailPayslips && (
+            <Button variant="outline" onClick={reopen} disabled={busy} className="gap-1.5">
               <RotateCcw className="size-3.5" /> Reopen
             </Button>
           )}
-          {period.status === 'APPROVED' && canPay && (
-            <Button variant="success" onClick={() => runAction('mark-paid')} disabled={busy} className="gap-1.5">
-              <Wallet className="size-3.5" /> Mark Paid
+          {canEmailPayslips && period.entries.length > 0 && period.year * 12 + period.month >= 2026 * 12 + 12 && (
+            <Button variant={isOpen ? 'default' : 'outline'} onClick={() => setEmailOpen(true)} disabled={busy} className="gap-1.5">
+              <Mail className="size-3.5" /> Email Payslips
             </Button>
           )}
         </div>
@@ -442,7 +405,10 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
         </DialogContent>
       </Dialog>
 
+      <EmailPayslipsDialog periodId={period.id} periodLabel={`${MONTH_NAMES[period.month - 1]} ${period.year}`} open={emailOpen} onOpenChange={onEmailOpenChange} onLocked={onLocked} />
+
       {/* ── Pay date modal ── */}
+
       <Dialog open={payDateOpen} onOpenChange={setPayDateOpen}>
         <DialogContent aria-describedby={undefined} className="sm:max-w-sm p-0 gap-0 overflow-hidden">
           <div className="px-6 py-5 space-y-3">
@@ -459,24 +425,6 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
         </DialogContent>
       </Dialog>
 
-      {/* ── Approve / Reject decision modal ── */}
-      <Dialog open={!!decision} onOpenChange={o => { if (!o) { setDecision(null); setDecisionNote('') } }}>
-        <DialogContent aria-describedby={undefined} className="sm:max-w-sm p-0 gap-0 overflow-hidden" onInteractOutside={e => e.preventDefault()}>
-          <div className="px-6 py-5 space-y-3">
-            <DialogTitle className="font-bold text-sm pr-6">{decision === 'approve' ? 'Approve' : 'Reject'} Payroll — {MONTH_NAMES[period.month - 1]} {period.year}</DialogTitle>
-            <Textarea rows={2} placeholder="Note (optional)" aria-label="Note (optional)"
-              className="resize-none"
-              value={decisionNote} onChange={e => setDecisionNote(e.target.value)} />
-          </div>
-          <DialogFooter className="px-6 py-4 border-t bg-muted/50">
-            <Button variant="outline" onClick={() => { setDecision(null); setDecisionNote('') }}>Cancel</Button>
-            <Button onClick={decide} loading={deciding}
-              variant={decision === 'approve' ? 'success' : 'destructive'} className="font-semibold">
-              {deciding ? 'Saving…' : decision === 'approve' ? 'Approve' : 'Reject'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

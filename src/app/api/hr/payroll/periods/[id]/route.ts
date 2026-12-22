@@ -6,16 +6,12 @@ import { getDb } from '@/lib/get-db'
 
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
-import { sendPushToUsers } from '@/lib/push'
+import { isPeriodClosed, reopenPayrollPeriod } from '@/lib/hr/payroll-close'
 import { buildPayslipEntryDraft, computeTotals, countAttendanceDays, countTripDaysInPeriod, matchEmployeesToYachts, type OtherIncomeItem, payrollPeriodRange, payrollWindowDays, TRIP_BOOKING_STATUSES, ymdUTC } from '@/lib/payroll'
 import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
 
 const ALLOWED = ['OWNER', 'HR', 'FINANCE']
-// "Head of Finance" has no dedicated role/seniority field in this app — FINANCE_DIRECTOR
-// (the combined Purchasing+Finance+HR role) plus Admin/Super Admin is the codebase-native
-// stand-in, agreed with the user rather than inventing a new field.
-const APPROVER_ROLES = ['FINANCE_DIRECTOR', 'OWNER', 'SUPER_ADMIN']
-const PAY_ROLES = ['FINANCE', 'FINANCE_DIRECTOR', 'OWNER', 'SUPER_ADMIN']
+const REOPEN_ROLES = ['OWNER', 'HR']
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -29,9 +25,6 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
     where: { id },
     include: {
       entries: { orderBy: { fullNameSnap: 'asc' } },
-      submittedBy: { select: { id: true, name: true } },
-      approvedBy: { select: { id: true, name: true } },
-      rejectedBy: { select: { id: true, name: true } },
       paidBy: { select: { id: true, name: true } },
     },
   })
@@ -47,7 +40,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
   const db = await getDb(session)
-  const body = await req.json() as { action?: string; approvalNote?: string; rejectionNote?: string; payDate?: string | null }
+  const body = await req.json() as { action?: string; payDate?: string | null }
 
   const period = await db.payrollPeriod.findUnique({ where: { id } })
   if (!period) return NextResponse.json({ error: 'Not found' }, { status: 404 })
@@ -231,89 +224,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json(updated)
   }
 
-  if (body.action === 'submit') {
-    if (period.status !== 'OPEN') return NextResponse.json({ error: 'Only an Open period can be submitted' }, { status: 409 })
-    const entryCount = await db.payslipEntry.count({ where: { payrollPeriodId: id } })
-    if (entryCount === 0) return NextResponse.json({ error: 'Generate at least one entry before submitting' }, { status: 400 })
-
-    const updated = await db.payrollPeriod.update({
-      where: { id },
-      data: { status: 'SUBMITTED', submittedById: session.user.id, submittedAt: new Date() },
-    })
-
-    const approvers = await db.user.findMany({ where: { role: { in: APPROVER_ROLES as never[] }, id: { not: session.user.id } }, select: { id: true } })
-    if (approvers.length) {
-      const title = 'Payroll needs Head of Finance approval'
-      const notifBody = `Payroll ${period.month}/${period.year} — submitted, waiting for approval.`
-      await db.notification.createMany({ data: approvers.map(u => ({ userId: u.id, type: 'PAYROLL_APPROVAL_NEEDED', title, body: notifBody })) }).catch(() => {})
-      sendPushToUsers(db, approvers.map(u => u.id), { title, body: notifBody }).catch(() => {})
-    }
-    return NextResponse.json(updated)
-  }
-
-  if (body.action === 'approve') {
-    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Owner) can approve' }, { status: 403 })
-    if (period.status !== 'SUBMITTED') return NextResponse.json({ error: 'This period is not awaiting approval' }, { status: 409 })
-    const updated = await db.payrollPeriod.update({
-      where: { id },
-      data: { status: 'APPROVED', approvedById: session.user.id, approvedAt: new Date(), approvalNote: body.approvalNote?.trim() || null },
-    })
-    return NextResponse.json(updated)
-  }
-
-  if (body.action === 'reject') {
-    if (!roleMatches(role, APPROVER_ROLES)) return NextResponse.json({ error: 'Only Head of Finance (Finance Director/Owner) can reject' }, { status: 403 })
-    if (period.status !== 'SUBMITTED') return NextResponse.json({ error: 'This period is not awaiting approval' }, { status: 409 })
-    const updated = await db.payrollPeriod.update({
-      where: { id },
-      data: { status: 'REJECTED', rejectedById: session.user.id, rejectedAt: new Date(), rejectionNote: body.rejectionNote?.trim() || null },
-    })
-    if (period.submittedById) {
-      const title = 'Payroll rejected'
-      const notifBody = `Payroll ${period.month}/${period.year} was rejected${body.rejectionNote ? `: "${body.rejectionNote.trim()}"` : '.'}`
-      await db.notification.create({ data: { userId: period.submittedById, type: 'PAYROLL_REJECTED', title, body: notifBody } }).catch(() => {})
-      sendPushToUsers(db, [period.submittedById], { title, body: notifBody }).catch(() => {})
-    }
-    return NextResponse.json(updated)
-  }
-
+  // Periods close themselves when payslips are emailed (see email-payslips + lib/hr/payroll-close).
+  // Reopen lets HR/Owner fix figures afterwards; it re-locks on the next send.
   if (body.action === 'reopen') {
-    if (period.status !== 'REJECTED') return NextResponse.json({ error: 'Only a rejected period can be reopened' }, { status: 409 })
-    // Nothing was actually paid — free any tentatively-linked loan installments so
-    // they're eligible to be pulled again next time entries are generated.
-    const entryIds = (await db.payslipEntry.findMany({ where: { payrollPeriodId: id }, select: { id: true } })).map(e => e.id)
-    if (entryIds.length) {
-      await db.loanInstallment.updateMany({ where: { payslipEntryId: { in: entryIds }, status: 'PENDING' }, data: { payslipEntryId: null } })
-    }
-    const updated = await db.payrollPeriod.update({
-      where: { id },
-      data: {
-        status: 'OPEN',
-        submittedById: null, submittedAt: null,
-        rejectedById: null, rejectedAt: null, rejectionNote: null,
-      },
-    })
-    return NextResponse.json(updated)
-  }
-
-  if (body.action === 'mark-paid') {
-    if (!roleMatches(role, PAY_ROLES)) return NextResponse.json({ error: 'Only Finance can mark payroll as paid' }, { status: 403 })
-    if (period.status !== 'APPROVED') return NextResponse.json({ error: 'Only an approved period can be marked paid' }, { status: 409 })
-    const updated = await db.payrollPeriod.update({
-      where: { id },
-      data: { status: 'PAID', paidById: session.user.id, paidAt: new Date() },
-    })
-    // Firm up any tentatively-linked loan installments now that this period is really paid.
-    const entries = await db.payslipEntry.findMany({ where: { payrollPeriodId: id }, select: { id: true, loanDeduction: true } })
-    const linkedInstallments = await db.loanInstallment.findMany({ where: { payslipEntryId: { in: entries.map(e => e.id) } } })
-    if (linkedInstallments.length) {
-      const loanDeductionByEntryId = new Map(entries.map(e => [e.id, e.loanDeduction]))
-      await db.$transaction(linkedInstallments.map(inst => db.loanInstallment.update({
-        where: { id: inst.id },
-        data: { status: 'PAID', paidAt: new Date(), paidAmount: loanDeductionByEntryId.get(inst.payslipEntryId!) ?? inst.amount },
-      })))
-    }
-    return NextResponse.json(updated)
+    if (!roleMatches(role, REOPEN_ROLES)) return NextResponse.json({ error: 'Only HR or an Owner can reopen a closed period' }, { status: 403 })
+    if (!isPeriodClosed(period.status)) return NextResponse.json({ error: 'This period is already open' }, { status: 409 })
+    await reopenPayrollPeriod(db, id)
+    return NextResponse.json(await db.payrollPeriod.findUnique({ where: { id } }))
   }
 
   return NextResponse.json({ error: 'Invalid action' }, { status: 400 })

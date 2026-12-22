@@ -9,6 +9,8 @@ export interface BulkRecipient {
   // then eligible for GC again immediately after.
   htmlFor: string | (() => string)
   unsubscribeUrl?: string // adds a List-Unsubscribe header (one-click) when present
+  attachments?: { filename: string; content: Buffer }[]
+  subject?: string // overrides the batch subject for this recipient
 }
 
 export interface BulkSendItemResult {
@@ -66,6 +68,7 @@ export async function sendBulkEmail(params: {
   from: string
   fromName?: string
   subject: string
+  replyTo?: string
   recipients: BulkRecipient[]
   /** Invoked right after each individual send resolves — lets the caller persist
    * per-recipient status immediately instead of waiting for the whole batch to finish. */
@@ -85,9 +88,11 @@ export async function sendBulkEmail(params: {
       ;({ data, error } = await resend.emails.send({
         from,
         to: r.email,
-        subject: params.subject,
+        subject: r.subject ?? params.subject,
         html,
         text: htmlToText(html),
+        ...(params.replyTo && { replyTo: params.replyTo }),
+        ...(r.attachments?.length && { attachments: r.attachments }),
         headers: r.unsubscribeUrl
           ? {
               'List-Unsubscribe': `<${r.unsubscribeUrl}>`,

@@ -49,7 +49,7 @@ function offsetLabel(triggerType: TriggerType, offsetDays: number): string {
   return offsetDays === 0 ? `Same day` : `${offsetDays} day${offsetDays === 1 ? '' : 's'} ${verb}`
 }
 
-export default function AutomationsPage() {
+export default function AutomationsPage({ tabs }: { tabs?: React.ReactNode } = {}) {
   const [automations, setAutomations] = useState<Automation[]>([])
   const [templates, setTemplates] = useState<TemplateSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -152,10 +152,11 @@ export default function AutomationsPage() {
   return (
     <div className="p-4 md:p-6 space-y-5">
       <PageHeader
-        eyebrow="MARKETING" title="Marketing Automations"
+        eyebrow="MARKETING" title="Automations"
         subtitle="Build behavioural, lifecycle and trip-based journeys using live ERP data."
         action={<Button onClick={openNew} className="bg-foreground text-background hover:bg-foreground/85"><Plus className="h-4 w-4 mr-2" /> Create new</Button>}
       />
+      {tabs}
 
       <ModuleHero icon={Zap} title="Marketing Automations" description="This module is included in the system structure and shares the same campaign, audience, content and attribution data." badge="Connected" />
 

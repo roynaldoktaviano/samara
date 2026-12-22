@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
+import { resyncLeaveForHolidayDates } from '@/lib/hr/leave-holiday-resync'
 
 const ALLOWED = ['OWNER', 'HR']
 
@@ -46,5 +47,7 @@ export async function POST(req: NextRequest) {
 
   const result = await db.nationalHoliday.createMany({ data: rows, skipDuplicates: true })
   const skipped = rows.length - result.count
-  return NextResponse.json({ created: result.count, skipped }, { status: 201 })
+  // Leave already filed over these dates no longer costs them (lib/hr/leave-holiday-resync).
+  const leaveChanges = result.count ? await resyncLeaveForHolidayDates(db, rows.map(r => r.date), session.user.id) : []
+  return NextResponse.json({ created: result.count, skipped, leaveChanges }, { status: 201 })
 }

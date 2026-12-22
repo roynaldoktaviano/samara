@@ -3,7 +3,7 @@
 // Finance › Flywire Links — every Flywire payment link made from the ERP, its live status
 // (updated by Flywire callbacks), and one-click create / copy / WhatsApp / cancel.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -14,12 +14,12 @@ import { useConfirm } from '@/components/ui/confirm-dialog'
 import { toast } from 'sonner'
 import {
   Link2, Plus, RefreshCw, Search, Copy, ExternalLink, MessageCircle, MoreHorizontal, Ban, Eye, CheckCircle2,
-  Clock, AlertTriangle, Settings2, Loader2, XCircle, PlugZap, ChevronRight, Pencil, Mail, Phone,
+  Clock, AlertTriangle, Settings2, Loader2, XCircle, PlugZap, ChevronRight, Pencil,
 } from 'lucide-react'
 import { formatDate } from '@/lib/format'
 import CreateFlywireLinkDialog, { shareMessage, waShareUrl } from './CreateFlywireLinkDialog'
 import FlywireLinkDetail, { type DetailTab } from './FlywireLinkDetail'
-import { type Row, type Installment, instStatus, kindLabel, money, payerName, rowStatus } from './shared'
+import { type Row, type Installment, kindLabel, money, payerName, rowStatus } from './shared'
 
 type Config = {
   configured: boolean
@@ -45,20 +45,6 @@ const FILTERS = [
 ] as const
 
 
-/** One segment per installment, width by amount, colour by status. */
-function PlanBar({ row }: { row: Row }) {
-  const total = row.installments.reduce((s, i) => s + i.amountCents, 0) || 1
-  const closed = ['CANCELLED', 'EXPIRED'].includes(row.status)
-  return (
-    <div className="flex h-1.5 w-full max-w-40 gap-0.5 overflow-hidden rounded-full">
-      {row.installments.map(i => (
-        <div key={i.id} style={{ width: `${(i.amountCents / total) * 100}%` }}
-          className={i.status === 'PAID' ? 'bg-success' : closed ? 'bg-muted-foreground/25' : instStatus(i.status).bar} />
-      ))}
-    </div>
-  )
-}
-
 export default function FlywireLinks() {
   const confirm = useConfirm()
   const [rows, setRows] = useState<Row[]>([])
@@ -70,7 +56,6 @@ export default function FlywireLinks() {
   const [createOpen, setCreateOpen] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [openLink, setOpenLink] = useState<{ id: string; tab: DetailTab } | null>(null)
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   const [setupOpen, setSetupOpen] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -193,12 +178,6 @@ export default function FlywireLinks() {
 
   const notReady = config && !config.configured
 
-  const toggle = (id: string) => setExpanded(prev => {
-    const next = new Set(prev)
-    if (next.has(id)) next.delete(id); else next.add(id)
-    return next
-  })
-
   /** Ask Flywire for this link's latest state (paid? opened?) and show what changed. */
   const refreshRow = async (r: Row) => {
     setRefreshing(prev => new Set(prev).add(r.id))
@@ -212,7 +191,6 @@ export default function FlywireLinks() {
       if (newlyPaid.length) toast.success(`${newlyPaid.map(i => kindLabel(i.kind, i.seq)).join(' + ')} paid ✓ — confirm it in Payments`)
       else if (json.status !== r.status) toast.success(`Status: ${rowStatus(json).label}`)
       else toast.info(`${r.reference}: no new payment yet`)
-      setExpanded(prev => new Set(prev).add(r.id))
     } catch (e) {
       toast.error(`Couldn't check Flywire: ${(e as Error).message}`)
     } finally {
@@ -298,8 +276,8 @@ export default function FlywireLinks() {
           <TableHeader>
             <TableRow className="bg-muted/30 hover:bg-muted/30">
               <TableHead className="h-8 text-xs">Guest</TableHead>
-              <TableHead className="h-8 text-xs">Payment plan</TableHead>
-              <TableHead className="h-8 text-xs text-right">Amount</TableHead>
+              <TableHead className="h-8 text-xs">Paid</TableHead>
+              <TableHead className="h-8 text-xs">Next payment</TableHead>
               <TableHead className="h-8 text-xs">Status</TableHead>
               <TableHead className="h-8 w-px" />
             </TableRow>
@@ -318,145 +296,55 @@ export default function FlywireLinks() {
                 </TableCell>
               </TableRow>
             ) : rows.map(r => {
-              const st = rowStatus(r)
-              const Icon = st.icon
-              const open = expanded.has(r.id)
               const busy = refreshing.has(r.id)
-              const paidCount = r.installments.filter(i => i.status === 'PAID').length
               const next = r.status === 'ACTIVE' ? r.installments.find(i => i.status !== 'PAID') : null
-              const toConfirm = r.installments.filter(i => i.status === 'PAID' && i.payment?.status === 'pending_confirmation')
+              const toConfirm = r.installments.some(i => i.status === 'PAID' && i.payment?.status === 'pending_confirmation')
+              const st = toConfirm ? { label: 'To confirm', tone: 'info' as const } : rowStatus(r)
+              const pct = r.amountCents > 0 ? Math.min(100, (r.amountPaidCents / r.amountCents) * 100) : 0
               return (
-                <Fragment key={r.id}>
-                  <TableRow className={`cursor-pointer ${open ? 'bg-muted/40 hover:bg-muted/40 border-b-0' : 'hover:bg-muted/30'}`} onClick={() => toggle(r.id)}>
-                    {/* Guest */}
-                    <TableCell className="py-2">
-                      <div className="flex items-center gap-1.5">
-                        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
-                        <div className="min-w-0">
-                          <button type="button" className="block max-w-full truncate text-left text-sm font-medium hover:text-primary hover:underline" onClick={e => { e.stopPropagation(); openDetail(r) }}>
-                            {r.booking?.customer.name ?? payerName(r)}
-                          </button>
-                          <div className="text-[11px] text-muted-foreground truncate">
-                            {r.booking?.bookingCode ?? '—'}{r.payment ? ` · ${r.payment.invoiceNumber}` : ''}
-                          </div>
-                        </div>
-                      </div>
-                    </TableCell>
-                    {/* Plan */}
-                    <TableCell className="py-2">
-                      <div className="space-y-1">
-                        <PlanBar row={r} />
-                        <div className="text-[11px] text-muted-foreground">
-                          {r.mode === 'INSTALLMENTS' ? `${paidCount} of ${r.installments.length} paid` : 'Single payment'}
-                          {next?.dueDate && r.mode === 'INSTALLMENTS' ? ` · next ${kindLabel(next.kind, next.seq)} ${formatDate(next.dueDate, 'short', { utc: true })}` : ''}
-                        </div>
-                      </div>
-                    </TableCell>
-                    {/* Amount */}
-                    <TableCell className="py-2 text-right whitespace-nowrap">
-                      <div className="font-semibold text-sm">{money(r.amountCents, r.currency)}</div>
-                      <div className={`text-[11px] ${r.amountPaidCents > 0 ? 'text-success' : 'text-muted-foreground'}`}>
-                        {r.amountPaidCents > 0 ? `${money(r.amountPaidCents, r.currency)} paid` : 'nothing paid yet'}
-                      </div>
-                    </TableCell>
-                    {/* Status */}
-                    <TableCell className="py-2">
-                      <StatusBadge tone={st.tone} size="sm"><Icon />{st.label}</StatusBadge>
-                      <div className="text-[11px] text-muted-foreground mt-0.5">
-                        {toConfirm.length > 0 ? <span className="text-success font-medium">Confirm in Payments</span>
-                          : r.status === 'PAID' && r.paidAt ? formatDate(r.paidAt, 'datetimeShort')
-                          : r.status === 'ACTIVE' && r.viewedAt ? <span className="text-info">Opened {formatDate(r.viewedAt, 'short')}</span>
-                          : r.status === 'ACTIVE' ? 'Not opened yet' : ''}
-                      </div>
-                    </TableCell>
-                    {/* Actions */}
-                    <TableCell className="py-2" onClick={e => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-0.5">
-                        <Button variant="ghost" size="icon" className={iconBtn} title="Check payment with Flywire" onClick={() => refreshRow(r)} disabled={busy || !!notReady}>
-                          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <TableRow key={r.id} className="cursor-pointer hover:bg-muted/30" onClick={() => openDetail(r)}>
+                  {/* Guest */}
+                  <TableCell className="py-2.5">
+                    <div className="text-sm font-medium truncate max-w-64">{r.booking?.customer.name ?? payerName(r)}</div>
+                    <div className="text-[11px] text-muted-foreground">{r.booking?.bookingCode ?? r.reference}</div>
+                  </TableCell>
+                  {/* Paid */}
+                  <TableCell className="py-2.5 whitespace-nowrap">
+                    <div className="text-sm tabular-nums">
+                      <span className="font-semibold">{money(r.amountPaidCents, r.currency)}</span>
+                      <span className="text-muted-foreground"> / {money(r.amountCents, r.currency)}</span>
+                    </div>
+                    <div className="mt-1 h-1 w-32 rounded-full bg-muted overflow-hidden">
+                      <div className="h-full rounded-full bg-success" style={{ width: `${pct}%` }} />
+                    </div>
+                  </TableCell>
+                  {/* Next payment */}
+                  <TableCell className="py-2.5 text-sm whitespace-nowrap">
+                    {next ? (
+                      <>
+                        <span className="tabular-nums">{money(next.amountCents - next.amountPaidCents, r.currency)}</span>
+                        <span className="text-muted-foreground"> · {next.dueDate ? formatDate(next.dueDate, 'short', { utc: true }) : kindLabel(next.kind, next.seq)}</span>
+                      </>
+                    ) : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  {/* Status */}
+                  <TableCell className="py-2.5">
+                    <StatusBadge tone={st.tone} size="sm">{st.label}</StatusBadge>
+                  </TableCell>
+                  {/* Actions */}
+                  <TableCell className="py-2.5" onClick={e => e.stopPropagation()}>
+                    <div className="flex items-center justify-end gap-0.5">
+                      {r.status === 'ACTIVE' && (
+                        <Button variant="ghost" size="icon" className={iconBtn} title="Copy link" onClick={() => copy(r.publicLink)}>
+                          <Copy className="h-3.5 w-3.5" />
                         </Button>
-                        {r.status === 'ACTIVE' && (
-                          <>
-                            <Button variant="ghost" size="icon" className={iconBtn} title="Copy link" onClick={() => copy(r.publicLink)}>
-                              <Copy className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-success hover:text-success" asChild title="Send on WhatsApp">
-                              <a href={waShareUrl(r.payerPhone, shareMessage(r, r.payment?.invoiceNumber))} target="_blank" rel="noreferrer"><MessageCircle className="h-3.5 w-3.5" /></a>
-                            </Button>
-                          </>
-                        )}
-                        <RowMenu row={r} onOpen={() => openDetail(r)} onEdit={() => openDetail(r, 'installments')} onCancel={() => cancelLink(r)} onCopy={() => copy(r.publicLink)} />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-
-                  {open && (
-                    <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableCell colSpan={5} className="pt-0 pb-3 px-3">
-                        <div className="ml-5 rounded-md border bg-background">
-                          {/* Installments */}
-                          <div className="divide-y">
-                            {r.installments.map(i => {
-                              const is = instStatus(i.status)
-                              const closed = ['CANCELLED', 'EXPIRED'].includes(r.status) && i.status !== 'PAID'
-                              return (
-                                <div key={i.id} className="grid grid-cols-[1.5rem_minmax(7rem,1fr)_6rem_6.5rem_8rem_minmax(8rem,1fr)] items-center gap-2 px-3 py-1.5 text-xs">
-                                  <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold ${i.status === 'PAID' ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>
-                                    {i.status === 'PAID' ? '✓' : i.seq}
-                                  </span>
-                                  <span className="font-medium">{kindLabel(i.kind, i.seq)}</span>
-                                  <span className="text-right font-semibold tabular-nums">{money(i.amountCents, r.currency)}</span>
-                                  <span className="text-muted-foreground">{i.dueDate ? `Due ${formatDate(i.dueDate, 'short', { utc: true })}` : 'No due date'}</span>
-                                  <span>
-                                    <StatusBadge tone={closed ? 'neutral' : is.tone} size="sm">
-                                      {closed ? (r.status === 'EXPIRED' ? 'Expired' : 'Cancelled') : is.label}
-                                    </StatusBadge>
-                                    {i.paidAt && <span className="ml-1 text-[10px] text-muted-foreground">{formatDate(i.paidAt, 'short')}</span>}
-                                  </span>
-                                  <span className="text-muted-foreground truncate">
-                                    {i.payment
-                                      ? <>{i.payment.invoiceNumber}{i.payment.status === 'pending_confirmation' ? <span className="text-success"> · to confirm</span> : i.payment.status === 'confirmed' ? ' · confirmed' : ''}</>
-                                      : i.seq > 1 ? 'invoice made when paid' : '—'}
-                                  </span>
-                                </div>
-                              )
-                            })}
-                          </div>
-                          {/* Payer + link */}
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 text-[11px]">
-                            <span className="font-medium">{payerName(r)}</span>
-                            {r.payerEmail && <span className="flex items-center gap-1 text-muted-foreground"><Mail className="h-3 w-3" />{r.payerEmail}</span>}
-                            {r.payerPhone && <span className="flex items-center gap-1 text-muted-foreground"><Phone className="h-3 w-3" />{r.payerPhone}</span>}
-                            <button type="button" onClick={() => copy(r.publicLink)} className="flex min-w-0 max-w-72 items-center gap-1 text-primary hover:underline" title="Copy link">
-                              <Link2 className="h-3 w-3 shrink-0" /><span className="truncate">{r.publicLink.replace(/^https?:\/\//, '')}</span>
-                            </button>
-                          </div>
-                          {/* Meta */}
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
-                            <span>{r.reference}</span>
-                            <span>Created {formatDate(r.createdAt, 'medium')}{r.createdByName ? ` by ${r.createdByName}` : ''}</span>
-                            <span>{r.expiresAt ? `Expires ${formatDate(r.expiresAt, 'medium', { utc: true })}` : 'No expiry'}</span>
-                            {r.autoCharge && <span>Card saved for later payments</span>}
-                            <span>{r.lastSyncedAt ? `Checked ${formatDate(r.lastSyncedAt, 'datetimeShort')}` : 'Not checked yet'}</span>
-                            <span className="ml-auto flex items-center gap-1">
-                              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => refreshRow(r)} disabled={busy}>
-                                <RefreshCw className={`h-3 w-3 mr-1 ${busy ? 'animate-spin' : ''}`} /> Check now
-                              </Button>
-                              {r.status === 'ACTIVE' && (
-                                <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => openDetail(r, 'installments')}>
-                                  <Pencil className="h-3 w-3 mr-1" /> Edit plan
-                                </Button>
-                              )}
-                              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => openDetail(r)}>
-                                <ChevronRight className="h-3 w-3 mr-1" /> Open details
-                              </Button>
-                            </span>
-                          </div>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </Fragment>
+                      )}
+                      <RowMenu row={r} busy={busy} disabled={!!notReady}
+                        onCheck={() => refreshRow(r)} onOpen={() => openDetail(r)} onEdit={() => openDetail(r, 'installments')}
+                        onCancel={() => cancelLink(r)} onCopy={() => copy(r.publicLink)} />
+                    </div>
+                  </TableCell>
+                </TableRow>
               )
             })}
           </TableBody>
@@ -528,16 +416,28 @@ function SetupItem({ ok, title, hint }: { ok: boolean; title: string; hint: stri
   )
 }
 
-function RowMenu({ row, onOpen, onEdit, onCancel, onCopy }: { row: Row; onOpen: () => void; onEdit: () => void; onCancel: () => void; onCopy: () => void }) {
+function RowMenu({ row, busy, disabled, onCheck, onOpen, onEdit, onCancel, onCopy }: {
+  row: Row; busy: boolean; disabled: boolean
+  onCheck: () => void; onOpen: () => void; onEdit: () => void; onCancel: () => void; onCopy: () => void
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground"><MoreHorizontal className="h-3.5 w-3.5" /></Button>
+        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground">
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MoreHorizontal className="h-3.5 w-3.5" />}
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={onCheck} disabled={busy || disabled}><RefreshCw className="h-4 w-4 mr-2" /> Check payment</DropdownMenuItem>
         <DropdownMenuItem onClick={onOpen}><ChevronRight className="h-4 w-4 mr-2" /> Open details</DropdownMenuItem>
         {row.status === 'ACTIVE' && <DropdownMenuItem onClick={onEdit}><Pencil className="h-4 w-4 mr-2" /> Edit plan</DropdownMenuItem>}
+        <DropdownMenuSeparator />
         <DropdownMenuItem onClick={onCopy}><Copy className="h-4 w-4 mr-2" /> Copy link</DropdownMenuItem>
+        {row.status === 'ACTIVE' && (
+          <DropdownMenuItem asChild>
+            <a href={waShareUrl(row.payerPhone, shareMessage(row, row.payment?.invoiceNumber))} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4 mr-2" /> Send on WhatsApp</a>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild><a href={row.publicLink} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4 mr-2" /> Open link</a></DropdownMenuItem>
         {['ACTIVE', 'EXPIRED'].includes(row.status) && (
           <>

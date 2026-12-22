@@ -15,7 +15,7 @@ import { TRIGGER_ICON } from './shared'
 
 interface Row { id: string; name: string; status: 'DRAFT' | 'ACTIVE'; trigger: WorkflowTrigger | null; stepCount: number; createdByName: string | null; updatedAt: string; enrolled: number; inside: number; emailsSent: number }
 
-export default function WorkflowsPage() {
+export default function WorkflowsPage({ tabs }: { tabs?: React.ReactNode } = {}) {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -43,7 +43,8 @@ export default function WorkflowsPage() {
   if (openId) return <WorkflowBuilder key={openId} id={openId} onBack={() => setOpenId(null)} />
   return (
     <div className="space-y-5 p-4 md:p-6">
-      <PageHeader eyebrow="MARKETING" title="Workflows" subtitle="Emails and follow-ups that start by themselves when something happens." action={<Button onClick={() => setCreating(true)}><Plus className="mr-2 h-4 w-4" />New workflow</Button>} />
+      <PageHeader eyebrow="MARKETING" title="Automations" subtitle="Emails and follow-ups that start by themselves when something happens." action={<Button onClick={() => setCreating(true)}><Plus className="mr-2 h-4 w-4" />New workflow</Button>} />
+      {tabs}
       {failed ? (
         <div className="rounded-xl border p-12 text-center text-sm text-muted-foreground"><p>Workflows could not be loaded.</p><Button variant="outline" className="mt-3" onClick={load}>Try again</Button></div>
       ) : !rows ? (

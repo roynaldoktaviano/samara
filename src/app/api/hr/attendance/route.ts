@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
         ...(locationId && locationId !== 'office' ? [{ locationId }] : []),
       ],
     },
-    select: { id: true, fullName: true, employeeNumber: true, department: true, locationId: true },
+    select: { id: true, fullName: true, employeeNumber: true, department: true, locationId: true, joinDate: true },
     orderBy: { fullName: 'asc' },
   })
 
@@ -71,7 +71,10 @@ export async function GET(request: NextRequest) {
   const holidayMap: Record<string, { name: string; excludedLocationIds: string[] }> = {}
   for (const h of holidays) holidayMap[ymd(h.date)] = { name: h.name, excludedLocationIds: h.excludedLocationIds }
 
-  return NextResponse.json({ employees: employeesOut, days, records, holidays: holidayMap })
+  // joinDate as YYYY-MM-DD: the grid shows days before it as "not joined yet" instead of the
+  // implicit HADIR, same rule Payroll's meal-allowance count already uses.
+  const employees = employeesOut.map(e => ({ ...e, joinDate: e.joinDate ? ymd(e.joinDate) : null }))
+  return NextResponse.json({ employees, days, records, holidays: holidayMap })
 }
 
 // PATCH { employeeId, dates: string[], status, note? }

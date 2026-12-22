@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Plus, Trash2, CalendarOff } from 'lucide-react'
+import { Plus, Trash2, CalendarOff, Pencil } from 'lucide-react'
+import { toast } from 'sonner'
 import { formatDate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -17,6 +18,16 @@ interface Holiday {
   createdBy: { id: string; name: string | null } | null
 }
 interface LocationLite { id: string; name: string; isVessel: boolean }
+interface LeaveChange { employee: string; from: string; to: string; voided: boolean; balanceDelta: number }
+
+/** Leave requests the server recounted because of the holiday change — one toast listing them. */
+function reportLeaveChanges(changes: LeaveChange[] | undefined) {
+  if (!changes?.length) return
+  toast.success(`${changes.length} leave request${changes.length !== 1 ? 's' : ''} adjusted`, {
+    description: changes.map(c => `${c.employee}: ${c.from} → ${c.to}${c.balanceDelta ? ` (balance ${c.balanceDelta > 0 ? '+' : ''}${c.balanceDelta})` : ''}`).join('\n'),
+    duration: 12_000,
+  })
+}
 
 export default function NationalHolidaysPage() {
   const [holidays, setHolidays] = useState<Holiday[]>([])
@@ -24,6 +35,7 @@ export default function NationalHolidaysPage() {
   const [loading, setLoading] = useState(true)
 
   const [modal, setModal] = useState(false)
+  const [editing, setEditing] = useState<Holiday | null>(null)
   const [isRange, setIsRange] = useState(false)
   const [form, setForm] = useState({ startDate: '', endDate: '', name: '', excludedLocationIds: [] as string[] })
   const [saving, setSaving] = useState(false)
@@ -56,19 +68,30 @@ export default function NationalHolidaysPage() {
     }))
   }
 
-  function openAdd() { setForm({ startDate: '', endDate: '', name: '', excludedLocationIds: [] }); setIsRange(false); setFormError(''); setFormNote(''); setModal(true) }
+  function openAdd() { setEditing(null); setForm({ startDate: '', endDate: '', name: '', excludedLocationIds: [] }); setIsRange(false); setFormError(''); setFormNote(''); setModal(true) }
+  function openEdit(h: Holiday) {
+    const d = h.date.slice(0, 10)
+    setEditing(h); setForm({ startDate: d, endDate: d, name: h.name, excludedLocationIds: h.excludedLocationIds }); setIsRange(false); setFormError(''); setFormNote(''); setModal(true)
+  }
 
   async function save() {
     const endDate = isRange ? form.endDate : form.startDate
     if (!form.startDate || !endDate || !form.name.trim()) { setFormError(isRange ? 'Start date, end date, and name are required' : 'Date and name are required'); return }
     if (endDate < form.startDate) { setFormError('End date must be on or after the start date'); return }
     setSaving(true); setFormError(''); setFormNote('')
-    const res = await fetch('/api/hr/national-holidays', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, endDate }),
-    })
+    const res = editing
+      ? await fetch(`/api/hr/national-holidays/${editing.id}`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ date: form.startDate, name: form.name, excludedLocationIds: form.excludedLocationIds }),
+        })
+      : await fetch('/api/hr/national-holidays', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, endDate }),
+        })
     const data = await res.json()
     if (!res.ok) { setFormError(data.error ?? 'An error occurred'); setSaving(false); return }
     setSaving(false); load()
+    reportLeaveChanges(data.leaveChanges)
+    if (editing) { setModal(false); toast.success('Holiday updated'); return }
     if (data.skipped > 0) {
       setFormNote(`Added ${data.created} day${data.created !== 1 ? 's' : ''} — ${data.skipped} already had a holiday set and ${data.skipped !== 1 ? 'were' : 'was'} skipped.`)
     } else {
@@ -79,11 +102,12 @@ export default function NationalHolidaysPage() {
   async function removeHoliday(holiday: Holiday) {
     if (!(await confirm({
       title: `Remove ${holiday.name}?`,
-      description: 'This date will go back to being a normal working day in Attendance Recap and Payroll.',
+      description: 'This date will go back to being a normal working day in Attendance Recap and Payroll. Approved leave over it will cost that day again (taken from the leave balance).',
       confirmLabel: 'Remove',
       destructive: true,
     }))) return
-    await fetch(`/api/hr/national-holidays/${holiday.id}`, { method: 'DELETE' })
+    const res = await fetch(`/api/hr/national-holidays/${holiday.id}`, { method: 'DELETE' })
+    reportLeaveChanges((await res.json().catch(() => null))?.leaveChanges)
     load()
   }
 
@@ -135,7 +159,11 @@ export default function NationalHolidaysPage() {
                       )}
                     </td>
                     <td className="px-5 py-3 text-muted-foreground">{h.createdBy?.name ?? '—'}</td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                      <Button variant="ghost" size="icon" onClick={() => openEdit(h)} title="Edit" aria-label={`Edit ${h.name}`}
+                        className="size-7 text-muted-foreground">
+                        <Pencil className="size-3.5" />
+                      </Button>
                       <Button variant="ghost" size="icon" onClick={() => removeHoliday(h)} title="Remove" aria-label={`Remove ${h.name}`}
                         className="size-7 text-destructive hover:bg-destructive/10 hover:text-destructive">
                         <Trash2 className="size-3.5" />
@@ -153,17 +181,19 @@ export default function NationalHolidaysPage() {
       <Dialog open={modal} onOpenChange={o => { if (!o) setModal(false) }}>
         <DialogContent aria-describedby={undefined} className="sm:max-w-sm p-0 gap-0 overflow-hidden" onInteractOutside={e => e.preventDefault()}>
           <DialogHeader className="px-6 py-4 border-b">
-            <DialogTitle className="font-bold text-sm pr-6">Add National Holiday</DialogTitle>
+            <DialogTitle className="font-bold text-sm pr-6">{editing ? 'Edit National Holiday' : 'Add National Holiday'}</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-5 space-y-4">
             {formError && <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">{formError}</p>}
             {formNote && <p className="text-xs text-warning bg-warning/10 border border-warning/30 rounded-lg px-3 py-2">{formNote}</p>}
 
-            <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-              <input type="checkbox" checked={isRange} onChange={e => setIsRange(e.target.checked)}
-                className="h-4 w-4 accent-primary" />
-              Multiple days (range) — e.g. Idul Fitri
-            </label>
+            {!editing && (
+              <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                <input type="checkbox" checked={isRange} onChange={e => setIsRange(e.target.checked)}
+                  className="h-4 w-4 accent-primary" />
+                Multiple days (range) — e.g. Idul Fitri
+              </label>
+            )}
 
             {isRange ? (
               <div className="grid grid-cols-2 gap-3">
@@ -211,6 +241,7 @@ export default function NationalHolidaysPage() {
                 </div>
               )}
             </div>
+            <p className="text-[11px] text-muted-foreground">Leave already requested over this date is recounted automatically — dates, days and leave balance.</p>
           </div>
           <DialogFooter className="px-6 py-4 border-t bg-muted/50">
             <Button variant="outline" onClick={() => setModal(false)}>Cancel</Button>

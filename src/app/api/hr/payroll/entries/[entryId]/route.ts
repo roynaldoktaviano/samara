@@ -6,8 +6,8 @@ import { getDb } from '@/lib/get-db'
 
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
-import { computeTotals, countAttendanceDays, OtherIncomeItem, payrollWindowDays, ymdUTC } from '@/lib/payroll'
-import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
+import { computeTotals, OtherIncomeItem } from '@/lib/payroll'
+import { loadPayslipDetail } from '@/lib/hr/payslip-detail'
 
 const ALLOWED = ['OWNER', 'HR', 'FINANCE']
 
@@ -28,56 +28,9 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ entryI
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
   const db = await getDb(session)
-  const entry = await db.payslipEntry.findUnique({
-    where: { id: entryId },
-    include: {
-      payrollPeriod: {
-        include: {
-          submittedBy: { select: { name: true } },
-          createdBy: { select: { name: true } },
-        },
-      },
-      employee: { select: { id: true, fullName: true, locationId: true, uangMakan: true, joinDate: true } },
-    },
-  })
-  if (!entry) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-  // Attendance & Leave Summary for the payslip — the exact count the payroll generator
-  // uses for Meal Allowance (see periods/[id]/route.ts and countAttendanceDays): Mon–Fri
-  // in the 20th–19th window, minus holidays applicable to the employee's work location
-  // (none for vessel crew), from their join date. WFO = days with no non-HADIR record.
-  const windowDays = payrollWindowDays(entry.payrollPeriod.year, entry.payrollPeriod.month)
-  const start = new Date(`${windowDays[0]}T00:00:00Z`)
-  const end = new Date(`${windowDays[windowDays.length - 1]}T23:59:59.999Z`)
-  const [records, holidays, vesselLocationIds] = await Promise.all([
-    db.attendanceRecord.findMany({
-      where: { employeeId: entry.employeeId, status: { not: 'HADIR' }, date: { gte: start, lte: end } },
-      select: { date: true, status: true },
-    }),
-    db.nationalHoliday.findMany({ where: { date: { gte: start, lte: end } }, select: { date: true, excludedLocationIds: true } }),
-    getVesselLocationIds(db),
-  ])
-  const locKey = entry.employee.locationId ?? ''
-  const holidayDays = vesselLocationIds.has(locKey)
-    ? new Set<string>()
-    : new Set(holidays.filter(h => !h.excludedLocationIds.includes(locKey)).map(h => ymdUTC(h.date)))
-  const att = countAttendanceDays({ windowDays, holidayDays, records, joinDate: entry.employee.joinDate })
-  const attendanceSummary = {
-    workingDays: att.workingDays,
-    wfo: att.wfo,
-    wfh: att.wfh,
-    annualLeave: att.annualLeave,
-    sickLeave: att.sickLeave,
-  }
-
-  const { submittedBy, createdBy, ...period } = entry.payrollPeriod
-  return NextResponse.json({
-    ...entry,
-    payrollPeriod: period,
-    attendanceSummary,
-    mealRate: entry.employee.uangMakan ?? 0,
-    preparedByName: submittedBy?.name ?? createdBy?.name ?? null,
-  })
+  const detail = await loadPayslipDetail(db, entryId)
+  if (!detail) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  return NextResponse.json(detail)
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ entryId: string }> }) {
