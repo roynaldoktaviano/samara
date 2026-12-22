@@ -110,7 +110,9 @@ function formPayload(c: { id: string; name: string | null; email: string | null;
     'trip-type': tripType,
     'check-in': first(dcf.cf_date_window_start, cf.cf_trip_date, note.field_CheckIn),
     'check-out': first(dcf.cf_date_window_end, cf.cf_check_out_date, note.field_CheckOut),
-    guests: first(dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste, note.field_NumbGuests),
+    // Only a real head count: Freshsales' form mapping sometimes fills these with Meta ad ids
+    // (Chris Darby 22 Dec: cf_anzahl_der_gaste = utm_medium 120251800121260511).
+    guests: first(...[dcf.cf_number_of_guestss, cf.cf_number_of_guests, cf.cf_anzahl_der_gaste, note.field_NumbGuests].filter(v => /^\s*\d{1,3}\b/.test(s(v)))),
     // Mischief LP "Destination" dropdown ("Tailor-Made Voyage / Raja Ampat") lives only in the note.
     destination: s(note.field_Destination),
     // Freshsales' older form mapping put click ids in cf_duration ("0AAAAADCOH…") — only real durations.

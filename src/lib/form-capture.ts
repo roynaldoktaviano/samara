@@ -22,10 +22,18 @@ import { formContact, formPageUrl, formPayloadToJsonSafe, ingestWebsiteForm, isI
 //      person's form already reached the ERP around then (a second, successful submit) — superseded.
 //      A server copy arriving after the rescue (the plugin's WP-Cron retry queue) is dropped as a
 //      duplicate by markServerCopy, so it never makes a second enquiry.
+//
+// Plugin 2026.12.22.1 (Roy, 22 Dec: "kirim duluan datanya ke erp sebelum form itu proses"): the copy
+// is sent the moment Submit is pressed — before CF7, reCAPTCHA or the site's own checks — so also an
+// unfinished form (required field empty, reCAPTCHA stuck, a script that stopped the submit) is saved,
+// with the empty required fields in samara_missing_fields. Every press is its own capture; when the
+// same person pressed several times, only the last one becomes the lead (supersededByLaterAttempt).
 
 export const CAPTURE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
-// The server copy normally lands within seconds; its retry queue tries again after 1 min.
-const RESCUE_AFTER_MS = 3 * 60_000
+// The server copy normally lands within seconds; its retry queue tries again after 1 min. A guest
+// told to fill a required field gets this long to fix it and send it properly before the unfinished
+// copy is saved as the lead.
+const RESCUE_AFTER_MS = 10 * 60_000
 // Older than this and still unprocessed (server down for days) → left alone, reported instead.
 const RESCUE_MAX_AGE_MS = 3 * 24 * 60 * 60_000
 // Another website enquiry from the same person within this window of the capture → superseded.
@@ -116,6 +124,22 @@ async function samePersonEnquiry(db: PrismaClient, email: string, phone: string,
   return rows.some(r => (e && normEmail(r.email) === e) || (p && normPhone(r.phone) === p))
 }
 
+/** A later press of Submit by the same person (still waiting, or already handled) → this one is stale. */
+async function supersededByLaterAttempt(db: PrismaClient, c: { id: string; createdAt: Date }, email: string, phone: string): Promise<boolean> {
+  const e = normEmail(email), p = normPhone(phone)
+  if (!e && !p) return false
+  const later = await db.formCapture.findMany({
+    where: { id: { not: c.id }, hasContact: true, payload: { not: Prisma.DbNull }, createdAt: { gt: c.createdAt, lte: new Date(+c.createdAt + SAME_PERSON_WINDOW_MS) } },
+    select: { payload: true, outcome: true },
+    take: 50,
+  })
+  return later.some(l => {
+    if (l.outcome?.startsWith('skipped:')) return false
+    const x = formContact((l.payload ?? {}) as Record<string, unknown>)
+    return (e && normEmail(x.email) === e) || (p && normPhone(x.phone) === p)
+  })
+}
+
 export type RescueRun = { rescued: number; superseded: number; skipped: number; failed: number }
 
 /** One pass: rescue the captures whose server copy never came. Safe to run concurrently with webhooks. */
@@ -153,6 +177,7 @@ export async function processFormCaptures(db: PrismaClient, tenant: { id: string
         if (fromIp > MAX_PER_IP_PER_HOUR) { await done('skipped:rate'); run.skipped++; continue }
       }
       if (await samePersonEnquiry(db, email, phone, c.createdAt)) { await done('superseded'); run.superseded++; continue }
+      if (await supersededByLaterAttempt(db, c, email, phone)) { await done('superseded'); run.superseded++; continue }
 
       // Claim it first, so a second worker / a late server copy can't make it twice.
       const claim = await db.formCapture.updateMany({ where: { id: c.id, processedAt: null, serverAt: null }, data: { processedAt: new Date(), outcome: 'rescuing' } })

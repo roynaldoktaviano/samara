@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Samara ERP Tracking
  * Description:       Sends website form submissions, page views and WhatsApp-button taps to the Samara ERP, and keeps a browser copy of every form submit so a form Contact Form 7 refuses still reaches the ERP.
- * Version:           2026.12.19.2
+ * Version:           2026.12.22.1
  * Requires PHP:      7.4
  * Author:            Samara Yachting
  * License:           Proprietary
@@ -20,7 +20,7 @@
 if (!defined('ABSPATH')) exit; // only ever runs inside WordPress
 
 final class Samara_ERP_Tracking {
-    const VERSION    = '2026.12.19.2';
+    const VERSION    = '2026.12.22.1';
     const BASE       = 'https://erp.samarayachting.com/api/webhooks';
     const TENANT     = 'samara';
     const TOUCH_KEYS = array('utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid');
@@ -549,47 +549,72 @@ final class Samara_ERP_Tracking {
           }
           if (window.jQuery) window.jQuery(document).on('elementor/popup/show', function () { setTimeout(setupAll, 60); });
           document.addEventListener('elementor/popup/show', function () { setTimeout(setupAll, 60); });
-          // Capture phase on document: runs before CF7 / Elementor read the form, so the hidden capture
-          // id is part of what they post.
-          document.addEventListener('submit', function (e) {
+          // Required fields the guest left empty (CF7 / Elementor / HTML required) — the ERP shows them
+          // on a lead saved from an unfinished form.
+          function missingOf(f) {
+            var out = [], seen = {};
+            for (var i = 0; i < f.elements.length; i++) {
+              var el = f.elements[i], name = el.name;
+              if (!name || el.disabled || seen[name]) continue;
+              var t = (el.type || '').toLowerCase();
+              if (/^(hidden|file|password|submit|button|reset|image)$/.test(t)) continue;
+              var req = el.required || el.getAttribute('aria-required') === 'true' || /wpcf7-validates-as-required/.test(el.className || '');
+              if (!req) continue;
+              var empty;
+              if (t === 'checkbox' || t === 'radio') empty = !f.querySelector('[name="' + name.replace(/"/g, '\\"') + '"]:checked');
+              else empty = !String(el.value == null ? '' : el.value).trim();
+              seen[name] = 1;
+              if (empty) out.push(labelOf(f, el) || name.replace(/^form_fields\[(.+)\]$/, '$1'));
+            }
+            return out.slice(0, 30);
+          }
+          // One submit attempt = one capture id. The click on the submit button and the submit event
+          // that follows it (or CF7's re-submit) are the same attempt; a new click later is a new one.
+          function attempt(f, k, trigger) {
+            try {
+              var now = Date.now(), last = +(f.getAttribute('data-samara-capture-at') || 0);
+              var id = f.getAttribute('data-samara-capture-id');
+              if (!id || now - last > 3000) id = newId();
+              f.setAttribute('data-samara-capture-id', id);
+              f.setAttribute('data-samara-capture-at', String(now));
+              var h = f.querySelector('input[name="samara_capture_id"]');
+              if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'samara_capture_id'; f.appendChild(h); }
+              h.value = id;
+              var c = collect(f);
+              send({ kind: 'capture', capture_id: id, form_kind: k, trigger: trigger, page_url: location.href, fields: c.fields, labels: c.labels, missing: missingOf(f) });
+            } catch (err) {}
+          }
+          // 2026.12.22.1 (Roy): the copy goes to the ERP FIRST — the moment the guest presses Submit,
+          // before CF7, reCAPTCHA, the site's own checks or Freshworks run — so a form that then fails
+          // (required field empty, reCAPTCHA stuck in the Instagram browser, a script that stops the
+          // submit) still reaches the ERP. Listeners sit on window in the capture phase: the earliest
+          // point a page script can see the click / submit.
+          function submitterForm(el) {
+            if (!el || !el.closest) return null;
+            var b = el.closest('button, input[type="submit"], input[type="image"]');
+            if (!b) return null;
+            var t = (b.getAttribute('type') || (b.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+            if (t !== 'submit' && t !== 'image') return null;
+            return b.form || b.closest('form');
+          }
+          window.addEventListener('click', function (e) {
+            var f = submitterForm(e.target), k = kindOf(f);
+            if (k) attempt(f, k, 'click');
+          }, true);
+          window.addEventListener('submit', function (e) {
             var f = e.target, k = kindOf(f);
             if (!k) return;
+            attempt(f, k, 'submit');
             if (k === 'cf7' && !f.wpcf7 && typeof f.requestSubmit === 'function' && cf7Ready(f)) {
               // CF7 is now listening: stop this plain post and submit again, so CF7 sends it (AJAX,
               // reCAPTCHA, messages) and the site's own checks (phone, dates) run on it as usual.
               e.preventDefault(); e.stopPropagation();
               setTimeout(function () { f.requestSubmit(); }, 0);
-              return;
             }
-            try {
-              var id = newId();
-              f.setAttribute('data-samara-capture-id', id);
-              var h = f.querySelector('input[name="samara_capture_id"]');
-              if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'samara_capture_id'; f.appendChild(h); }
-              h.value = id;
-              // A CF7 form CF7's script runs: the copy goes out when CF7 really sends the form
-              // (wpcf7beforesubmit below), not here — this listener runs before the site's own checks,
-              // and a submit they stop never reaches CF7, so its copy would come back as a "rescued"
-              // lead of half-typed fields.
-              if (k === 'cf7' && f.wpcf7) { f.setAttribute('data-samara-capture-pending', '1'); return; }
-              f.removeAttribute('data-samara-capture-pending');
-              var c = collect(f);
-              send({ kind: 'capture', capture_id: id, form_kind: k, page_url: location.href, fields: c.fields, labels: c.labels });
-            } catch (err) {}
           }, true);
           function formOf(e) {
             return e.target && (e.target.tagName === 'FORM' ? e.target : (e.target.querySelector && e.target.querySelector('form')));
           }
-          // The capture of a CF7 submit, sent once CF7 sends the form (at the latest with its answer).
-          function flushCapture(f) {
-            if (!f || !f.getAttribute || f.getAttribute('data-samara-capture-pending') !== '1') return;
-            f.removeAttribute('data-samara-capture-pending');
-            try {
-              var c = collect(f);
-              send({ kind: 'capture', capture_id: f.getAttribute('data-samara-capture-id'), form_kind: 'cf7', page_url: location.href, fields: c.fields, labels: c.labels });
-            } catch (err) {}
-          }
-          document.addEventListener('wpcf7beforesubmit', function (e) { flushCapture(formOf(e)); }, false);
           function status(f, s) {
             var id = f && f.getAttribute && f.getAttribute('data-samara-capture-id');
             if (id && s) send({ kind: 'status', capture_id: id, status: String(s).slice(0, 40) });
@@ -598,7 +623,6 @@ final class Samara_ERP_Tracking {
           document.addEventListener('wpcf7submit', function (e) {
             var f = formOf(e);
             var d = e.detail || {};
-            flushCapture(f);
             status(f, d.status || (d.apiResponse && d.apiResponse.status));
           }, false);
           // Elementor Pro answers (jQuery events on the form).
@@ -656,6 +680,13 @@ final class Samara_ERP_Tracking {
             if ($extras) $data['message'] = trim((isset($data['message']) ? $data['message'] : '') . "\n\n" . implode("\n", $extras));
         }
         $data['form_kind'] = $kind;
+        // Sent the moment Submit is pressed (2026.12.22.1): which required fields were still empty.
+        if (isset($body['missing']) && is_array($body['missing'])) {
+            $missing = array();
+            foreach (array_slice($body['missing'], 0, 30) as $m) if (is_scalar($m) && ($m = substr(sanitize_text_field((string) $m), 0, 120)) !== '') $missing[] = $m;
+            $data['samara_missing_fields'] = implode(', ', $missing);
+        }
+        if (isset($body['trigger']) && in_array($body['trigger'], array('click', 'submit'), true)) $data['samara_capture_trigger'] = $body['trigger'];
         $data = self::enrich($data, $page_url, '');
 
         self::send('form-capture', wp_json_encode(array(

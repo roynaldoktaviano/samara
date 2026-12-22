@@ -95,7 +95,8 @@ function parseDate(raw: string): Date | null {
 
 function parseInt10(raw: string): number | null {
   const n = parseInt(raw, 10)
-  return isFinite(n) ? n : null
+  // Int columns are 32-bit — an ad id in a guest-count field would fail the whole enquiry.
+  return isFinite(n) && Math.abs(n) <= 2_147_483_647 ? n : null
 }
 
 // Strips non-JSON-serializable values (e.g. a File from a multipart upload field)
@@ -192,6 +193,8 @@ export async function ingestWebsiteForm(
   const formMessage = [pickField(data, 'field_Request',  'request',    'message',    'your-message', 'Request', 'Message'), sideAnswers].filter(Boolean).join('\n\n')
   // Only the guest's own words — rescued / Freshsales-relayed submits are marked in rawPayload, not here.
   const message = formMessage
+  // Plugin 2026.12.22.1: required fields still empty when the guest pressed Submit (browser copy only)
+  const missingFields = opts.rescued ? pickField(data, 'samara_missing_fields') : ''
   // Charter-form extras (handover §2 "Trip details"): src/lib/form-trip-details.ts
   const destinationText = pickField(data, 'field_Destination', 'destination')
   const nights          = pickField(data, 'nights')
@@ -388,13 +391,13 @@ export async function ingestWebsiteForm(
   // "New lead" notice don't wait on each other's push round-trips.
   await Promise.all([
     flushDealPushes(db, pushes, { tenantId: tenant.id }),
-    newLeadId ? notifyNewLead(db, newLeadId, { via: opts.rescued ? 'Website form (saved by the ERP)' : opts.relay === 'freshsales' ? 'Website form (via Freshsales)' : 'Website form', tenantId: tenant.id }) : null,
+    newLeadId ? notifyNewLead(db, newLeadId, { via: opts.rescued ? `Website form (saved by the ERP${missingFields ? ` — left empty: ${missingFields}` : ''})` : opts.relay === 'freshsales' ? 'Website form (via Freshsales)' : 'Website form', tenantId: tenant.id }) : null,
   ])
 
   logActivity({
     userId: '', userName: 'Website CF7', userRole: 'SYSTEM',
     action: 'CREATE', entity: ownerType === 'customer' ? 'Customer' : 'Lead', entityId: ownerId,
-    detail: `Website inquiry${opts.rescued ? ' (saved from the browser)' : opts.relay === 'freshsales' ? ' (via Freshsales)' : ''}: ${fullName}${formMessage ? ` · ${formMessage}` : ''}`,
+    detail: `Website inquiry${opts.rescued ? ` (saved from the browser${missingFields ? `, left empty: ${missingFields}` : ''})` : opts.relay === 'freshsales' ? ' (via Freshsales)' : ''}: ${fullName}${formMessage ? ` · ${formMessage}` : ''}`,
   }, db).catch(() => {})
 
   // Attach this visitor's page-view history (recorded via /api/webhooks/pageview) to the
