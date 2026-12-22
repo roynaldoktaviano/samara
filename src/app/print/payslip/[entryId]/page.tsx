@@ -42,6 +42,7 @@ interface EntryDetail {
   bpjsKesehatanEmployee: number
   pph21: number
   loanDeduction: number
+  otherDeductionSnap: { id: string; name: string; description: string; amount: number }[]
   grossEarnings: number
   totalDeductions: number
   takeHomePay: number
@@ -142,6 +143,7 @@ export default function PayslipPrintPage() {
     { label: 'BPJS Ketenagakerjaan', value: entry.bpjsJhtEmployee + entry.bpjsJpEmployee },
     { label: 'Tax (PPh21)', value: entry.pph21 },
     { label: 'Loan', value: entry.loanDeduction },
+    ...(entry.otherDeductionSnap ?? []).map(i => ({ label: i.name, sub: i.description || undefined, value: i.amount })),
   ].filter(d => d.value !== 0)
 
   const rowCount = Math.max(earnings.length, deductions.length || 1)
@@ -279,7 +281,10 @@ export default function PayslipPrintPage() {
                     </td>
                     <td style={{ ...cell, ...amt, ...divider }}>{e ? money(e.value) : ''}</td>
                     <td style={{ ...cell, color: noDeductions ? MUTED : undefined }}>
-                      {noDeductions ? 'No deductions this period' : d?.label ?? ''}
+                      {noDeductions ? 'No deductions this period' : d && <>
+                        <div>{d.label}</div>
+                        {d.sub && <div style={{ fontSize: 9.5, color: MUTED, marginTop: 2 }}>{d.sub}</div>}
+                      </>}
                     </td>
                     <td style={{ ...cell, ...amt, color: noDeductions ? MUTED : undefined }}>
                       {noDeductions ? money(0) : d ? money(d.value) : ''}

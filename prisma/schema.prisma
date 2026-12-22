@@ -4787,6 +4787,10 @@ model PayslipEntry {
   // generated — see LoanInstallment.payslipEntryId and periods/[id]/route.ts.
   loanDeduction         Float            @default(0)
   loanInstallment       LoanInstallment?
+  // Ad-hoc deductions HR adds by hand on the entry (same shape as otherIncomeSnap:
+  // array of { id, name, description, amount }) — never prefilled, kept on regenerate.
+  otherDeductionSnap    Json             @default("[]")
+  otherDeductionTotal   Float            @default(0) // = sum of otherDeductionSnap amounts, folded into totalDeductions
 
   grossEarnings    Float   @default(0)
   totalDeductions  Float   @default(0)
@@ -5055,7 +5059,7 @@ enum AttendanceStatus {
   CUTI // approved leave — auto-set when a LeaveRequest is approved (see LeaveRequest.attendanceRecords)
   ALPHA // unauthorized absence
   LIBUR // scheduled day off (e.g. a public holiday falling on a weekday)
-  WFH // working from home — auto-set when a LeaveRequest of type WFH is approved; counts as a worked day for payroll
+  WFH // working from home — auto-set when a LeaveRequest of type WFH is approved; no Meal Allowance for the day (see countAttendanceDays)
 }
 
 // A row only exists for a day HR (or an approved Leave Request) explicitly set — any

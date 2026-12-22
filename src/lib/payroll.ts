@@ -122,9 +122,67 @@ export function countTripDaysInPeriod(ranges: DateRange[], periodStart: Date, pe
   return totalDays
 }
 
+// "YYYY-MM-DD" of a DB date column. AttendanceRecord.date, NationalHoliday.date and
+// Employee.joinDate are stored at UTC midnight (new Date('YYYY-MM-DD')), so their UTC
+// calendar day is the real one, whatever timezone the server runs in.
+export const ymdUTC = (d: Date) => d.toISOString().slice(0, 10)
+
+const isWeekendYmd = (ymd: string) => {
+  const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay()
+  return dow === 0 || dow === 6
+}
+
+// Every calendar day of the payroll window (20th of the previous month – 19th of this
+// month), as "YYYY-MM-DD".
+export function payrollWindowDays(year: number, month: number): string[] {
+  const out: string[] = []
+  const end = Date.UTC(year, month - 1, PAYROLL_PERIOD_START_DAY - 1)
+  for (const d = new Date(Date.UTC(year, month - 2, PAYROLL_PERIOD_START_DAY)); d.getTime() <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    out.push(ymdUTC(d))
+  }
+  return out
+}
+
+export interface AttendanceDayCount {
+  workingDays: number // Mon–Fri, not a holiday for this employee, on/after join date
+  wfo: number         // working days actually in the office — the Meal Allowance days
+  wfh: number
+  annualLeave: number // CUTI
+  sickLeave: number   // SAKIT
+  otherAbsence: number // IZIN / ALPHA / LIBUR
+}
+
+// Meal Allowance days ("hari masuk") for one employee in one payroll window:
+// Mon–Fri only, minus national holidays that apply to them (pass an empty set for vessel
+// crew), minus days before their join date, minus every day with a non-HADIR Attendance
+// record — WFH, Cuti, Sakit, Izin, Alpha, Libur all lose the meal allowance. A day that
+// is both a holiday and has a record (e.g. LIBUR set on a tanggal merah, or leave
+// spanning one) is only removed once.
+export function countAttendanceDays(opts: {
+  windowDays: string[]
+  holidayDays: Set<string>
+  records: { date: Date; status: string }[]
+  joinDate?: Date | null
+}): AttendanceDayCount {
+  const joinYmd = opts.joinDate ? ymdUTC(opts.joinDate) : null
+  const statusByDay = new Map(opts.records.map(r => [ymdUTC(r.date), r.status]))
+  const res: AttendanceDayCount = { workingDays: 0, wfo: 0, wfh: 0, annualLeave: 0, sickLeave: 0, otherAbsence: 0 }
+  for (const ymd of opts.windowDays) {
+    if (isWeekendYmd(ymd) || opts.holidayDays.has(ymd)) continue
+    if (joinYmd && ymd < joinYmd) continue
+    res.workingDays++
+    const status = statusByDay.get(ymd) ?? 'HADIR'
+    if (status === 'HADIR') res.wfo++
+    else if (status === 'WFH') res.wfh++
+    else if (status === 'CUTI') res.annualLeave++
+    else if (status === 'SAKIT') res.sickLeave++
+    else res.otherAbsence++
+  }
+  return res
+}
+
 export interface AttendanceInput {
-  workingDays: number        // Mon–Fri days in the period's month
-  nonHadirWorkingDays: number // of those, how many this employee has a non-HADIR record for
+  mealDays: number // see countAttendanceDays().wfo
 }
 
 export interface PayslipEntryDraft {
@@ -137,6 +195,8 @@ export interface PayslipEntryDraft {
   thr: number
   otherIncomeSnap: OtherIncomeItem[]
   otherIncomeTotal: number
+  otherDeductionSnap: OtherIncomeItem[]
+  otherDeductionTotal: number
   bpjsJkkCompany: number
   bpjsJkmCompany: number
   bpjsJhtCompany: number
@@ -154,16 +214,16 @@ export interface PayslipEntryDraft {
 // BPJS figure, PPh21, Commission, and Loan default to 0 and must be entered by hand each
 // period (HR/Finance decided against auto-calculating these — too much room for a wrong
 // government-rate assumption to silently misstate a real paycheck).
-// Meal Allowance = Employee.uangMakan (a per-day rate) × actual working days present —
-// any non-HADIR Attendance Recap day (Izin/Sakit/Cuti/Alpha/Libur) reduces it.
+// Meal Allowance = Employee.uangMakan (a per-day rate) × days actually in the office
+// (WFO) — weekends, national holidays and every non-HADIR Attendance day
+// (WFH/Izin/Sakit/Cuti/Alpha/Libur) don't count; see countAttendanceDays.
 // Uang Layar = Employee.uangLayar (a base daily rate). If tripDays is not null (the
 // employee's work location matched a Yacht), it's rate × tripDays; otherwise it's paid
 // flat, unchanged, for shore-based staff.
 export function buildPayslipEntryDraft(employee: EmployeeForPayroll, attendance: AttendanceInput, tripDays: number | null): PayslipEntryDraft {
   const basicSalary = employee.basicSalary ?? 0
   const functionAllowance = employee.allowance ?? 0
-  const daysPresent = Math.max(0, attendance.workingDays - attendance.nonHadirWorkingDays)
-  const mealAllowance = (employee.uangMakan ?? 0) * daysPresent
+  const mealAllowance = (employee.uangMakan ?? 0) * Math.max(0, attendance.mealDays)
   const uangLayarRate = employee.uangLayar ?? 0
   const uangLayar = tripDays != null ? uangLayarRate * tripDays : uangLayarRate
   const otherIncomeSnap = (employee.otherIncome as OtherIncomeItem[] | null) ?? []
@@ -178,6 +238,7 @@ export function buildPayslipEntryDraft(employee: EmployeeForPayroll, attendance:
     basicSalary, functionAllowance, mealAllowance, uangLayar, uangLayarTripDays: tripDays,
     commission: 0, thr,
     otherIncomeSnap, otherIncomeTotal,
+    otherDeductionSnap: [], otherDeductionTotal: 0,
     bpjsJkkCompany: 0,
     bpjsJkmCompany: 0,
     bpjsJhtCompany: 0,
@@ -204,6 +265,7 @@ export interface TotalsInput {
   bpjsKesehatanEmployee: number
   pph21: number
   loanDeduction: number
+  otherDeductionTotal: number
 }
 
 export interface Totals {
@@ -217,6 +279,7 @@ export function computeTotals(entry: TotalsInput): Totals {
   const grossEarnings = entry.basicSalary + entry.functionAllowance + entry.mealAllowance + entry.uangLayar
     + entry.commission + entry.thr + entry.otherIncomeTotal
   const totalDeductions = entry.bpjsJhtEmployee + entry.bpjsJpEmployee + entry.bpjsKesehatanEmployee + entry.pph21 + entry.loanDeduction
+    + entry.otherDeductionTotal
   const takeHomePay = grossEarnings - totalDeductions
   return { grossEarnings, totalDeductions, takeHomePay }
 }

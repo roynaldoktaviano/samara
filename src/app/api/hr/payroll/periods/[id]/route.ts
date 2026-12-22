@@ -7,7 +7,7 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { sendPushToUsers } from '@/lib/push'
-import { buildPayslipEntryDraft, computeTotals, countWeekdaysInRange, countTripDaysInPeriod, matchEmployeesToYachts, payrollPeriodRange, TRIP_BOOKING_STATUSES } from '@/lib/payroll'
+import { buildPayslipEntryDraft, computeTotals, countAttendanceDays, countTripDaysInPeriod, matchEmployeesToYachts, type OtherIncomeItem, payrollPeriodRange, payrollWindowDays, TRIP_BOOKING_STATUSES, ymdUTC } from '@/lib/payroll'
 import { getVesselLocationIds } from '@/lib/hr/vessel-locations'
 
 const ALLOWED = ['OWNER', 'HR', 'FINANCE']
@@ -58,7 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Re-runnable: adds an entry for every active employee who doesn't have one yet AND
     // refreshes every existing entry from current data (profile salary/allowances,
     // attendance, national holidays, trip days, snapshot fields). Figures HR/Finance enter
-    // by hand — Commission, all BPJS, PPh21, Loan — are kept as they are on existing
+    // by hand — Commission, all BPJS, PPh21, Loan, Other Deductions — are kept as they are on existing
     // entries, so regenerating never wipes manual input.
     const existingEntries = await db.payslipEntry.findMany({
       where: { payrollPeriodId: id },
@@ -66,6 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         id: true, employeeId: true, commission: true, pph21: true, loanDeduction: true,
         bpjsJkkCompany: true, bpjsJkmCompany: true, bpjsJhtCompany: true, bpjsJpCompany: true, bpjsKesehatanCompany: true,
         bpjsJhtEmployee: true, bpjsJpEmployee: true, bpjsKesehatanEmployee: true,
+        otherDeductionSnap: true, otherDeductionTotal: true,
       },
     })
     const existingByEmployeeId = new Map(existingEntries.map(e => [e.employeeId, e]))
@@ -75,15 +76,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
     if (employees.length === 0) return NextResponse.json({ error: 'No active employees to generate entries for' }, { status: 409 })
 
-    // Meal Allowance baseline: Mon–Fri working days in this payroll window (20th of the
-    // previous month – 19th of this month, see payrollPeriodRange), minus national
-    // holidays that fall on a weekday (shared across everyone), minus each employee's own
-    // non-HADIR Attendance Recap days in the window (see src/lib/payroll.ts).
+    // Meal Allowance = days in the office (WFO) in this payroll window (20th of the
+    // previous month – 19th of this month): Mon–Fri, minus national holidays applicable
+    // to the employee's location, minus days before their join date, minus every
+    // non-HADIR Attendance day — WFH included (see countAttendanceDays in lib/payroll.ts).
     const { start: monthStart, end: monthEnd } = payrollPeriodRange(period.year, period.month)
+    const windowDays = payrollWindowDays(period.year, period.month)
     const [nonHadirRecords, holidays] = await Promise.all([
       db.attendanceRecord.findMany({
-        where: { employeeId: { in: employees.map(e => e.id) }, status: { notIn: ['HADIR', 'WFH'] }, date: { gte: monthStart, lte: monthEnd } },
-        select: { employeeId: true, date: true },
+        where: { employeeId: { in: employees.map(e => e.id) }, status: { not: 'HADIR' }, date: { gte: new Date(`${windowDays[0]}T00:00:00Z`), lte: new Date(`${windowDays[windowDays.length - 1]}T23:59:59.999Z`) } },
+        select: { employeeId: true, date: true, status: true },
       }),
       db.nationalHoliday.findMany({ where: { date: { gte: monthStart, lte: monthEnd } }, select: { date: true, excludedLocationIds: true } }),
     ])
@@ -120,28 +122,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     for (const yachtId of neededYachtIds) {
       tripDaysByYachtId.set(yachtId, countTripDaysInPeriod(bookingRangesByYachtId.get(yachtId) ?? [], monthStart, monthEnd))
     }
-    // Meal Allowance working-days baseline is per work-location: national holidays are
-    // office-only, so they never reduce vessel crew's count (see lib/hr/vessel-locations.ts),
-    // and a holiday that excludes an office location doesn't reduce theirs either, since that
-    // day was a normal working day for them (see NationalHoliday.excludedLocationIds).
-    const baseWorkingDays = countWeekdaysInRange(monthStart, monthEnd)
-    const weekdayHolidays = holidays.filter(h => { const dow = h.date.getDay(); return dow !== 0 && dow !== 6 })
+    // Holidays are per work-location: office-only, so they never apply to vessel crew
+    // (see lib/hr/vessel-locations.ts), and a holiday that excludes an office location is
+    // a normal working day there (see NationalHoliday.excludedLocationIds).
     const vesselLocationIds = await getVesselLocationIds(db)
-    const workingDaysByLocationId = new Map<string, number>()
-    function workingDaysFor(locationId: string | null): number {
+    const holidayDaysByLocationId = new Map<string, Set<string>>()
+    function holidayDaysFor(locationId: string | null): Set<string> {
       const key = locationId ?? ''
-      const cached = workingDaysByLocationId.get(key)
-      if (cached !== undefined) return cached
-      const applicable = vesselLocationIds.has(key) ? 0 : weekdayHolidays.filter(h => !h.excludedLocationIds.includes(key)).length
-      const value = baseWorkingDays - applicable
-      workingDaysByLocationId.set(key, value)
-      return value
+      let set = holidayDaysByLocationId.get(key)
+      if (!set) {
+        set = vesselLocationIds.has(key) ? new Set() : new Set(holidays.filter(h => !h.excludedLocationIds.includes(key)).map(h => ymdUTC(h.date)))
+        holidayDaysByLocationId.set(key, set)
+      }
+      return set
     }
-    const nonHadirWorkingDaysByEmployee = new Map<string, number>()
+    const recordsByEmployee = new Map<string, { date: Date; status: string }[]>()
     for (const rec of nonHadirRecords) {
-      const dow = rec.date.getDay() // 0 = Sunday, 6 = Saturday — a weekend override never counts against the weekday baseline
-      if (dow === 0 || dow === 6) continue
-      nonHadirWorkingDaysByEmployee.set(rec.employeeId, (nonHadirWorkingDaysByEmployee.get(rec.employeeId) ?? 0) + 1)
+      const list = recordsByEmployee.get(rec.employeeId) ?? []
+      list.push(rec)
+      recordsByEmployee.set(rec.employeeId, list)
     }
 
     // Loan deduction: prefill from each employee's earliest still-unlinked PENDING
@@ -162,14 +161,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const rows = employees.map(emp => {
       const yachtId = yachtIdByEmployeeId.get(emp.id)
       const tripDays = yachtId ? (tripDaysByYachtId.get(yachtId) ?? 0) : null
-      const draft = buildPayslipEntryDraft(emp, {
-        workingDays: workingDaysFor(emp.locationId),
-        nonHadirWorkingDays: nonHadirWorkingDaysByEmployee.get(emp.id) ?? 0,
-      }, tripDays)
+      const { wfo } = countAttendanceDays({
+        windowDays,
+        holidayDays: holidayDaysFor(emp.locationId),
+        records: recordsByEmployee.get(emp.id) ?? [],
+        joinDate: emp.joinDate,
+      })
+      const draft = buildPayslipEntryDraft(emp, { mealDays: wfo }, tripDays)
       const existing = existingByEmployeeId.get(emp.id)
       if (existing) {
-        const { id: _entryId, employeeId: _employeeId, ...manual } = existing
-        Object.assign(draft, manual)
+        const { id: _entryId, employeeId: _employeeId, otherDeductionSnap, ...manual } = existing
+        Object.assign(draft, manual, { otherDeductionSnap: (otherDeductionSnap as unknown as OtherIncomeItem[] | null) ?? [] })
       }
       const nextInstallment = existing ? undefined : nextInstallmentByEmployee.get(emp.id)
       const entryId = existing?.id ?? crypto.randomUUID()
@@ -196,6 +198,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         workLocationSnap: emp.location?.name ?? null,
         ...draft,
         otherIncomeSnap: draft.otherIncomeSnap as unknown as Prisma.InputJsonValue,
+        otherDeductionSnap: draft.otherDeductionSnap as unknown as Prisma.InputJsonValue,
         ...totals,
       }
     })

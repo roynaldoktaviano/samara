@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
 import {
   ChevronLeft, Pencil, Printer, Trash2, Send, ThumbsUp, ThumbsDown, RotateCcw, Wallet, X,
@@ -35,6 +35,8 @@ interface PayslipEntry {
   thr: number
   otherIncomeSnap: OtherIncomeItem[]
   otherIncomeTotal: number
+  otherDeductionSnap: OtherIncomeItem[]
+  otherDeductionTotal: number
   bpjsJkkCompany: number
   bpjsJkmCompany: number
   bpjsJhtCompany: number
@@ -117,6 +119,7 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
   const [editEntry, setEditEntry] = useState<PayslipEntry | null>(null)
   const [editForm, setEditForm] = useState<Record<string, string>>({})
   const [editOtherIncome, setEditOtherIncome] = useState<OtherIncomeItem[]>([])
+  const [editOtherDeduction, setEditOtherDeduction] = useState<OtherIncomeItem[]>([])
   const [savingEntry, setSavingEntry] = useState(false)
 
   const confirm = useConfirm()
@@ -176,17 +179,8 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
     for (const f of EDIT_FIELDS) form[f.key] = String(Math.round(Number(entry[f.key as keyof PayslipEntry]) || 0))
     setEditForm(form)
     setEditOtherIncome(entry.otherIncomeSnap ?? [])
+    setEditOtherDeduction(entry.otherDeductionSnap ?? [])
     setEditEntry(entry)
-  }
-
-  function addOtherIncomeRow() {
-    setEditOtherIncome(rows => [...rows, { id: crypto.randomUUID(), name: '', description: '', amount: 0 }])
-  }
-  function updateOtherIncomeRow(id: string, patch: Partial<OtherIncomeItem>) {
-    setEditOtherIncome(rows => rows.map(r => r.id === id ? { ...r, ...patch } : r))
-  }
-  function removeOtherIncomeRow(id: string) {
-    setEditOtherIncome(rows => rows.filter(r => r.id !== id))
   }
 
   async function saveEntry() {
@@ -195,6 +189,7 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
     const body: Record<string, unknown> = {}
     for (const f of EDIT_FIELDS) body[f.key] = Number(editForm[f.key]) || 0
     body.otherIncomeSnap = editOtherIncome.filter(r => r.name.trim())
+    body.otherDeductionSnap = editOtherDeduction.filter(r => r.name.trim())
     const res = await fetch(`/api/hr/payroll/entries/${editEntry.id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     })
@@ -384,7 +379,8 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
               </DialogHeader>
               <div className="px-6 py-5 space-y-5 overflow-y-auto">
                 {(['earning', 'employerBpjs', 'deduction'] as const).map(group => (
-                  <div key={group} className="space-y-2">
+                  <Fragment key={group}>
+                  <div className="space-y-2">
                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                       {group === 'earning' ? 'Earnings' : group === 'employerBpjs' ? 'Employer BPJS Contributions' : 'Deductions'}
                     </p>
@@ -403,34 +399,14 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
                       ))}
                     </div>
                   </div>
+                  {group === 'earning' && (
+                    <OtherItemsEditor label="Other Income" rows={editOtherIncome} onChange={setEditOtherIncome} />
+                  )}
+                  {group === 'deduction' && (
+                    <OtherItemsEditor label="Other Deductions" rows={editOtherDeduction} onChange={setEditOtherDeduction} />
+                  )}
+                  </Fragment>
                 ))}
-
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Other Income</p>
-                  <div className="space-y-2">
-                    {editOtherIncome.map(item => (
-                      <div key={item.id} className="flex items-start gap-2 border rounded-lg p-2">
-                        <div className="flex-1 space-y-1 min-w-0">
-                          <Input value={item.name} onChange={e => updateOtherIncomeRow(item.id, { name: e.target.value })} placeholder="Name"
-                            aria-label="Other income name" className="h-8 font-medium" />
-                          <Input value={item.description} onChange={e => updateOtherIncomeRow(item.id, { description: e.target.value })} placeholder="Description (optional)"
-                            aria-label="Other income description" className="h-8 text-xs md:text-xs" />
-                        </div>
-                        <div className="w-32 shrink-0">
-                          <RupiahInput title="Amount" value={String(item.amount)} onChange={digits => updateOtherIncomeRow(item.id, { amount: Number(digits) || 0 })} />
-                        </div>
-                        <Button type="button" variant="ghost" size="icon" onClick={() => removeOtherIncomeRow(item.id)}
-                          className="size-7 shrink-0 text-muted-foreground hover:text-destructive" aria-label="Remove other income">
-                          <X className="size-3.5" />
-                        </Button>
-                      </div>
-                    ))}
-                    <Button type="button" variant="outline" onClick={addOtherIncomeRow}
-                      className="w-full border-dashed text-muted-foreground">
-                      + Add Other Income
-                    </Button>
-                  </div>
-                </div>
               </div>
               <DialogFooter className="px-6 py-4 border-t bg-muted/50 shrink-0">
                 <Button variant="outline" onClick={() => setEditEntry(null)}>Cancel</Button>
@@ -461,6 +437,41 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+// Free-form { name, description, amount } rows — used for both Other Income (earnings)
+// and Other Deductions on a payslip entry. Rows without a name are dropped on save.
+function OtherItemsEditor({ label, rows, onChange }: { label: string; rows: OtherIncomeItem[]; onChange: (rows: OtherIncomeItem[]) => void }) {
+  const singular = label.replace(/s$/, '').toLowerCase()
+  const update = (id: string, patch: Partial<OtherIncomeItem>) => onChange(rows.map(r => r.id === id ? { ...r, ...patch } : r))
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
+      <div className="space-y-2">
+        {rows.map(item => (
+          <div key={item.id} className="flex items-start gap-2 border rounded-lg p-2">
+            <div className="flex-1 space-y-1 min-w-0">
+              <Input value={item.name} onChange={e => update(item.id, { name: e.target.value })} placeholder="Name"
+                aria-label={`${singular} name`} className="h-8 font-medium" />
+              <Input value={item.description} onChange={e => update(item.id, { description: e.target.value })} placeholder="Description (optional)"
+                aria-label={`${singular} description`} className="h-8 text-xs md:text-xs" />
+            </div>
+            <div className="w-32 shrink-0">
+              <RupiahInput title="Amount" value={String(item.amount)} onChange={digits => update(item.id, { amount: Number(digits) || 0 })} />
+            </div>
+            <Button type="button" variant="ghost" size="icon" onClick={() => onChange(rows.filter(r => r.id !== item.id))}
+              className="size-7 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Remove ${singular}`}>
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" onClick={() => onChange([...rows, { id: crypto.randomUUID(), name: '', description: '', amount: 0 }])}
+          className="w-full border-dashed text-muted-foreground">
+          + Add {label.replace(/s$/, '')}
+        </Button>
+      </div>
     </div>
   )
 }
