@@ -130,6 +130,10 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
 
   const [actionError, setActionError] = useState('')
 
+  const [payDateOpen, setPayDateOpen] = useState(false)
+  const [payDateValue, setPayDateValue] = useState('')
+  const [savingPayDate, setSavingPayDate] = useState(false)
+
   const [locationFilter, setLocationFilter] = useState('Bali')
   const locationOptions = useMemo(
     () => [...new Set((period?.entries ?? []).map(e => e.workLocationSnap).filter((l): l is string => !!l))].sort(),
@@ -162,6 +166,20 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
     setBusy(false)
     load()
     return true
+  }
+
+  function openPayDate() {
+    if (!period) return
+    const pad = (n: number) => String(n).padStart(2, '0')
+    setPayDateValue(period.payDate ? period.payDate.slice(0, 10) : `${period.year}-${pad(period.month)}-25`)
+    setPayDateOpen(true)
+  }
+  async function savePayDate() {
+    if (!payDateValue) return
+    setSavingPayDate(true)
+    const ok = await runAction('set-pay-date', { payDate: payDateValue })
+    setSavingPayDate(false)
+    if (ok) { setPayDateOpen(false); toast.success('Pay date updated') }
   }
 
   async function decide() {
@@ -252,7 +270,12 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
           <div className="text-xs text-muted-foreground mt-1 space-y-0.5">
             <p>
               Period {payrollPeriodLabel(period.year, period.month)} · {filteredEntries.length}{filteredEntries.length !== period.entries.length ? ` of ${period.entries.length}` : ''} {filteredEntries.length === 1 ? 'employee' : 'employees'} · Total take-home {formatMoney(totalTakeHome)}
-              {period.payDate ? ` · Pay date ${formatDate(period.payDate)}` : ''}
+              {' · '}Pay date {period.payDate ? formatDate(period.payDate, 'medium', { utc: true }) : `${formatDate(new Date(period.year, period.month - 1, 25))} (default)`}
+              {canManage && (
+                <Button variant="ghost" size="icon" onClick={openPayDate} className="size-5 ml-1 align-middle text-muted-foreground" title="Change pay date" aria-label="Change pay date">
+                  <Pencil className="size-3" />
+                </Button>
+              )}
             </p>
             {period.submittedBy && <p>Submitted by {period.submittedBy.name ?? '—'}{period.submittedAt ? ` on ${formatDate(period.submittedAt)}` : ''}</p>}
             {period.approvedBy && <p>Approved by {period.approvedBy.name ?? '—'}{period.approvalNote ? ` — "${period.approvalNote}"` : ''}</p>}
@@ -416,6 +439,23 @@ export default function PayrollPeriodDetail({ periodId, onBack, onLocked }: { pe
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Pay date modal ── */}
+      <Dialog open={payDateOpen} onOpenChange={setPayDateOpen}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-sm p-0 gap-0 overflow-hidden">
+          <div className="px-6 py-5 space-y-3">
+            <DialogTitle className="font-bold text-sm pr-6">Pay Date — {MONTH_NAMES[period.month - 1]} {period.year}</DialogTitle>
+            <div className="space-y-1">
+              <Label htmlFor="payroll-pay-date" className="text-[11px] text-muted-foreground">Shown as &quot;Pay Date&quot; on every payslip in this period</Label>
+              <Input id="payroll-pay-date" type="date" value={payDateValue} onChange={e => setPayDateValue(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter className="px-6 py-4 border-t bg-muted/50">
+            <Button variant="outline" onClick={() => setPayDateOpen(false)}>Cancel</Button>
+            <Button onClick={savePayDate} loading={savingPayDate} disabled={!payDateValue} className="font-semibold">Save</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

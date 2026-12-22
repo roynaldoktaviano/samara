@@ -47,7 +47,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const locked = await requirePayrollUnlock(session)
   if (locked) return locked
   const db = await getDb(session)
-  const body = await req.json() as { action?: string; approvalNote?: string; rejectionNote?: string }
+  const body = await req.json() as { action?: string; approvalNote?: string; rejectionNote?: string; payDate?: string | null }
 
   const period = await db.payrollPeriod.findUnique({ where: { id } })
   if (!period) return NextResponse.json({ error: 'Not found' }, { status: 404 })
@@ -216,6 +216,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ))
     }
     const updated = await db.payrollPeriod.findUnique({ where: { id }, include: { entries: { orderBy: { fullNameSnap: 'asc' } } } })
+    return NextResponse.json(updated)
+  }
+
+  // Pay date is only the label printed on payslips ("Pay Date: …"), so HR/Finance may
+  // correct it at any status. Body: { payDate: 'YYYY-MM-DD' } (stored at UTC midnight,
+  // like the create route), or null to fall back to the default 25th.
+  if (body.action === 'set-pay-date') {
+    const raw = body.payDate
+    if (raw !== null && (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw) || isNaN(new Date(raw).getTime()))) {
+      return NextResponse.json({ error: 'Invalid pay date' }, { status: 400 })
+    }
+    const updated = await db.payrollPeriod.update({ where: { id }, data: { payDate: raw ? new Date(raw) : null } })
     return NextResponse.json(updated)
   }
 

@@ -72,17 +72,22 @@ export default function PayslipPrintPage() {
   const { entryId } = useParams<{ entryId: string }>()
   const [entry, setEntry] = useState<EntryDetail | null>(null)
   const [company, setCompany] = useState<CompanyInfo | null>(null)
+  // Object URL of the HR signature, fetched with the data so it's already in the page
+  // when the print dialog auto-opens (an <img src> could still be loading by then).
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const printed = useRef(false)
 
   useEffect(() => {
     async function load() {
-      const [entryData, companyData] = await Promise.all([
+      const [entryData, companyData, signatureBlob] = await Promise.all([
         fetch(`/api/hr/payroll/entries/${entryId}`).then(r => r.ok ? r.json() : null),
         fetch('/api/admin/settings/company').then(r => r.ok ? r.json() : null).catch(() => null),
+        fetch('/api/hr/payroll/signature').then(r => r.ok ? r.blob() : null).catch(() => null),
       ])
       setEntry(entryData)
       setCompany(companyData)
+      if (signatureBlob) setSignatureUrl(URL.createObjectURL(signatureBlob))
       setLoading(false)
     }
     load().catch(() => setLoading(false))
@@ -195,7 +200,6 @@ export default function PayslipPrintPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', paddingBottom: 12, borderBottom: `2px solid ${GOLD}` }}>
           <div>
             <img src={SAMARA_LOGO} alt="Samara Yachting" style={{ height: 40, objectFit: 'contain', display: 'block' }} />
-            {co.tagline && <div style={{ color: MUTED, fontSize: 9, letterSpacing: 2, marginTop: 6 }}>{co.tagline.toUpperCase()}</div>}
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: 22, fontWeight: 700, color: GOLD, letterSpacing: 1.5 }}>PAYSLIP</div>
@@ -324,7 +328,10 @@ export default function PayslipPrintPage() {
           </div>
           <div style={{ width: '33%', textAlign: 'center', fontSize: 11 }}>
             <div style={{ color: '#374151' }}>Prepared &amp; Approved by,</div>
-            <div style={{ height: 52, borderBottom: `1px solid ${MUTED}` }} />
+            {/* HR signature (transparent PNG), sitting on the line like a wet signature. */}
+            <div style={{ height: 64, borderBottom: `1px solid ${MUTED}`, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+              {signatureUrl && <img src={signatureUrl} alt="Signature" style={{ height: 72, marginBottom: -10, objectFit: 'contain' }} />}
+            </div>
             <div style={{ fontWeight: 700, marginTop: 8 }}>{entry.preparedByName ?? ' '}</div>
             <div style={{ color: MUTED, marginTop: 2 }}>Human Resources Department</div>
           </div>
