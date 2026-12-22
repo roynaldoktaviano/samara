@@ -15,7 +15,7 @@ export async function loadPayslipDetail(db: PrismaClient, entryId: string) {
           createdBy: { select: { name: true } },
         },
       },
-      employee: { select: { id: true, fullName: true, locationId: true, uangMakan: true, joinDate: true } },
+      employee: { select: { id: true, fullName: true, locationId: true, uangMakan: true, joinDate: true, birthDate: true } },
     },
   })
   if (!entry) return null

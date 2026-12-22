@@ -54,7 +54,7 @@ export function fillPlaceholders(template: string, v: PayslipEmailVars) {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 
-/** The plain-text body as the email's HTML, plus the fixed confidentiality line. */
+/** The plain-text body as the email's HTML, plus the fixed PDF-password hint and confidentiality line. */
 export function payslipEmailHtml(body: string, v: PayslipEmailVars) {
   const paragraphs = fillPlaceholders(body, v)
     .split(/\n\s*\n/)
@@ -65,6 +65,9 @@ export function payslipEmailHtml(body: string, v: PayslipEmailVars) {
   return `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;font-size:14px;line-height:1.6;">
       ${paragraphs}
+      <p style="background:#f3f4f6;border-radius:6px;padding:10px 12px;font-size:13px;">
+        🔒 The attached PDF is password-protected. The password is your date of birth in <strong>DDMMYYYY</strong> format — e.g. 17 August 1990 → 17081990.
+      </p>
       <p style="color:#6b7280;font-size:12px;border-top:1px solid #e5e7eb;padding-top:12px;margin-top:24px;">
         This email and its attachment are confidential and intended only for ${esc(v.name)}. If you received it by mistake, please delete it and let us know.
       </p>

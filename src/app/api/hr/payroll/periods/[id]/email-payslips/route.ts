@@ -9,12 +9,12 @@ import { getTenantSecret } from '@/lib/tenant-secrets'
 import { sendBulkEmail } from '@/lib/resend-mailer'
 import { logActivity } from '@/lib/activity'
 import { loadPayslipDetail } from '@/lib/hr/payslip-detail'
-import { payslipFileName, renderPayslipPdf } from '@/lib/hr/payslip-pdf'
+import { payslipFileName, payslipPdfPassword, renderPayslipPdf } from '@/lib/hr/payslip-pdf'
 import { closePayrollPeriod } from '@/lib/hr/payroll-close'
 import { fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
 
-// HR › Payroll › Email Payslips: each employee gets their own payslip as a PDF attachment
-// (no password — user's call, 2026-12-22). Scope for now (agreed 2026-12-22): Bali office staff
+// HR › Payroll › Email Payslips: each employee gets their own payslip as a PDF attachment,
+// opened with their date of birth as DDMMYYYY (user's call, 2026-12-22 — see payslipPdfPassword). Scope for now (agreed 2026-12-22): Bali office staff
 // only, and only from the December 2026 period on — earlier periods were test runs.
 // Sender, subject and body come from Payroll › Email Settings (lib/hr/payslip-email-settings).
 // The first successful send closes the period (lib/hr/payroll-close); later sends to the
@@ -48,7 +48,7 @@ async function recipients(db: PrismaClient, periodId: string) {
     where: { payrollPeriodId: periodId },
     select: {
       id: true, fullNameSnap: true, takeHomePay: true, workLocationSnap: true,
-      employee: { select: { personalEmail: true, location: { select: { name: true } } } },
+      employee: { select: { personalEmail: true, birthDate: true, location: { select: { name: true } } } },
     },
     orderBy: { fullNameSnap: 'asc' },
   })
@@ -67,7 +67,8 @@ async function recipients(db: PrismaClient, periodId: string) {
       entryId: e.id,
       name: e.fullNameSnap,
       email,
-      problem: !email ? 'No personal email in their employee data' : null,
+      // No birth date → no PDF password, and payslips never go out unprotected.
+      problem: !email ? 'No personal email in their employee data' : !e.employee.birthDate ? 'No date of birth in their employee data (PDF password)' : null,
       lastSentAt: last?.createdAt ?? null,
       lastSentTo: last?.detail ?? null,
       lastSentBy: last?.userName ?? null,
@@ -127,7 +128,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try {
       const detail = await loadPayslipDetail(db, t.entryId)
       if (!detail) throw new Error('Payslip not found')
-      const pdf = await renderPayslipPdf(detail, company)
+      const password = payslipPdfPassword(detail.employee.birthDate)
+      if (!password) throw new Error('No date of birth for the PDF password')
+      const pdf = await renderPayslipPdf(detail, company, { password })
       prepared.push({ entryId: t.entryId, name: t.name, email: t.email!, filename: payslipFileName(detail), pdf })
     } catch (e) {
       failed.push({ name: t.name, error: `Could not build the PDF: ${(e as Error).message}` })

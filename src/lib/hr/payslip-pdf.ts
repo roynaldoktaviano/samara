@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import PDFDocument from 'pdfkit'
@@ -48,8 +49,26 @@ export function payslipFileName(d: PayslipDetail): string {
   return `Payslip-${year}-${String(month).padStart(2, '0')}-${name}.pdf`
 }
 
-export async function renderPayslipPdf(d: PayslipDetail, company: PayslipCompany): Promise<Buffer> {
+/**
+ * Emailed payslips open with the employee's date of birth as DDMMYYYY (user's call,
+ * 2026-12-22). Birth dates are stored at UTC midnight, so the UTC parts are the calendar day.
+ */
+export function payslipPdfPassword(birthDate: Date | null | undefined): string | null {
+  if (!birthDate) return null
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(birthDate.getUTCDate())}${p(birthDate.getUTCMonth() + 1)}${birthDate.getUTCFullYear()}`
+}
+
+export async function renderPayslipPdf(d: PayslipDetail, company: PayslipCompany, opts: { password?: string | null } = {}): Promise<Buffer> {
   const doc = new PDFDocument({
+    // AES-128 (PDF 1.7) opens in every common viewer, phones included. The owner password is
+    // random — nobody needs it; it only stops readers from lifting the copy/edit restrictions.
+    ...(opts.password ? {
+      pdfVersion: '1.7' as const,
+      userPassword: opts.password,
+      ownerPassword: crypto.randomBytes(24).toString('hex'),
+      permissions: { printing: 'highResolution' as const, copying: false, modifying: false, annotating: false },
+    } : {}),
     size: 'A4',
     margins: { top: 0, bottom: 0, left: 0, right: 0 },
     info: { Title: `Payslip ${MONTH_NAMES[d.payrollPeriod.month - 1]} ${d.payrollPeriod.year} — ${d.fullNameSnap}`, Author: company.name },
