@@ -6,12 +6,11 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { getTenantSecret } from '@/lib/tenant-secrets'
-import { sendBulkEmail } from '@/lib/resend-mailer'
 import { logActivity } from '@/lib/activity'
 import { loadPayslipDetail } from '@/lib/hr/payslip-detail'
 import { payslipFileName, payslipPdfPassword, renderPayslipPdf } from '@/lib/hr/payslip-pdf'
 import { closePayrollPeriod } from '@/lib/hr/payroll-close'
-import { fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
+import { deliverPayslipEmails, fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
 
 // HR › Payroll › Email Payslips: each employee gets their own payslip as a PDF attachment,
 // opened with their date of birth as DDMMYYYY (user's call, 2026-12-22 — see payslipPdfPassword). Scope for now (agreed 2026-12-22): Bali office staff
@@ -94,6 +93,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
     status: period.status,
     recipients: list,
     from: `${from.fromName} <${from.fromEmail}>`,
+    via: from.smtp ? 'zoho' : 'resend',
     subject: fillPlaceholders(from.settings.subject, { name: '{name}', period: periodLabel, company: from.company.name }),
   })
 }
@@ -112,11 +112,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!wanted.size) return NextResponse.json({ error: 'Pick at least one employee.' }, { status: 400 })
 
   const tenantId = session.user.tenantId
-  const [apiKey, { company, settings, fromEmail, fromName }] = await Promise.all([
+  const [apiKey, { company, settings, fromEmail, fromName, smtp }] = await Promise.all([
     tenantId ? getTenantSecret(tenantId, 'resendApiKey') : Promise.resolve(process.env.RESEND_API_KEY ?? null),
     resolvePayslipSender(db, tenantId),
   ])
-  if (!apiKey) return NextResponse.json({ error: 'Email sending is not set up for this company (Resend API key missing).' }, { status: 400 })
+  if (!smtp && !apiKey) return NextResponse.json({ error: 'Email sending is not set up — connect a Zoho mailbox in Email Settings.' }, { status: 400 })
 
   const targets = (await recipients(db, id)).filter(r => wanted.has(r.entryId) && !r.problem)
   if (!targets.length) return NextResponse.json({ error: 'None of the selected employees can be emailed.' }, { status: 400 })
@@ -142,22 +142,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const byEmail = new Map(prepared.map(p => [p.email.toLowerCase(), p]))
   const sent: string[] = []
   // One email per person, so two entries never share an address in one batch.
-  const result = await sendBulkEmail({
+  const result = await deliverPayslipEmails({
+    smtp,
     apiKey,
-    from: fromEmail,
+    fromEmail,
     fromName,
-    subject: fillPlaceholders(settings.subject, vars('')),
-    // Replies go to the HR user who sent it (the From is often a noreply address).
+    // Resend only: replies go to the HR user who sent it (the From is often a noreply address).
     replyTo: session.user.email ?? undefined,
-    recipients: [...byEmail.values()].map(p => ({
+    messages: [...byEmail.values()].map(p => ({
       email: p.email,
       subject: fillPlaceholders(settings.subject, vars(p.name)),
-      htmlFor: payslipEmailHtml(settings.body, vars(p.name), { payDate: p.payDate, fileName: p.filename, company }),
+      html: payslipEmailHtml(settings.body, vars(p.name), { payDate: p.payDate, fileName: p.filename, company }),
       attachments: [{ filename: p.filename, content: p.pdf }],
     })),
-    onSent: async (email, r) => {
+    onSent: async email => {
       const p = byEmail.get(email.toLowerCase())
-      if (!p || r.error) return
+      if (!p) return
       sent.push(p.name)
       await logActivity({
         userId: session.user.id, userName: session.user.name ?? session.user.email ?? 'HR', userRole: role,

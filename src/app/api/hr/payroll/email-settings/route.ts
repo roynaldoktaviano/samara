@@ -5,7 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { getTenantSecret } from '@/lib/tenant-secrets'
-import { PAYSLIP_EMAIL_DEFAULTS, PAYSLIP_EMAIL_KEY, loadPayslipEmailSettings } from '@/lib/hr/payslip-email-settings'
+import { PAYSLIP_EMAIL_DEFAULTS, loadPayslipEmailRaw, loadPayslipEmailSettings, payslipZohoPublic, savePayslipEmailRaw } from '@/lib/hr/payslip-email-settings'
 
 // HR › Payroll › Email Settings: From address / name, subject and body of the payslip email.
 // Same people who can send payslips (OWNER/HR).
@@ -29,8 +29,8 @@ async function inboxDomain(tenantId: string | null | undefined) {
 export async function GET() {
   const g = await guard()
   if ('error' in g) return g.error
-  const [settings, domain] = await Promise.all([loadPayslipEmailSettings(g.db), inboxDomain(g.session.user.tenantId)])
-  return NextResponse.json({ settings, defaults: { ...PAYSLIP_EMAIL_DEFAULTS, fromEmail: `noreply@${domain}` } })
+  const [settings, raw, domain] = await Promise.all([loadPayslipEmailSettings(g.db), loadPayslipEmailRaw(g.db), inboxDomain(g.session.user.tenantId)])
+  return NextResponse.json({ settings, zoho: payslipZohoPublic(raw), defaults: { ...PAYSLIP_EMAIL_DEFAULTS, fromEmail: `noreply@${domain}` } })
 }
 
 /**
@@ -65,16 +65,15 @@ export async function PUT(req: NextRequest) {
   if (/[<>"\r\n]/.test(next.fromName)) return NextResponse.json({ error: 'Sender name cannot contain < > " or line breaks' }, { status: 400 })
   if (/[\r\n]/.test(next.subject)) return NextResponse.json({ error: 'Subject must be one line' }, { status: 400 })
 
-  if (fromEmail) {
+  const raw = await loadPayslipEmailRaw(db)
+  // With a Zoho mailbox connected the sender email isn't used (Zoho sends as the mailbox).
+  if (fromEmail && !payslipZohoPublic(raw)) {
     const apiKey = session.user.tenantId ? await getTenantSecret(session.user.tenantId, 'resendApiKey') : process.env.RESEND_API_KEY ?? null
     const problem = apiKey ? await domainProblem(apiKey, fromEmail) : null
     if (problem) return NextResponse.json({ error: problem }, { status: 400 })
   }
 
-  await db.systemSetting.upsert({
-    where: { key: PAYSLIP_EMAIL_KEY },
-    create: { key: PAYSLIP_EMAIL_KEY, textValue: JSON.stringify(next), updatedBy: session.user.id },
-    update: { textValue: JSON.stringify(next), updatedBy: session.user.id },
-  })
+  // Keep the Zoho connection (saved through ./zoho).
+  await savePayslipEmailRaw(db, { ...next, smtpUser: raw.smtpUser ?? null, smtpPassword: raw.smtpPassword ?? null, smtpVerifiedAt: raw.smtpVerifiedAt ?? null }, session.user.id)
   return NextResponse.json({ settings: await loadPayslipEmailSettings(db) })
 }

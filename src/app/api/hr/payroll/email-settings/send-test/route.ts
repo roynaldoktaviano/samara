@@ -5,10 +5,9 @@ import { getDb } from '@/lib/get-db'
 import { hrAccessRole, roleMatches } from '@/lib/role-utils'
 import { requirePayrollUnlock } from '@/lib/payroll-unlock'
 import { getTenantSecret } from '@/lib/tenant-secrets'
-import { sendBulkEmail } from '@/lib/resend-mailer'
 import { loadPayslipDetail } from '@/lib/hr/payslip-detail'
 import { payslipFileName, payslipPdfPassword, renderPayslipPdf } from '@/lib/hr/payslip-pdf'
-import { fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
+import { deliverPayslipEmails, fillPlaceholders, payslipEmailHtml, resolvePayslipSender } from '@/lib/hr/payslip-email-settings'
 
 // HR › Payroll › Email Settings › Send test email: the signed-in user's OWN payslip (their
 // Employee record, latest payroll period) goes to their own Personal Email — same address the
@@ -41,11 +40,11 @@ export async function POST(req: NextRequest) {
   if (!to) return NextResponse.json({ error: 'Your employee data has no Personal Email — add it first, payslips are sent there.' }, { status: 400 })
 
   const tenantId = session.user.tenantId
-  const [apiKey, { company, settings, fromEmail, fromName }] = await Promise.all([
+  const [apiKey, { company, settings, fromEmail, fromName, smtp }] = await Promise.all([
     tenantId ? getTenantSecret(tenantId, 'resendApiKey') : Promise.resolve(process.env.RESEND_API_KEY ?? null),
     resolvePayslipSender(db, tenantId, { fromEmail: str('fromEmail') || null, fromName: str('fromName'), subject: str('subject'), body: str('body') }),
   ])
-  if (!apiKey) return NextResponse.json({ error: 'Email sending is not set up for this company (Resend API key missing).' }, { status: 400 })
+  if (!smtp && !apiKey) return NextResponse.json({ error: 'Email sending is not set up — connect a Zoho mailbox first.' }, { status: 400 })
 
   const detail = await loadPayslipDetail(db, entry.id)
   if (!detail) return NextResponse.json({ error: 'Payslip not found' }, { status: 404 })
@@ -54,19 +53,21 @@ export async function POST(req: NextRequest) {
   const pdf = await renderPayslipPdf(detail, company, { password })
 
   const vars = { name: entry.fullNameSnap, period: `${MONTH_NAMES[entry.payrollPeriod.month - 1]} ${entry.payrollPeriod.year}`, company: company.name }
-  const result = await sendBulkEmail({
+  const fileName = payslipFileName(detail)
+  const result = await deliverPayslipEmails({
+    smtp,
     apiKey,
-    from: fromEmail,
+    fromEmail,
     fromName,
-    subject: `[TEST] ${fillPlaceholders(settings.subject, vars)}`,
     replyTo: session.user.email ?? undefined,
-    recipients: [{
+    messages: [{
       email: to,
-      htmlFor: payslipEmailHtml(settings.body, vars, { payDate: detail.payrollPeriod.payDate ?? new Date(Date.UTC(detail.payrollPeriod.year, detail.payrollPeriod.month - 1, 25)), fileName: payslipFileName(detail), company }),
-      attachments: [{ filename: payslipFileName(detail), content: pdf }],
+      subject: `[TEST] ${fillPlaceholders(settings.subject, vars)}`,
+      html: payslipEmailHtml(settings.body, vars, { payDate: detail.payrollPeriod.payDate ?? new Date(Date.UTC(detail.payrollPeriod.year, detail.payrollPeriod.month - 1, 25)), fileName, company }),
+      attachments: [{ filename: fileName, content: pdf }],
     }],
   })
   const error = Object.values(result.failures)[0]
-  if (error) return NextResponse.json({ error: `Resend: ${error}` }, { status: 502 })
-  return NextResponse.json({ ok: true, to, from: `${fromName} <${fromEmail}>`, period: vars.period })
+  if (error) return NextResponse.json({ error }, { status: 502 })
+  return NextResponse.json({ ok: true, to, from: `${fromName} <${fromEmail}>`, via: smtp ? 'Zoho' : 'Resend', period: vars.period })
 }

@@ -82,27 +82,60 @@ export interface SmtpMessage {
   replyTo?: string | null
   inReplyTo?: string | null
   attachmentUrls?: { path: string; filename: string }[]
+  /** In-memory files (e.g. a generated PDF). */
+  attachments?: { filename: string; content: Buffer }[]
 }
 
 /** Sends one email through the rep's mailbox. Returns the RFC Message-ID. Throws on failure. */
 export async function sendViaSmtp(creds: SmtpCredentials, msg: SmtpMessage): Promise<string> {
   const transport = createTransport(creds)
   try {
-    const info = await transport.sendMail({
-      from: msg.from,
-      to: msg.to,
-      ...(msg.cc?.length ? { cc: msg.cc } : {}),
-      ...(msg.bcc?.length ? { bcc: msg.bcc } : {}),
-      subject: msg.subject,
-      html: msg.html,
-      text: msg.text,
-      ...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
-      ...(msg.inReplyTo ? { inReplyTo: msg.inReplyTo, references: msg.inReplyTo } : {}),
-      // nodemailer fetches http(s) `path`s itself, same as Resend's `path` attachments.
-      ...(msg.attachmentUrls?.length ? { attachments: msg.attachmentUrls.map(a => ({ path: a.path, filename: a.filename })) } : {}),
-    })
-    return info.messageId
+    return await sendWith(transport, msg)
   } finally {
     transport.close()
   }
+}
+
+/**
+ * Several emails over one SMTP login (e.g. HR › Email Payslips), a short pause between them so
+ * Zoho doesn't flag a burst. Never throws: each message reports its Message-ID or error.
+ */
+export async function sendManyViaSmtp(
+  creds: SmtpCredentials,
+  messages: SmtpMessage[],
+  onSent?: (index: number, r: { messageId?: string; error?: string }) => void | Promise<void>,
+  gapMs = 1500,
+): Promise<void> {
+  const transport = createTransport(creds)
+  try {
+    for (let i = 0; i < messages.length; i++) {
+      if (i > 0) await new Promise(r => setTimeout(r, gapMs))
+      let r: { messageId?: string; error?: string }
+      try { r = { messageId: await sendWith(transport, messages[i]) } } catch (e) { r = { error: describeSmtpError(e) } }
+      await onSent?.(i, r)
+    }
+  } finally {
+    transport.close()
+  }
+}
+
+async function sendWith(transport: ReturnType<typeof createTransport>, msg: SmtpMessage): Promise<string> {
+  const attachments = [
+    ...(msg.attachmentUrls ?? []).map(a => ({ path: a.path, filename: a.filename })),
+    ...(msg.attachments ?? []).map(a => ({ filename: a.filename, content: a.content })),
+  ]
+  const info = await transport.sendMail({
+    from: msg.from,
+    to: msg.to,
+    ...(msg.cc?.length ? { cc: msg.cc } : {}),
+    ...(msg.bcc?.length ? { bcc: msg.bcc } : {}),
+    subject: msg.subject,
+    html: msg.html,
+    text: msg.text,
+    ...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
+    ...(msg.inReplyTo ? { inReplyTo: msg.inReplyTo, references: msg.inReplyTo } : {}),
+    // nodemailer fetches http(s) `path`s itself, same as Resend's `path` attachments.
+    ...(attachments.length ? { attachments } : {}),
+  })
+  return info.messageId
 }
