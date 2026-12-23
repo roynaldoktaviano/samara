@@ -57,7 +57,10 @@ export function effectiveModulesFromOverride(role: Role, overrideModules: string
   const withContacts = saved.some(m => CONTACTS_LEGACY_MODULES.includes(m)) ? [...saved, 'contacts'] : saved
   // Flywire Links is part of the Payments workflow (its button lives in Generate Invoice) —
   // whoever can open Payments gets it, so saved overrides from before it existed still show it.
-  const modules = withContacts.includes('payments') ? [...withContacts, 'finance-flywire'] : withContacts
+  const withFlywire = withContacts.includes('payments') ? [...withContacts, 'finance-flywire'] : withContacts
+  // HR Drive is for HR-type roles (HR, FINANCE_DIRECTOR) — its API refuses everyone else — so an
+  // override row saved before the menu existed still shows it to them.
+  const modules = roleMatches(role, ['HR']) ? [...withFlywire, 'hr-drive'] : withFlywire
   const forced = getForcedModules(role)
   const blocked = NEVER_ON[role]
   return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))

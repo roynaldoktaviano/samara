@@ -103,6 +103,7 @@ import AttendanceRecapPage from '@/components/hr/AttendanceRecapPage'
 import NationalHolidaysPage from '@/components/hr/NationalHolidaysPage'
 import EmployeeLoansPage from '@/components/hr/EmployeeLoansPage'
 import BoatDocumentsPage from '@/components/hr/BoatDocumentsPage'
+import HrDrivePage from '@/components/hr/drive/HrDrivePage'
 import SeparationPage from '@/components/hr/SeparationPage'
 import EmailInboxPage from '@/components/email-inbox/EmailInboxPage'
 import UnifiedInbox from '@/components/chat/UnifiedInbox'
@@ -1258,6 +1259,7 @@ export default function Home() {
       case 'hr-attendance': return <AttendanceRecapPage />
       case 'hr-national-holidays': return <NationalHolidaysPage />
       case 'hr-loans': return <EmployeeLoansPage />
+      case 'hr-drive': return <HrDrivePage />
       case 'hr-boat-documents': return <BoatDocumentsPage deepLinkId={deepLink?.view === 'hr-boat-documents' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'hr-separation': return <SeparationPage />
       case 'settings':      return (

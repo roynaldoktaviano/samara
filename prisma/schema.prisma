@@ -6842,3 +6842,33 @@ model FlywireInstallment {
   @@unique([requestId, seq])
   @@index([paymentId])
 }
+
+// HR Drive: a Google-Drive-style file store for HR only (OWNER + HR roles), behind its own
+// password (bcrypt hash in SystemSetting key 'hr-drive-password', set by an owner). One table
+// for folders and files. `parentId` null = the drive root. Bytes live in R2 under
+// `private/hr-drive/<uuid>/<name>` (fileKey) and are only served through
+// /api/hr/drive/items/[id]/file. Trashing sets `trashedAt` on the item only; its contents
+// are hidden with it and come back on restore. See src/lib/hr-drive-server.ts.
+model HrDriveItem {
+  id            String        @id @default(cuid())
+  kind          String // 'FOLDER' | 'FILE'
+  name          String
+  parentId      String?
+  parent        HrDriveItem?  @relation("HrDriveTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children      HrDriveItem[] @relation("HrDriveTree")
+  fileKey       String?
+  mimeType      String?
+  size          Int?
+  color         String?
+  starredBy     String[]      @default([]) // user ids — stars are per person, like Drive
+  trashedAt     DateTime?
+  trashedById   String?
+  createdById   String?
+  createdByName String?
+  updatedByName String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([parentId])
+  @@index([trashedAt])
+}

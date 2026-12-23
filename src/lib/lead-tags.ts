@@ -72,7 +72,10 @@ export async function formKindOf(db: PrismaClient | Prisma.TransactionClient, da
 
 // Checkbox / acceptance fields that mean "send me updates / the newsletter". Ad-consent fields
 // (ad_consent, consent-whatsapp) are something else and never count.
-const MARKETING_CONSENT_KEYS = ['consent-updates', 'consent_updates', 'newsletter', 'newsletter-consent', 'newsletter_consent', 'subscribe', 'subscribe-newsletter', 'marketing-consent', 'marketing_consent', 'email-consent', 'email_consent', 'opt-in', 'optin', 'updates']
+// field_Newsletter: the "Send me occasional voyage updates…" box on the Samara / Mischief / Otium
+// enquiry forms ("1" when ticked) — the same box was named field_Consent until 23 Dec 2026 (Roy:
+// "dia ada di form dari awal"). mc4wp_checkbox: Mailchimp for WP's own box on older Mischief forms.
+const MARKETING_CONSENT_KEYS = ['field_Newsletter', 'field_newsletter', 'field_Consent', 'mc4wp_checkbox', 'consent-updates', 'consent_updates', 'newsletter', 'newsletter-consent', 'newsletter_consent', 'subscribe', 'subscribe-newsletter', 'marketing-consent', 'marketing_consent', 'email-consent', 'email_consent', 'opt-in', 'optin', 'updates']
 const NO_RE = /^(0|no|false|off|n|tidak|unchecked|-)$/i
 
 /** The form's marketing opt-in: { given, text } — text is the box's value / label as sent. */
