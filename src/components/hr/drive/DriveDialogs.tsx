@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, Folder, HardDrive, Loader2, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, Download, Folder, HardDrive, Loader2, RotateCcw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { canPreview, driveFileUrl, fileCategory, formatBytes, type DriveFolderLite, type DriveItem } from '@/lib/hr-drive'
@@ -139,8 +139,6 @@ export function PreviewOverlay({ item, files, onClose, onNavigate }: {
   }, [item, prev, next, onClose, onNavigate])
 
   if (!item) return null
-  const src = driveFileUrl(item.id)
-  const cat = fileCategory(item)
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/90 text-white" role="dialog" aria-modal="true" aria-label={item.name}>
@@ -156,20 +154,10 @@ export function PreviewOverlay({ item, files, onClose, onNavigate }: {
 
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-16 pb-6" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
         {!canPreview(item) ? (
-          <div className="rounded-xl bg-neutral-800 px-10 py-8 text-center">
-            <DriveIcon item={item} className="mx-auto mb-3 h-12 w-12" />
-            <p className="text-sm font-medium">No preview available</p>
-            <p className="mb-4 mt-1 text-xs text-white/60">{formatBytes(item.size)}</p>
-            <Button asChild><a href={driveFileUrl(item.id, { download: true })}><Download className="mr-2 h-4 w-4" />Download</a></Button>
-          </div>
-        ) : cat === 'image' ? (
-          <img key={item.id} src={src} alt={item.name} className="max-h-full max-w-full rounded object-contain shadow-2xl" />
-        ) : cat === 'video' ? (
-          <video key={item.id} src={src} controls autoPlay className="max-h-full max-w-full rounded shadow-2xl" />
-        ) : cat === 'audio' ? (
-          <audio key={item.id} src={src} controls autoPlay className="w-full max-w-lg" />
+          <NoPreview item={item} title="No preview available" />
         ) : (
-          <iframe key={item.id} src={src} title={item.name} className="h-full w-full max-w-5xl rounded bg-white shadow-2xl" />
+          // Keyed per file: a fresh loading state every time the preview moves to another file.
+          <MediaPreview key={item.id} item={item} />
         )}
 
         {prev && (
@@ -180,6 +168,64 @@ export function PreviewOverlay({ item, files, onClose, onNavigate }: {
         )}
       </div>
     </div>
+  )
+}
+
+function NoPreview({ item, title, onRetry }: { item: DriveItem; title: string; onRetry?: () => void }) {
+  return (
+    <div className="rounded-xl bg-neutral-800 px-10 py-8 text-center">
+      <DriveIcon item={item} className="mx-auto mb-3 h-12 w-12" />
+      <p className="text-sm font-medium">{title}</p>
+      <p className="mb-4 mt-1 text-xs text-white/60">{formatBytes(item.size)}</p>
+      <div className="flex justify-center gap-2">
+        {onRetry && <Button variant="secondary" onClick={onRetry}><RotateCcw className="mr-2 h-4 w-4" />Try again</Button>}
+        <Button asChild><a href={driveFileUrl(item.id, { download: true })}><Download className="mr-2 h-4 w-4" />Download</a></Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The file itself, with a spinner until the browser has it and a clear message if it fails —
+ * a big file from R2 can take a few seconds, and a blank dark screen looked broken.
+ */
+function MediaPreview({ item }: { item: DriveItem }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
+  const src = `${driveFileUrl(item.id)}${attempt ? `?r=${attempt}` : ''}`
+  const cat = fileCategory(item)
+  const ready = () => setState('ready')
+  const failed = () => setState('error')
+  const hide = state === 'ready' ? '' : 'invisible absolute'
+
+  if (state === 'error') {
+    return (
+      <span className="flex flex-col items-center gap-3">
+        <AlertCircle className="h-6 w-6 text-white/70" />
+        <NoPreview item={item} title="Couldn't load the preview" onRetry={() => { setAttempt(a => a + 1); setState('loading') }} />
+      </span>
+    )
+  }
+
+  return (
+    <>
+      {state === 'loading' && (
+        <div className="flex flex-col items-center gap-3 text-sm text-white/70">
+          <Loader2 className="h-8 w-8 animate-spin" />
+          Loading {formatBytes(item.size)}…
+        </div>
+      )}
+      {cat === 'image' ? (
+        <img src={src} alt={item.name} onLoad={ready} onError={failed} className={cn('max-h-full max-w-full rounded object-contain shadow-2xl', hide)} />
+      ) : cat === 'video' ? (
+        <video src={src} controls autoPlay onLoadedData={ready} onError={failed} className={cn('max-h-full max-w-full rounded shadow-2xl', hide)} />
+      ) : cat === 'audio' ? (
+        <audio src={src} controls autoPlay onLoadedData={ready} onError={failed} className={cn('w-full max-w-lg', hide)} />
+      ) : (
+        // An iframe has no error event for a failed load; show it as soon as it finishes.
+        <iframe src={src} title={item.name} onLoad={ready} className={cn('h-full w-full max-w-5xl rounded bg-white shadow-2xl', hide)} />
+      )}
+    </>
   )
 }
 
