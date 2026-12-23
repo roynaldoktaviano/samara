@@ -132,7 +132,7 @@ export async function resolveContactPerson(
   const byEmail = emails.map(e => ({ email: { equals: e, mode: 'insensitive' as const } }))
   const leadIds = rows.map(l => l.id)
   const ownerOr = [...(leadIds.length ? [{ leadId: { in: leadIds } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])]
-  const [magnet, subscribed, incomplete] = await Promise.all([
+  const [magnet, subscribed, incomplete, commented] = await Promise.all([
     db.leadMagnetSend.findFirst({
       where: { OR: [...byEmail, ...(rows.length ? [{ leadId: { in: rows.map(l => l.id) } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])] },
       select: { id: true },
@@ -143,12 +143,15 @@ export async function resolveContactPerson(
       ? db.formCapture.findFirst({ where: { outcome: 'rescued', OR: ownerOr }, select: { id: true } })
         .then(f => f ?? db.inquiry.findFirst({ where: { rawPayload: { path: ['erp_via'], equals: 'freshsales' }, OR: ownerOr }, select: { id: true } }))
       : null,
+    // Commenter: a comment on a brand's Facebook / Instagram post / ad tied to one of their leads
+    leadIds.length ? db.socialComment.findFirst({ where: { leadId: { in: leadIds } }, select: { id: true } }) : null,
   ])
   const has = new Set<ContactTag>(rows.map(l => leadContactTag(l)))
   if (customerId) has.add('GUEST')
   if (magnet) has.add('LEAD_MAGNET')
   if (subscribed) has.add('SUBSCRIBER')
   if (incomplete) has.add('INCOMPLETE_LEAD')
+  if (commented) has.add('COMMENTER')
 
   return {
     leads: rows.map(({ deals, subscriberId: _s, leadTag: _t, freshsalesContactId: _c, freshsalesDealId: _d, ...l }) => ({ ...l, hasOpenDeal: deals.length > 0 })),

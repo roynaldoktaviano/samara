@@ -8,7 +8,7 @@ import type { View } from '@/lib/nav-items'
  * "All contacts" is the merged list (AllContacts.tsx); the old screens stay as views of it so no tool
  * is lost. Each tab is still its own app view (src/app/page.tsx), so Back / deep links keep working.
  */
-export const CONTACTS_VIEWS = ['contacts', 'leads', 'customers', 'marketing-subscribers', 'marketing-lead-magnet'] as const satisfies readonly View[]
+export const CONTACTS_VIEWS = ['contacts', 'leads', 'customers', 'marketing-subscribers', 'marketing-lead-magnet', 'marketing-comments'] as const satisfies readonly View[]
 export type ContactsView = (typeof CONTACTS_VIEWS)[number]
 export const isContactsView = (v: View): v is ContactsView => (CONTACTS_VIEWS as readonly View[]).includes(v)
 
@@ -18,6 +18,7 @@ const LABEL: Record<ContactsView, string> = {
   customers: 'Guests',
   'marketing-subscribers': 'Subscribers',
   'marketing-lead-magnet': 'Lead Magnet',
+  'marketing-comments': 'Comments',
 }
 
 export default function ContactsShell({ view, views, onView, children }: {

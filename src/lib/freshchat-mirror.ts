@@ -11,6 +11,14 @@
  *    src/lib/meta-dm.ts adopts it when that person next writes in (no second thread).
  *  - Floresrunaway, Boutique Yachts Indonesia and the website widget have no ERP channel → they
  *    stay in Chat › Freshchat only.
+ *  - COMMENTS (Facebook + Instagram): Freshchat's Facebook and Instagram channels also pull public
+ *    comments on the brands' posts / ads in as conversations. A recent Messenger / Instagram
+ *    conversation with no Meta thread here is one: a real DM has had its Meta thread for minutes
+ *    (Messenger: the poller, src/lib/messenger-sync.ts, reads the Pages every 15s; Instagram: the
+ *    webhook lands 3-7 s BEFORE Freshchat's copy, checked on every IG DM 1-22 Dec 2026). So it goes
+ *    to Marketing › Comments (SocialComment, src/lib/social-comments.ts): no thread, no lead, no
+ *    sales owner (Roy, 23 Dec 2026). Before calling it a comment, a Meta thread holding the same
+ *    text within 3 minutes claims it (covers a Meta thread whose username / name is missing).
  *
  * No duplicates: each copied message carries providerMessageId "freshchat:<id>" (unique), and on
  * IG / Messenger — where an account can be connected to Freshchat and the ERP at the same time —
@@ -28,12 +36,16 @@ import { freshchatAgentResolver } from './lead-chat-owner'
 import { ensureLeadForMetaDm, recordLeadContact } from './lead-contact'
 import { notifyNewLead } from './lead-notify'
 import { pickNextSalesUserId } from './whatsapp-distribution'
+import { recordFreshchatComments, type FreshchatCommentInput } from './social-comments'
 
 type Log = (m: string) => void
 type Att = { kind: string; name: string | null; contentType: string | null; url: string; storedUrl: string | null }
 
 const RECENT_MS = 7 * 86400000
 const DUP_WINDOW_MS = 3 * 60_000
+// A Freshchat Messenger / Instagram conversation younger than this may be a DM Meta hasn't opened
+// a thread for yet — wait before calling it a comment (retried next run).
+const COMMENT_GRACE_MS = 2 * 60_000
 const digits = (p: string | null | undefined) => {
   let d = (p ?? '').replace(/\D/g, '')
   if (d.startsWith('00')) d = d.slice(2)
@@ -159,6 +171,19 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
     c.leadId ??= u.leadId
   }
   const convDone: { id: string; kind: string | null; threadId: string | null }[] = []
+  // A Meta-connected thread (same platform + brand) that already holds this inbound text within
+  // DUP_WINDOW_MS — the same DM, even when that thread has no username / name to match on.
+  const metaThreadWithText = (platform: MetaDmPlatform, brand: WhatsappBrand, r: Row): IgT | undefined => {
+    if (!r.body) return undefined
+    const body = norm(r.body)
+    for (const t of igById.values()) {
+      if (t.platform !== platform || t.brand !== brand || !t.externalUserId) continue
+      if (native.get(t.id)?.some(x => x.direction === 'IN' && x.body === body && Math.abs(x.at - +r.createdAt) <= DUP_WINDOW_MS)) return t
+    }
+    return undefined
+  }
+  // Facebook / Instagram comments Freshchat pulled in → SocialComment (see the header)
+  const comments: FreshchatCommentInput[] = []
   let fakeId = 0
   // Pipeline replay: from the first newly copied recent message on, the whole conversation in
   // order (the customer's side may already be in the ERP from Meta, it still counts as an answer)
@@ -227,7 +252,21 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
         const platform: MetaDmPlatform = conv.channelSource === 'INSTA' ? 'INSTAGRAM' : 'MESSENGER'
         const who = conv.userName?.trim()
         if (!who) { inc(`skipped: ${platform} without username/name`); convDone.push({ id: conv.id, kind: null, threadId: null }); continue }
+        const firstIn = rows.find(r => r.direction === 'IN')
         let thread = (conv.erpThreadKind === 'instagram' && conv.erpThreadId ? igById.get(conv.erpThreadId) : undefined) ?? igByKey.get(igKey(platform, brand, who))
+          ?? (conv.erpThreadKind !== 'comment' && firstIn ? metaThreadWithText(platform, brand, firstIn) : undefined)
+        if (conv.erpThreadKind === 'comment' || (!thread && firstIn && Date.now() - +firstIn.createdAt <= RECENT_MS)) {
+          if (conv.erpThreadKind !== 'comment' && Date.now() - +firstIn!.createdAt < COMMENT_GRACE_MS) { inc(`${platform.toLowerCase()}: waiting for Meta before calling it a comment`); continue }
+          const ins = rows.filter(r => r.direction === 'IN')
+          comments.push(...ins.map(r => ({
+            freshchatConversationId: conv.id, freshchatMessageId: r.key.replace(/^freshchat:/, ''),
+            platform: platform === 'INSTAGRAM' ? 'INSTAGRAM' as const : 'FACEBOOK' as const, brand, authorName: who,
+            message: r.body, mediaUrl: r.mediaUrl, commentedAt: r.createdAt, leadId: conv.lead?.id ?? null,
+          })))
+          inc(`${platform === 'INSTAGRAM' ? 'instagram' : 'facebook'} comments: kept out of Chat (Marketing › Comments)`, ins.length)
+          convDone.push({ id: conv.id, kind: 'comment', threadId: null })
+          continue
+        }
         if (!thread) {
           inc(`${platform.toLowerCase()}: threads created`)
           const data = {
@@ -256,6 +295,7 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
       }
     }
     if (opts.apply) {
+      inc('comments: stored', await recordFreshchatComments(db, comments.splice(0)))
       for (let j = 0; j < waRows.length; j += 1000) await db.whatsappMessage.createMany({ data: waRows.slice(j, j + 1000), skipDuplicates: true })
       for (let j = 0; j < igRows.length; j += 1000) await db.instagramMessage.createMany({ data: igRows.slice(j, j + 1000), skipDuplicates: true })
     }
@@ -323,7 +363,9 @@ export async function mirrorFreshchatToErpChats(db: PrismaClient, opts: { apply:
     const now = new Date()
     for (let j = 0; j < convDone.length; j += 200) {
       await db.$transaction(convDone.slice(j, j + 200).map(c => db.freshchatConversation.update({
-        where: { id: c.id }, data: { mirroredAt: now, ...(c.threadId ? { erpThreadKind: c.kind, erpThreadId: c.threadId } : {}) }, select: { id: true },
+        where: { id: c.id },
+        data: { mirroredAt: now, ...(c.kind === 'comment' ? { erpThreadKind: 'comment', erpThreadId: null } : c.threadId ? { erpThreadKind: c.kind, erpThreadId: c.threadId } : {}) },
+        select: { id: true },
       })))
     }
   }

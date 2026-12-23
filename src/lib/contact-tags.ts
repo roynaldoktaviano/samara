@@ -10,7 +10,9 @@
 //  LEAD_MAGNET — asked for a lead-magnet PDF
 //  GUEST       — has a guest profile (booked / travelled)
 //  SUBSCRIBER  — on the newsletter list (subscribed, not junk)
-export const CONTACT_TAGS = ['LEAD_FORM', 'INCOMPLETE_LEAD', 'LEAD', 'IMPORTED', 'LEAD_MAGNET', 'GUEST', 'SUBSCRIBER'] as const
+//  COMMENTER   — commented on a brand's Facebook / Instagram post / ad (SocialComment, src/lib/social-comments.ts) —
+//                Roy, 23 Dec 2026: Marketing's, no sales owner. Not shown to SALES unless it's their lead.
+export const CONTACT_TAGS = ['LEAD_FORM', 'INCOMPLETE_LEAD', 'LEAD', 'IMPORTED', 'LEAD_MAGNET', 'GUEST', 'SUBSCRIBER', 'COMMENTER'] as const
 export type ContactTag = (typeof CONTACT_TAGS)[number]
 
 export const isContactTag = (v: string): v is ContactTag => (CONTACT_TAGS as readonly string[]).includes(v)
@@ -23,6 +25,7 @@ export const CONTACT_TAG_LABEL: Record<ContactTag, string> = {
   LEAD_MAGNET: 'Lead Magnet',
   GUEST: 'Guest',
   SUBSCRIBER: 'Subscriber',
+  COMMENTER: 'Commenter',
 }
 
 export const CONTACT_TAG_CLASS: Record<ContactTag, string> = {
@@ -33,6 +36,7 @@ export const CONTACT_TAG_CLASS: Record<ContactTag, string> = {
   LEAD_MAGNET: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
   GUEST: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
   SUBSCRIBER: 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300',
+  COMMENTER: 'bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-300',
 }
 
 /** Which of LEAD_FORM / IMPORTED / LEAD a lead is — the TS twin of FORM_LEAD / IMPORTED_LEAD in src/lib/contacts-list.ts. */

@@ -579,6 +579,7 @@ model Lead {
   assignmentLogs         LeadAssignmentLog[]
   freshsalesContacts     FreshsalesContact[]
   freshchatConversations FreshchatConversation[]
+  socialComments         SocialComment[]
   leadMagnetSends        LeadMagnetSend[]
 
   @@index([deletedAt])
@@ -6113,6 +6114,50 @@ model FreshchatConversation {
   @@index([channelSource])
   @@index([messagesSyncedAt])
   @@index([erpThreadId])
+}
+
+// Public comments on the brands' Facebook posts / ads (Roy, 23 Dec 2026): Marketing › Comments and
+// the "Commenter" contact tag. No sales owner and no lead: a comment is not an enquiry. Two sources,
+// one row per comment:
+//  - META: the Page `feed` webhook (src/lib/social-comments.ts), with the post and the comment id
+//    (needed to reply to it);
+//  - FRESHCHAT: Freshchat's Facebook channel also pulls comments in as "conversations" with no post
+//    or comment id (src/lib/freshchat-mirror.ts). When the same comment later arrives from Meta,
+//    that row is upgraded in place.
+// leadId: set only when the commenter is (already) a lead, so Contacts tags that lead instead of
+// listing a second person.
+model SocialComment {
+  id                      String         @id @default(cuid())
+  source                  String         // META | FRESHCHAT
+  platform                String         @default("FACEBOOK") // FACEBOOK | INSTAGRAM
+  brand                   WhatsappBrand?
+  pageId                  String?
+  // Meta ids: "<post>_<comment>" comment id, the post ("<page>_<post>"), the comment it answers
+  commentId               String?        @unique
+  postId                  String?
+  parentId                String?
+  postUrl                 String?
+  postText                String?
+  postImageUrl            String?
+  isAd                    Boolean        @default(false)
+  authorId                String?
+  authorName              String?
+  message                 String?
+  mediaUrl                String?
+  commentedAt             DateTime
+  removedAt               DateTime?
+  freshchatConversationId String?
+  freshchatMessageId      String?        @unique
+  leadId                  String?
+  lead                    Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  @@index([commentedAt])
+  @@index([brand, commentedAt])
+  @@index([postId])
+  @@index([authorName])
+  @@index([leadId])
 }
 
 model FreshchatMessage {

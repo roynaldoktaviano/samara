@@ -6,6 +6,7 @@ import type { TenantSecretKey } from '@/lib/tenant-secrets-definitions'
 import { logWebhookFailure } from '@/lib/webhook-log'
 import { handleMetaMessagingEvents, hasMetaMessagingEvents, type MetaMessagingBody } from '@/lib/meta-dm'
 import { IG_LOGIN_APP_SECRET_KEYS } from '@/lib/instagram-login'
+import { handleMetaFeedChanges, hasFeedComments } from '@/lib/social-comments'
 
 // Facebook Messenger + Instagram Direct webhook (see src/lib/meta-dm.ts).
 //
@@ -15,6 +16,7 @@ import { IG_LOGIN_APP_SECRET_KEYS } from '@/lib/instagram-login'
 //   Fields:        messages, message_echoes, message_reactions, messaging_postbacks,
 //                  message_deliveries + message_reads (Page) / messaging_seen (Instagram)
 //                  messaging_referrals (Page) / messaging_referral (Instagram): open thread reopened via an ad
+//                  feed (Page): comments on the brands' posts / ads → Marketing › Comments (src/lib/social-comments.ts)
 // Each brand's Page must also have the app installed (POST /{page-id}/subscribed_apps).
 //
 // If the Page object already points at /api/webhooks/meta-leads (same Meta App — one URL
@@ -81,10 +83,12 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
-  if (!hasMetaMessagingEvents(body)) return NextResponse.json({ ok: true, ignored: true })
+  const feed = hasFeedComments(body)
+  if (!hasMetaMessagingEvents(body) && !feed) return NextResponse.json({ ok: true, ignored: true })
 
   try {
-    await handleMetaMessagingEvents(db, tenant.id, body)
+    if (feed) await handleMetaFeedChanges(db, tenant.id, body)
+    if (hasMetaMessagingEvents(body)) await handleMetaMessagingEvents(db, tenant.id, body)
   } catch (error) {
     logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: 'exception', detail: String(error), rawPayload: { body: rawBody.slice(0, 5000) } })
     console.error('[meta-messaging webhook]', error)

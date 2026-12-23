@@ -9,8 +9,9 @@ import { emailKeySql, nameKeySql } from './contact-dedupe'
  *  - a Guest (Customer) together with every Lead linked to it (Lead.customerId)
  *  - a Lead that isn't a guest (yet)
  *  - a NewsletterSubscriber with no lead / guest under the same email (not shown to SALES)
+ *  - a Facebook / Instagram commenter (SocialComment with no live lead) — one row per brand + name (not shown to SALES)
  * Duplicate rows of one person (same email / phone — rules in src/lib/contact-dedupe.ts) fold into one.
- * Tags (src/lib/contact-tags.ts): LEAD_FORM, INCOMPLETE_LEAD, LEAD, IMPORTED, LEAD_MAGNET, GUEST, SUBSCRIBER — a row carries all
+ * Tags (src/lib/contact-tags.ts): LEAD_FORM, INCOMPLETE_LEAD, LEAD, IMPORTED, LEAD_MAGNET, GUEST, SUBSCRIBER, COMMENTER — a row carries all
  * that apply. `?tags=` keeps rows having every listed tag. SALES: own leads + guests they may open
  * (customer-access rule) or whose linked lead they own.
  *
@@ -32,10 +33,10 @@ const incompleteIds = (col: 'leadId' | 'customerId') => `(
   UNION SELECT i."${col}" FROM "Inquiry" i WHERE i."rawPayload"->>'erp_via' = 'freshsales' AND i."${col}" IS NOT NULL)`
 
 type Row = {
-  key: string; customerId: string | null; leadId: string | null; subscriberId: string | null
+  key: string; customerId: string | null; leadId: string | null; subscriberId: string | null; commenter: string | null
   name: string; email: string | null; phone: string | null; ownerId: string | null; sortAt: Date
   guestOk: boolean; emails: string[]; leadIds: string[]; customerIds: string[]
-  t_lead_form: boolean; t_incomplete: boolean; t_lead: boolean; t_imported: boolean; t_lead_magnet: boolean; t_guest: boolean; t_subscriber: boolean
+  t_lead_form: boolean; t_incomplete: boolean; t_lead: boolean; t_imported: boolean; t_lead_magnet: boolean; t_guest: boolean; t_subscriber: boolean; t_commenter: boolean
 }
 
 export async function listContacts(db: PrismaClient, opts: {
@@ -75,7 +76,8 @@ export async function listContacts(db: PrismaClient, opts: {
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${OTHER_LEAD}) AS lo,
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${IMPORTED_LEAD}) AS li,
         (c.id IN ${incompleteIds('customerId')}
-          OR EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND l.id IN ${incompleteIds('leadId')})) AS ic
+          OR EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND l.id IN ${incompleteIds('leadId')})) AS ic,
+        EXISTS (SELECT 1 FROM "SocialComment" sc JOIN "Lead" l ON l.id = sc."leadId" WHERE l."customerId" = c.id AND l."deletedAt" IS NULL) AS cm
       FROM "Customer" c
       WHERE c."deletedAt" IS NULL ${guestScope}
     ),
@@ -88,7 +90,8 @@ export async function listContacts(db: PrismaClient, opts: {
     ls AS (
       SELECT l.id, l.name, l.email, l.phone, l."ownerId", l."createdAt", l."phoneE164" AS ph,
         ${emailKeySql('l.email')} AS ek, ${nameKeySql('l.name')} AS nk, ${leadOpen} AS "hasOpen",
-        ${FORM_LEAD} AS lf, ${OTHER_LEAD} AS lo, ${IMPORTED_LEAD} AS li, l.id IN ${incompleteIds('leadId')} AS ic
+        ${FORM_LEAD} AS lf, ${OTHER_LEAD} AS lo, ${IMPORTED_LEAD} AS li, l.id IN ${incompleteIds('leadId')} AS ic,
+        EXISTS (SELECT 1 FROM "SocialComment" sc WHERE sc."leadId" = l.id) AS cm
       FROM "Lead" l
       WHERE l."deletedAt" IS NULL AND l."customerId" IS NULL ${own ? 'AND l."ownerId" = $1' : ''}
     ),
@@ -99,21 +102,31 @@ export async function listContacts(db: PrismaClient, opts: {
     l4 AS (SELECT l3.*, CASE WHEN ek IS NULL AND ph IS NOT NULL
              THEN coalesce(min(k2) FILTER (WHERE ek IS NOT NULL) OVER (PARTITION BY ph), k2) ELSE k2 END AS pk FROM l3),
     base AS (
-      SELECT 'g:' || pk AS pk, id AS "customerId", NULL::text AS "leadId", NULL::text AS "subscriberId",
-        name, email, phone, "ownerId", "sortAt", "createdAt", "guestOk", FALSE AS "hasOpen", emails, lf, lo, li, TRUE AS gu, ic
+      SELECT 'g:' || pk AS pk, id AS "customerId", NULL::text AS "leadId", NULL::text AS "subscriberId", NULL::text AS commenter,
+        name, email, phone, "ownerId", "sortAt", "createdAt", "guestOk", FALSE AS "hasOpen", emails, lf, lo, li, TRUE AS gu, ic, cm
       FROM g4
       UNION ALL
-      SELECT 'l:' || pk, NULL, id, NULL, name, email, phone, "ownerId", "createdAt", "createdAt", TRUE, "hasOpen",
+      SELECT 'l:' || pk, NULL, id, NULL, NULL, name, email, phone, "ownerId", "createdAt", "createdAt", TRUE, "hasOpen",
         CASE WHEN coalesce(trim(email), '') <> '' THEN ARRAY[${emailIs('email')}] ELSE ARRAY[]::text[] END,
-        lf, lo, li, FALSE, ic
+        lf, lo, li, FALSE, ic, cm
       FROM l4
       ${own ? '' : `
       UNION ALL
-      SELECT 's:' || s.id, NULL, NULL, s.id, coalesce(nullif(trim(s.name), ''), s.email), s.email, NULL, NULL, s."subscribedAt", s."subscribedAt", TRUE, FALSE,
-        ARRAY[${emailIs('s.email')}], FALSE, FALSE, FALSE, FALSE, FALSE
+      SELECT 's:' || s.id, NULL, NULL, s.id, NULL, coalesce(nullif(trim(s.name), ''), s.email), s.email, NULL, NULL, s."subscribedAt", s."subscribedAt", TRUE, FALSE,
+        ARRAY[${emailIs('s.email')}], FALSE, FALSE, FALSE, FALSE, FALSE, FALSE
       FROM "NewsletterSubscriber" s
       WHERE NOT EXISTS (SELECT 1 FROM "Lead" l WHERE l."deletedAt" IS NULL AND ${emailIs('l.email')} = ${emailIs('s.email')})
-        AND NOT EXISTS (SELECT 1 FROM "Customer" c WHERE c."deletedAt" IS NULL AND ${emailIs('c.email')} = ${emailIs('s.email')})`}
+        AND NOT EXISTS (SELECT 1 FROM "Customer" c WHERE c."deletedAt" IS NULL AND ${emailIs('c.email')} = ${emailIs('s.email')})
+      UNION ALL
+      -- Facebook / Instagram commenters who aren't leads: one row per brand + name, no owner (Marketing's)
+      SELECT 'k:' || coalesce(sc.brand::text, '') || ':' || lower(sc."authorName"), NULL, NULL, NULL, min(sc."authorName"), min(sc."authorName"),
+        NULL, NULL, NULL, max(sc."commentedAt"), min(sc."commentedAt"), TRUE, FALSE,
+        ARRAY[]::text[], FALSE, FALSE, FALSE, FALSE, FALSE, TRUE
+      FROM "SocialComment" sc
+      -- no live lead: a comment whose lead was deleted (by hand or as a comment-only lead) still shows here
+      WHERE (sc."leadId" IS NULL OR NOT EXISTS (SELECT 1 FROM "Lead" l WHERE l.id = sc."leadId" AND l."deletedAt" IS NULL))
+        AND coalesce(trim(sc."authorName"), '') <> ''
+      GROUP BY sc.brand, lower(sc."authorName")`}
     ),
     -- Small marketing tables, gathered once instead of probed per row
     mk AS (
@@ -139,6 +152,7 @@ export async function listContacts(db: PrismaClient, opts: {
         (array_agg("customerId" ORDER BY ${REP}))[1] AS "customerId",
         (array_agg("leadId" ORDER BY ${REP}))[1] AS "leadId",
         (array_agg("subscriberId" ORDER BY ${REP}))[1] AS "subscriberId",
+        (array_agg(commenter ORDER BY ${REP}))[1] AS commenter,
         (array_agg(name ORDER BY ${REP}))[1] AS name,
         (array_agg(email ORDER BY ${REP}) FILTER (WHERE coalesce(trim(email), '') <> ''))[1] AS email,
         (array_agg(phone ORDER BY ${REP}) FILTER (WHERE coalesce(trim(phone), '') <> ''))[1] AS phone,
@@ -149,20 +163,20 @@ export async function listContacts(db: PrismaClient, opts: {
         coalesce(array_agg("leadId") FILTER (WHERE "leadId" IS NOT NULL), ARRAY[]::text[]) AS "leadIds",
         coalesce(array_agg("customerId") FILTER (WHERE "customerId" IS NOT NULL), ARRAY[]::text[]) AS "customerIds",
         bool_or(lf) AS t_lead_form, bool_or(ic) AS t_incomplete, bool_or(lo) AS t_lead, bool_or(li) AS t_imported, bool_or(gu) AS t_guest,
-        bool_or(lm) AS t_lead_magnet, bool_or(sub) AS t_subscriber
+        bool_or(lm) AS t_lead_magnet, bool_or(sub) AS t_subscriber, bool_or(cm) AS t_commenter
       FROM rowtags
       GROUP BY pk
       -- $1 is referenced here too, so the statement always uses it (Postgres can't type an unused param)
       HAVING $1::text IS NOT NULL AND bool_or(hit)
     )`
-  const tagCol: Record<ContactTag, string> = { LEAD_FORM: 't_lead_form', INCOMPLETE_LEAD: 't_incomplete', LEAD: 't_lead', IMPORTED: 't_imported', LEAD_MAGNET: 't_lead_magnet', GUEST: 't_guest', SUBSCRIBER: 't_subscriber' }
+  const tagCol: Record<ContactTag, string> = { LEAD_FORM: 't_lead_form', INCOMPLETE_LEAD: 't_incomplete', LEAD: 't_lead', IMPORTED: 't_imported', LEAD_MAGNET: 't_lead_magnet', GUEST: 't_guest', SUBSCRIBER: 't_subscriber', COMMENTER: 't_commenter' }
   const tagWhere = tags.length ? `WHERE ${tags.map(t => tagCol[t]).join(' AND ')}` : ''
 
   // One statement: the grouping is the expensive part, so it runs once for both the counts and the page
   const [res] = await db.$queryRawUnsafe<{ counts: Record<string, number>; rows: (Omit<Row, 'sortAt'> & { sortAt: string })[] | null }[]>(`${base},
     page AS (
-      SELECT key, "customerId", "leadId", "subscriberId", name, email, phone, "ownerId", "sortAt", "guestOk", emails, "leadIds", "customerIds",
-        t_lead_form, t_incomplete, t_lead, t_imported, t_lead_magnet, t_guest, t_subscriber
+      SELECT key, "customerId", "leadId", "subscriberId", commenter, name, email, phone, "ownerId", "sortAt", "guestOk", emails, "leadIds", "customerIds",
+        t_lead_form, t_incomplete, t_lead, t_imported, t_lead_magnet, t_guest, t_subscriber, t_commenter
       FROM tagged ${tagWhere}
       ORDER BY "sortAt" DESC, key
       LIMIT ${limit} OFFSET ${(page - 1) * limit}
@@ -214,7 +228,7 @@ export async function listContacts(db: PrismaClient, opts: {
         key: r.key,
         customerId: r.customerId, leadId, subscriberId: r.subscriberId,
         // What the Contact profile opens with: the guest when this user may open it, else their lead
-        open: r.customerId && r.guestOk ? { customerId: r.customerId } : leadId ? { leadId } : r.subscriberId ? { subscriberId: r.subscriberId } : { customerId: r.customerId },
+        open: r.customerId && r.guestOk ? { customerId: r.customerId } : leadId ? { leadId } : r.subscriberId ? { subscriberId: r.subscriberId } : r.commenter ? { commenter: r.commenter } : { customerId: r.customerId },
         name: r.name, email: r.email ?? r.emails[0] ?? null, phone: r.phone,
         tags: tagsOf,
         owner: r.ownerId ? { id: r.ownerId, name: ownerName.get(r.ownerId) ?? null } : null,

@@ -14,6 +14,7 @@ import { WHATSAPP_GRAPH_VERSION, clampTenantBrand, tenantDefaultBrand } from '@/
 import { handleMetaMessagingEvents, hasMetaMessagingEvents, type MetaMessagingBody } from '@/lib/meta-dm'
 import { fillEmptyOnly, findContactByIdentity, normalizeEmail, toE164 } from '@/lib/contact-identity'
 import { finalizeInquiry } from '@/lib/contact-attribution'
+import { handleMetaFeedChanges, hasFeedComments } from '@/lib/social-comments'
 
 // Meta (Facebook/Instagram) Lead Ads instant-form leads → Lead + Inquiry, same
 // owner resolution as the website CF7 webhook (existing Customer → existing Lead → new Lead).
@@ -441,6 +442,12 @@ export async function POST(request: NextRequest) {
       // the DM inbox (see /api/webhooks/meta-messaging).
       if (hasMetaMessagingEvents(data as MetaMessagingBody)) {
         await handleMetaMessagingEvents(db, tenant.id, data as MetaMessagingBody)
+      }
+      // …and so do comments on the brands' posts / ads (`feed`) → Marketing › Comments
+      if (hasFeedComments(data)) {
+        await handleMetaFeedChanges(db, tenant.id, data).catch(error => {
+          logWebhookFailure({ source: SOURCE, tenantSlug: tenant.slug, reason: 'exception', detail: `feed comments: ${String(error)}`, rawPayload: { body: rawBody.slice(0, 5000) } })
+        })
       }
       const token = await getTenantSecret(tenant.id, 'metaLeadsPageToken')
       if (!token) {

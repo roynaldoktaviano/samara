@@ -135,6 +135,13 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
       : sinceInbound === null || sinceInbound > 7 * DAY_MS ? 'closed'
         : sinceInbound > DAY_MS ? 'tagged' : null
   const canReply = replyWindow !== 'closed' && replyWindow !== 'imported'
+  // A recent Messenger / Instagram chat that only came in through Freshchat: Meta would have given
+  // a real DM its id within seconds (Messenger poller, src/lib/messenger-sync.ts; the IG webhook
+  // even lands before Freshchat), so this is a public comment on a post / ad that Freshchat's
+  // Facebook / Instagram channel also pulls in. Meta needs the comment id to answer it, which
+  // neither Freshchat nor our app has. New ones no longer open a chat (src/lib/freshchat-mirror.ts),
+  // this covers threads made before that.
+  const isComment = replyWindow === 'imported' && sinceInbound !== null && sinceInbound <= 7 * DAY_MS
 
   const messages = detail?.messages ?? []
   // Hide an optimistic bubble once a refresh already brought in its saved row (the server
@@ -501,8 +508,11 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
           <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
             <Clock className="h-3.5 w-3.5 shrink-0 mt-px" />
             <span>
-              {replyWindow === 'imported'
-                ? 'This chat was copied in from Freshchat, not received through Meta, so it can\'t be replied to from the ERP.'
+              {isComment
+                ? <>This is a <b className="font-semibold">public comment</b> on {isMessenger ? 'a Facebook post or ad, not a Messenger message' : 'an Instagram post or ad, not a direct message'}. The ERP can&apos;t reply to comments yet. Reply to it in{' '}
+                    <a href="https://business.facebook.com/latest/inbox/all" target="_blank" rel="noopener noreferrer" className="font-semibold underline">Meta Business Suite</a>, under Comments{isMessenger ? '' : ', or in the Instagram app'}.</>
+                : replyWindow === 'imported'
+                ? 'This chat was copied in from Freshchat, not received through Meta, so it can\'t be replied to from the ERP. It can be answered here once the customer messages the Page again.'
                 : <>Reply window closed — the customer last messaged {detail?.lastInboundAt ? <>on <b className="font-semibold">{formatDate(detail.lastInboundAt, 'datetime')}</b></> : 'more than 7 days ago'}. Meta only allows replies up to 7 days after their last message, so wait for them to message again.</>}
             </span>
           </div>
@@ -556,7 +566,7 @@ export default function InstagramThread({ conversationId, onConversationUpdate, 
             aria-label="Message"
             className="flex-1 min-h-10 max-h-36 resize-none rounded-2xl border px-4 py-2.5 text-sm leading-5 focus:outline-none focus:ring-1 disabled:bg-muted/50 disabled:cursor-not-allowed"
             style={{ '--tw-ring-color': accent } as React.CSSProperties}
-            placeholder={canReply ? 'Message… (Ctrl+Enter to send)' : "Can't reply until the customer messages again"}
+            placeholder={canReply ? 'Message… (Ctrl+Enter to send)' : isComment ? 'Reply to this comment in Meta Business Suite' : "Can't reply until the customer messages again"}
             value={draft}
             onChange={e => setDraft(e.target.value)}
             // Enter = new line; Ctrl/Cmd+Enter sends (or the Send button).

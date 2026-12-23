@@ -20,7 +20,8 @@ type ContactRow = {
   customerId: string | null
   leadId: string | null
   subscriberId: string | null
-  open: { customerId?: string | null; leadId?: string; subscriberId?: string }
+  /** commenter: a Facebook / Instagram commenter with no lead / guest — opens Contacts › Comments */
+  open: { customerId?: string | null; leadId?: string; subscriberId?: string; commenter?: string }
   name: string
   email: string | null
   phone: string | null
@@ -46,7 +47,7 @@ const anchorOf = (o: ContactRow['open']) =>
  * leads, guests, lead-magnet downloaders and newsletter subscribers, tagged with all that apply.
  * A row opens the Contact profile (ContactProfile.tsx).
  */
-export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenDeal }: {
+export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmail, onOpenLeadMagnet, onOpenBooking, onOpenDeal, onOpenComments }: {
   onOpenWhatsapp?: (conversationId: string) => void
   onOpenMetaChat?: (conversationId: string) => void
   onOpenEmail?: (conversationId: string) => void
@@ -54,6 +55,8 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
   onOpenBooking?: (bookingId: string) => void
   /** A deal's page on Sales Pipeline (from the contact profile's Deals) */
   onOpenDeal?: (dealId: string) => void
+  /** Contacts › Comments for one commenter (only passed to Admin / Marketing) */
+  onOpenComments?: (authorName: string) => void
 }) {
   const [data, setData] = useState<ContactsResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -126,7 +129,7 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
             <RotateCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
-        <p className="text-muted-foreground max-sm:text-sm">Everyone in one list: leads, guests, lead magnet downloads and subscribers</p>
+        <p className="text-muted-foreground max-sm:text-sm">Everyone in one list: leads, guests, lead magnet downloads, subscribers and Facebook / Instagram commenters</p>
       </div>
 
       <Card>
@@ -216,12 +219,14 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
                   </TableRow>
                 ) : rows.map(r => {
                   const anchor = anchorOf(r.open)
+                  const commenter = !anchor && r.open.commenter && onOpenComments ? r.open.commenter : null
+                  const clickable = !!anchor || !!commenter
                   const stage = r.stage as LeadStage | null
                   return (
                     <TableRow
                       key={r.key}
-                      className={`${anchor ? 'cursor-pointer hover:bg-muted/50' : ''} ${loading ? 'opacity-60' : ''}`}
-                      onClick={() => anchor && openProfile(anchor)}
+                      className={`${clickable ? 'cursor-pointer hover:bg-muted/50' : ''} ${loading ? 'opacity-60' : ''}`}
+                      onClick={() => anchor ? openProfile(anchor) : commenter && onOpenComments?.(commenter)}
                     >
                       <TableCell>
                         <div className="flex items-center gap-3 min-w-0">
@@ -258,7 +263,7 @@ export default function AllContacts({ onOpenWhatsapp, onOpenMetaChat, onOpenEmai
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{r.trips || <span className="text-muted-foreground">—</span>}</TableCell>
                       <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{formatDate(r.sortAt)}</TableCell>
-                      <TableCell>{anchor && <ChevronRight className="h-4 w-4 text-muted-foreground" />}</TableCell>
+                      <TableCell>{clickable && <ChevronRight className="h-4 w-4 text-muted-foreground" />}</TableCell>
                     </TableRow>
                   )
                 })}
