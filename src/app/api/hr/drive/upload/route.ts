@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import { isR2Configured, presignUpload } from '@/lib/r2'
 import { safeFileName } from '@/lib/private-files'
 import { HR_DRIVE_MAX_FILE_SIZE } from '@/lib/hr-drive'
-import { R2_PREFIX, requireHrDrive } from '@/lib/hr-drive-server'
+import { R2_PREFIX, requireDrive } from '@/lib/hr-drive-server'
 
 /**
  * POST { name, size, contentType } — a presigned R2 PUT for one file, so large files go straight
@@ -11,7 +11,7 @@ import { R2_PREFIX, requireHrDrive } from '@/lib/hr-drive-server'
  * with POST /api/hr/drive/files { key, … }.
  */
 export async function POST(req: NextRequest) {
-  const gate = await requireHrDrive()
+  const gate = await requireDrive()
   if ('error' in gate) return gate.error
   if (!isR2Configured()) return NextResponse.json({ error: 'File hosting is not configured (R2 env vars missing)' }, { status: 500 })
 

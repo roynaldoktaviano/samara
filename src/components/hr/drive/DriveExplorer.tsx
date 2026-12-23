@@ -3,8 +3,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clock, Download, Eye, FileUp, FolderInput, FolderPlus, FolderUp,
-  HardDrive, KeyRound, LayoutGrid, List, Loader2, Lock, MoreVertical, Palette, Pencil, Plus, RotateCcw, Search, Star,
-  StarOff, Trash2, Upload, X,
+  HardDrive, KeyRound, LayoutGrid, Link2, List, Loader2, Lock, MoreVertical, Palette, Pencil, Plus, RotateCcw, Search,
+  Star, StarOff, Trash2, Upload, UserPlus, Users, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -18,15 +18,16 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useConfirm, usePrompt } from '@/components/ui/confirm-dialog'
 import {
-  FOLDER_COLORS, HR_DRIVE_TRASH_DAYS, driveFileUrl, fileCategory, formatBytes,
+  FOLDER_COLORS, HR_DRIVE_TRASH_DAYS, canEdit, driveFileUrl, fileCategory, formatBytes,
   type DriveItem, type DriveListResponse,
 } from '@/lib/hr-drive'
 import { cn } from '@/lib/utils'
 import { DriveIcon, DriveLockedError, driveDate, driveFetch, errorText } from './drive-ui'
 import { ChangePasswordDialog, MoveDialog, PreviewOverlay } from './DriveDialogs'
+import DriveShareDialog, { copyDriveLink } from './DriveShareDialog'
 import { filesFromDrop, useDriveUploads, type UploadInput } from './useDriveUploads'
 
-type NavView = 'drive' | 'recent' | 'starred' | 'trash'
+type NavView = 'drive' | 'shared' | 'recent' | 'starred' | 'trash'
 type SortKey = 'name' | 'updatedAt' | 'size' | 'trashedAt'
 type Sort = { key: SortKey; dir: 'asc' | 'desc' }
 
@@ -35,6 +36,7 @@ const LAYOUT_KEY = 'hr-drive-layout'
 
 const NAV: { id: NavView; label: string; icon: typeof HardDrive }[] = [
   { id: 'drive', label: 'My Drive', icon: HardDrive },
+  { id: 'shared', label: 'Shared with me', icon: Users },
   { id: 'recent', label: 'Recent', icon: Clock },
   { id: 'starred', label: 'Starred', icon: Star },
   { id: 'trash', label: 'Trash', icon: Trash2 },
@@ -42,6 +44,7 @@ const NAV: { id: NavView; label: string; icon: typeof HardDrive }[] = [
 
 const DEFAULT_SORT: Record<NavView | 'search', Sort> = {
   drive: { key: 'name', dir: 'asc' },
+  shared: { key: 'updatedAt', dir: 'desc' },
   recent: { key: 'updatedAt', dir: 'desc' },
   starred: { key: 'name', dir: 'asc' },
   search: { key: 'name', dir: 'asc' },
@@ -58,7 +61,16 @@ interface MenuAction {
   colors?: (value: string | null) => void
 }
 
-export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: boolean; onLocked: () => void; onLock: () => void }) {
+// Each account's own drive plus what others shared with it. Folders and files carry `access`
+// (OWNER / EDITOR / VIEWER) and the menus offer only what that allows; the API enforces it.
+// nav.view 'shared' with a folderId = browsing inside someone else's shared folder.
+export default function DriveExplorer({ onLocked, onLock, openItemId, onOpenItemHandled }: {
+  onLocked: () => void
+  onLock: () => void
+  /** An item to open once (from a share notice / copied link): its folder, or a file's preview. */
+  openItemId?: string | null
+  onOpenItemHandled?: () => void
+}) {
   const confirm = useConfirm()
   const prompt = usePrompt()
 
@@ -84,6 +96,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
   const [moveItems, setMoveItems] = useState<DriveItem[] | null>(null)
   const [preview, setPreview] = useState<DriveItem | null>(null)
   const [changePw, setChangePw] = useState(false)
+  const [shareItem, setShareItem] = useState<DriveItem | null>(null)
   const [osDrag, setOsDrag] = useState(false)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const osDragDepth = useRef(0)
@@ -103,7 +116,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
 
   const params = new URLSearchParams(
     searching ? { view: 'search', q: debounced.trim() }
-      : nav.view === 'drive' ? { view: 'drive', ...(nav.folderId ? { folderId: nav.folderId } : {}) }
+      : nav.folderId ? { view: 'drive', folderId: nav.folderId }
         : { view: nav.view },
   ).toString()
   const requestKey = `${params}#${reloadKey}`
@@ -115,7 +128,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       .then(async res => {
         if (res.status === 404 && nav.folderId) {
           toast.error(await errorText(res))
-          setNav({ view: 'drive', folderId: null })
+          setNav(n => ({ view: n.view, folderId: null }))
           return
         }
         if (!res.ok) throw new Error(await errorText(res, 'Could not load the drive'))
@@ -152,8 +165,15 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
   const ordered = layout === 'grid' ? [...folders, ...files] : items
   const selectedItems = ordered.filter(i => selected.has(i.id))
   const inTrash = viewKey === 'trash'
-  const uploadTarget = nav.view === 'drive' && !searching ? nav.folderId : null
-  const currentFolderName = data?.path.at(-1)?.name ?? 'My Drive'
+  // Inside a folder (mine or shared with me): uploads go there. Recent / Starred / Search upload to
+  // My Drive. Shared with me (top level), Trash, and folders I can only view take no uploads.
+  const inFolderView = !searching && (nav.view === 'drive' || (nav.view === 'shared' && !!nav.folderId))
+  const uploadTarget = inFolderView ? nav.folderId : null
+  const canUpload = inTrash || (nav.view === 'shared' && !searching && !nav.folderId) ? false
+    : inFolderView ? canEdit(loading && nav.folderId ? null : data?.folderAccess ?? (nav.folderId ? null : 'OWNER'))
+      : true
+  const rootName = nav.view === 'shared' ? 'Shared with me' : 'My Drive'
+  const currentFolderName = data?.path.at(-1)?.name ?? rootName
 
   // ── Mutations ─────────────────────────────────────────────────────────────────────
 
@@ -178,9 +198,10 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       if (item.kind === 'FOLDER') {
         if (inTrash) { toast('Restore this folder to open it'); return }
         setQuery(''); setDebounced('')
-        setNav({ view: 'drive', folderId: item.id })
+        setNav({ view: item.access === 'OWNER' ? 'drive' : 'shared', folderId: item.id })
       } else setPreview(item)
     },
+    share: (item: DriveItem) => setShareItem(item),
     newFolder: () => run(async () => {
       const name = await prompt({ title: 'New folder', label: 'Folder name', defaultValue: 'Untitled folder', confirmLabel: 'Create' })
       if (!name?.trim()) return
@@ -253,8 +274,34 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
     }),
   }), [confirm, inTrash, onLocked, patch, prompt, reload, run, uploadTarget])
 
+  // Open an item from a share notice / copied link once the drive is unlocked.
+  const openHandled = useRef(onOpenItemHandled)
+  useEffect(() => { openHandled.current = onOpenItemHandled })
+  useEffect(() => {
+    if (!openItemId) return
+    let cancelled = false
+    driveFetch(`/api/hr/drive/items/${encodeURIComponent(openItemId)}`, undefined, onLocked)
+      .then(async res => {
+        if (!res.ok) { toast.error(await errorText(res, 'You don\'t have access to this item')); return }
+        const item: DriveItem & { hidden?: boolean } = await res.json()
+        if (cancelled) return
+        setQuery(''); setDebounced('')
+        const view: NavView = item.hidden ? 'trash' : item.access === 'OWNER' ? 'drive' : 'shared'
+        if (item.kind === 'FOLDER' && !item.hidden) setNav({ view, folderId: item.id })
+        else {
+          // A file: open the folder it is in when I can open that folder too, then preview it.
+          const parentOpen = !item.hidden && item.parentId && (item.access === 'OWNER' || item.locationName)
+          setNav({ view, folderId: parentOpen ? item.parentId : null })
+          if (item.kind === 'FILE') setPreview(item)
+        }
+      })
+      .catch(e => { if (!(e instanceof DriveLockedError)) toast.error((e as Error).message) })
+      .finally(() => { if (!cancelled) openHandled.current?.() })
+    return () => { cancelled = true }
+  }, [openItemId, onLocked])
+
   const moveTo = useCallback(async (targets: DriveItem[], parentId: string | null) => {
-    const movable = targets.filter(t => t.id !== parentId && (t.parentId ?? null) !== parentId)
+    const movable = targets.filter(t => t.access === 'OWNER' && t.id !== parentId && (t.parentId ?? null) !== parentId)
     if (!movable.length) return
     if (await patch(movable, { parentId })) toast(`Moved ${label(movable)}`)
   }, [patch])
@@ -287,7 +334,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       if (preview || moveItems || el.closest('input, textarea, [role="dialog"], [role="menu"]')) return
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItems.length && !inTrash) { e.preventDefault(); actions.trash(selectedItems) }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItems.length && !inTrash && selectedItems.every(i => canEdit(i.access))) { e.preventDefault(); actions.trash(selectedItems) }
       else if (e.key === 'Enter' && selectedItems.length === 1) actions.open(selectedItems[0])
       else if (e.key === 'Escape') setSelected(new Set())
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelected(new Set(ordered.map(i => i.id))) }
@@ -308,16 +355,25 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       ]
     }
     const allFolders = t.every(x => x.kind === 'FOLDER')
+    const owns = t.every(x => x.access === 'OWNER')
+    const edits = t.every(x => canEdit(x.access))
     const list: MenuAction[] = []
     if (single) list.push({ key: 'open', label: item.kind === 'FOLDER' ? 'Open' : 'Preview', icon: item.kind === 'FOLDER' ? FolderInput : Eye, onSelect: () => actions.open(item) })
     if (t.some(x => x.kind === 'FILE')) list.push({ key: 'download', label: 'Download', icon: Download, onSelect: () => actions.download(t) })
-    if (single) list.push({ key: 'rename', label: 'Rename', icon: Pencil, onSelect: () => actions.rename(item), separatorBefore: true })
-    list.push({ key: 'move', label: 'Move', icon: FolderInput, onSelect: () => actions.move(t), separatorBefore: !single })
-    list.push(t.every(x => x.starred)
+    if (single) {
+      list.push({ key: 'share', label: owns ? 'Share' : 'Who has access', icon: owns ? UserPlus : Users, onSelect: () => actions.share(item), separatorBefore: true })
+      list.push({ key: 'link', label: 'Copy link', icon: Link2, onSelect: () => copyDriveLink(item) })
+    }
+    const group: MenuAction[] = []
+    if (single && edits) group.push({ key: 'rename', label: 'Rename', icon: Pencil, onSelect: () => actions.rename(item) })
+    if (owns) group.push({ key: 'move', label: 'Move', icon: FolderInput, onSelect: () => actions.move(t) })
+    group.push(t.every(x => x.starred)
       ? { key: 'star', label: 'Remove from Starred', icon: StarOff, onSelect: () => actions.star(t) }
       : { key: 'star', label: 'Add to Starred', icon: Star, onSelect: () => actions.star(t) })
-    if (allFolders) list.push({ key: 'color', label: 'Folder colour', icon: Palette, colors: c => actions.color(t, c) })
-    list.push({ key: 'trash', label: 'Move to trash', icon: Trash2, onSelect: () => actions.trash(t), separatorBefore: true })
+    if (allFolders && edits) group.push({ key: 'color', label: 'Folder colour', icon: Palette, colors: c => actions.color(t, c) })
+    group[0].separatorBefore = list.length > 0
+    list.push(...group)
+    if (edits) list.push({ key: 'trash', label: 'Move to trash', icon: Trash2, onSelect: () => actions.trash(t), separatorBefore: true })
     return list
   }
 
@@ -374,6 +430,10 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
   const isOsDrag = (e: React.DragEvent) => e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes(DRAG_MIME)
   const isItemDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(DRAG_MIME)
 
+  // Only the owner moves things, and only inside their own drive.
+  const canDrag = (item: DriveItem) => !inTrash && item.access === 'OWNER'
+  const canDropOn = (item: DriveItem) => !inTrash && item.kind === 'FOLDER' && item.access === 'OWNER' && !selected.has(item.id)
+
   function onItemDragStart(item: DriveItem, e: React.DragEvent) {
     const t = targetsFor(item)
     if (!selected.has(item.id)) setSelected(new Set([item.id]))
@@ -415,6 +475,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       osDragDepth.current = 0
       setOsDrag(false)
       if (inTrash) { toast('You can\'t upload into Trash'); return }
+      if (!canUpload) { toast(nav.view === 'shared' && nav.folderId ? 'You can only view this folder' : 'Open a folder to upload into it'); return }
       const inputs = await filesFromDrop(e.dataTransfer)
       void upload(inputs, uploadTarget)
     },
@@ -424,7 +485,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
     const list = Array.from(e.target.files ?? [])
     e.target.value = ''
     const inputs: UploadInput[] = list.map(file => ({ file, relPath: folder ? file.webkitRelativePath || undefined : undefined }))
-    void upload(inputs, uploadTarget)
+    if (canUpload) void upload(inputs, uploadTarget)
   }
 
   // ── Render ────────────────────────────────────────────────────────────────────────
@@ -450,8 +511,8 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       {/* ── Left rail ── */}
       <aside className="hidden w-56 shrink-0 flex-col md:flex">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button className="mb-4 flex h-14 w-fit items-center gap-3 rounded-2xl border bg-card pl-4 pr-6 text-sm font-medium shadow-sm transition-shadow hover:bg-muted/60 hover:shadow-md">
+          <DropdownMenuTrigger asChild disabled={!canUpload}>
+            <button className="mb-4 flex h-14 w-fit items-center gap-3 rounded-2xl border bg-card pl-4 pr-6 text-sm font-medium shadow-sm transition-shadow hover:bg-muted/60 hover:shadow-md disabled:pointer-events-none disabled:opacity-50">
               <Plus className="h-6 w-6 text-primary" strokeWidth={2.25} />
               New
             </button>
@@ -488,11 +549,9 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
         </div>
 
         <div className="mt-auto space-y-0.5 pt-4">
-          {isOwner && (
-            <button onClick={() => setChangePw(true)} className="flex h-9 w-full items-center gap-4 rounded-full px-4 text-sm text-foreground/80 hover:bg-muted">
-              <KeyRound className="h-[18px] w-[18px]" />Drive password
-            </button>
-          )}
+          <button onClick={() => setChangePw(true)} className="flex h-9 w-full items-center gap-4 rounded-full px-4 text-sm text-foreground/80 hover:bg-muted">
+            <KeyRound className="h-[18px] w-[18px]" />Drive password
+          </button>
           <button onClick={onLock} className="flex h-9 w-full items-center gap-4 rounded-full px-4 text-sm text-foreground/80 hover:bg-muted">
             <Lock className="h-[18px] w-[18px]" />Lock drive
           </button>
@@ -509,7 +568,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setDebounced('') } }}
-              placeholder="Search in HR Drive"
+              placeholder="Search in Drive"
               className="h-11 w-full rounded-full bg-muted/70 pl-11 pr-10 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:bg-background focus:shadow-md focus:ring-1 focus:ring-border"
             />
             {query && (
@@ -536,7 +595,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
         {/* Mobile nav */}
         <div className="flex items-center gap-1 overflow-x-auto px-3 pb-1 md:hidden">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="sm" className="rounded-full"><Plus className="mr-1 h-4 w-4" />New</Button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><Button size="sm" className="rounded-full" disabled={!canUpload}><Plus className="mr-1 h-4 w-4" />New</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">{newMenuItems('dropdown')}</DropdownMenuContent>
           </DropdownMenu>
           {NAV.map(n => (
@@ -549,14 +608,16 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
 
         {/* Title / breadcrumb */}
         <div className="flex min-h-14 items-center gap-1 px-3">
-          {viewKey === 'drive' ? (
+          {inFolderView ? (
             <div className="flex min-w-0 items-center">
-              {[{ id: null as string | null, name: 'My Drive' }, ...(data?.path ?? [])].map((c, i, arr) => {
+              {[{ id: null as string | null, name: rootName }, ...(data?.path ?? [])].map((c, i, arr) => {
                 const last = i === arr.length - 1
                 return (
                   <Fragment key={c.id ?? 'root'}>
                     {i > 0 && <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />}
-                    {last ? (
+                    {last && !canUpload ? (
+                      <span className="min-w-0 truncate px-3 py-1.5 text-xl">{c.name}</span>
+                    ) : last ? (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button className="flex min-w-0 items-center gap-1 rounded-full px-3 py-1.5 text-xl hover:bg-muted">
@@ -567,8 +628,8 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                       </DropdownMenu>
                     ) : (
                       <button
-                        onClick={() => setNav({ view: 'drive', folderId: c.id })}
-                        {...dropProps(c.id)}
+                        onClick={() => setNav({ view: nav.view, folderId: c.id })}
+                        {...dropProps(c.id, nav.view === 'drive')}
                         className={cn('max-w-48 truncate rounded-full px-3 py-1.5 text-xl text-muted-foreground hover:bg-muted', dropTarget === (c.id ?? '__root__') && 'ring-2 ring-primary')}
                       >
                         {c.name}
@@ -598,8 +659,10 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
               ) : (
                 <>
                   {selectedItems.some(i => i.kind === 'FILE') && <BarButton icon={Download} label="Download" onClick={() => actions.download(selectedItems)} />}
-                  <BarButton icon={FolderInput} label="Move" onClick={() => actions.move(selectedItems)} />
-                  <BarButton icon={Trash2} label="Move to trash" onClick={() => actions.trash(selectedItems)} />
+                  {selectedItems.length === 1 && selectedItems[0].access === 'OWNER' && <BarButton icon={UserPlus} label="Share" onClick={() => actions.share(selectedItems[0])} />}
+                  {selectedItems.length === 1 && <BarButton icon={Link2} label="Copy link" onClick={() => copyDriveLink(selectedItems[0])} />}
+                  {selectedItems.every(i => i.access === 'OWNER') && <BarButton icon={FolderInput} label="Move" onClick={() => actions.move(selectedItems)} />}
+                  {selectedItems.every(i => canEdit(i.access)) && <BarButton icon={Trash2} label="Move to trash" onClick={() => actions.trash(selectedItems)} />}
                   <BarButton icon={selectedItems.every(i => i.starred) ? StarOff : Star} label="Star" onClick={() => actions.star(selectedItems)} />
                 </>
               )}
@@ -614,14 +677,14 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
 
         {/* Content */}
         <ContextMenu>
-          <ContextMenuTrigger asChild disabled={inTrash || searching || nav.view !== 'drive'}>
+          <ContextMenuTrigger asChild disabled={!inFolderView || !canUpload}>
             <div
               className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6"
               onClick={e => { if (e.target === e.currentTarget) setSelected(new Set()) }}
               {...contentDropProps}
             >
               {data && items.length === 0 && !loading ? (
-                <EmptyState view={viewKey} onUpload={() => fileInput.current?.click()} />
+                <EmptyState view={inFolderView ? 'drive' : viewKey} canUpload={canUpload} onUpload={() => fileInput.current?.click()} />
               ) : layout === 'grid' ? (
                 <div onClick={e => { if (e.target === e.currentTarget) setSelected(new Set()) }}>
                   {folders.length > 0 && (
@@ -631,9 +694,9 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                         {folders.map(f => (
                           <ItemShell key={f.id} item={f} menu={menuFor(f)} renderMenu={renderMenu}>
                             <div
-                              draggable={!inTrash}
+                              draggable={canDrag(f)}
                               onDragStart={e => onItemDragStart(f, e)}
-                              {...dropProps(f.id, !inTrash && !selected.has(f.id))}
+                              {...dropProps(f.id, canDropOn(f))}
                               onClick={e => select(f, e)}
                               onDoubleClick={() => actions.open(f)}
                               className={cn(
@@ -644,6 +707,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                             >
                               <DriveIcon item={f} />
                               <span className="flex-1 truncate font-medium">{f.name}</span>
+                              <SharedMark item={f} />
                               {f.starred && <Star className="h-3.5 w-3.5 shrink-0 fill-current text-muted-foreground" />}
                               <KebabMenu item={f} menu={menuFor(f)} renderMenu={renderMenu} onOpen={() => { if (!selected.has(f.id)) setSelected(new Set([f.id])) }} />
                             </div>
@@ -659,7 +723,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                         {files.map(f => (
                           <ItemShell key={f.id} item={f} menu={menuFor(f)} renderMenu={renderMenu}>
                             <div
-                              draggable={!inTrash}
+                              draggable={canDrag(f)}
                               onDragStart={e => onItemDragStart(f, e)}
                               onClick={e => select(f, e)}
                               onDoubleClick={() => actions.open(f)}
@@ -671,11 +735,12 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                               <div className="flex h-11 items-center gap-2.5 pl-1.5">
                                 <DriveIcon item={f} className="h-4 w-4" />
                                 <span className="flex-1 truncate text-sm font-medium">{f.name}</span>
+                                <SharedMark item={f} />
                                 <KebabMenu item={f} menu={menuFor(f)} renderMenu={renderMenu} onOpen={() => { if (!selected.has(f.id)) setSelected(new Set([f.id])) }} />
                               </div>
                               <Thumb item={f} />
                               <p className="mt-2 truncate px-1 text-xs text-muted-foreground">
-                                {inTrash ? `Trashed ${driveDate(f.trashedAt)}` : `${f.updatedByName ?? f.createdByName ?? '—'} · ${driveDate(f.updatedAt)}`}
+                                {inTrash ? `Trashed ${driveDate(f.trashedAt)}` : `${f.ownerName ?? f.updatedByName ?? f.createdByName ?? '—'} · ${driveDate(f.updatedAt)}`}
                                 {f.starred && ' · ★'}
                               </p>
                             </div>
@@ -689,14 +754,15 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                 <ListView
                   items={items}
                   viewKey={viewKey}
+                  showLocation={!inFolderView}
                   sort={sort}
                   onSort={key => setSortPick({ view: viewKey, sort: sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' } })}
                   renderRow={(item, cells) => (
                     <ItemShell key={item.id} item={item} menu={menuFor(item)} renderMenu={renderMenu}>
                       <div
-                        draggable={!inTrash}
+                        draggable={canDrag(item)}
                         onDragStart={e => onItemDragStart(item, e)}
-                        {...dropProps(item.id, item.kind === 'FOLDER' && !inTrash && !selected.has(item.id))}
+                        {...dropProps(item.id, canDropOn(item))}
                         onClick={e => select(item, e)}
                         onDoubleClick={() => actions.open(item)}
                         className={cn(
@@ -718,7 +784,9 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-end justify-center rounded-b-2xl border-2 border-primary bg-primary/10 pb-10">
                   <div className="flex items-center gap-3 rounded-full bg-primary px-5 py-3 text-sm text-primary-foreground shadow-lg">
                     <Upload className="h-4 w-4" />
-                    {inTrash ? 'You can\'t upload into Trash' : <>Drop files to upload them to <b>{uploadTarget ? currentFolderName : 'My Drive'}</b></>}
+                    {inTrash ? 'You can\'t upload into Trash'
+                      : !canUpload ? (nav.view === 'shared' && nav.folderId ? 'You can only view this folder' : 'Open a folder to upload into it')
+                        : <>Drop files to upload them to <b>{uploadTarget ? currentFolderName : 'My Drive'}</b></>}
                   </div>
                 </div>
               )}
@@ -736,6 +804,7 @@ export default function DriveExplorer({ isOwner, onLocked, onLock }: { isOwner: 
       />
       <PreviewOverlay item={preview} files={files} onClose={() => setPreview(null)} onNavigate={setPreview} />
       <ChangePasswordDialog open={changePw} onClose={() => setChangePw(false)} />
+      <DriveShareDialog item={shareItem} onClose={() => setShareItem(null)} onChanged={reload} onLocked={onLocked} />
       {panel}
     </div>
   )
@@ -788,6 +857,16 @@ function Thumb({ item }: { item: DriveItem }) {
   )
 }
 
+/** People icon on an item I own that is shared with someone. */
+function SharedMark({ item }: { item: DriveItem }) {
+  if (!item.shareCount) return null
+  return (
+    <span title={`Shared with ${item.shareCount} ${item.shareCount === 1 ? 'person' : 'people'}`} className="shrink-0 text-muted-foreground">
+      <Users className="h-3.5 w-3.5" />
+    </span>
+  )
+}
+
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return <p className="mb-3 mt-4 text-sm font-medium first:mt-1">{children}</p>
 }
@@ -800,14 +879,14 @@ function BarButton({ icon: Icon, label, onClick }: { icon: typeof HardDrive; lab
   )
 }
 
-function ListView({ items, viewKey, sort, onSort, renderRow }: {
+function ListView({ items, viewKey, showLocation, sort, onSort, renderRow }: {
   items: DriveItem[]
   viewKey: NavView | 'search'
+  showLocation: boolean
   sort: Sort
   onSort: (key: SortKey) => void
   renderRow: (item: DriveItem, cells: { template: string; nodes: React.ReactNode }) => React.ReactNode
 }) {
-  const showLocation = viewKey !== 'drive'
   const dateKey: SortKey = viewKey === 'trash' ? 'trashedAt' : 'updatedAt'
   const template = showLocation
     ? 'grid-cols-[minmax(0,1fr)_32px] md:grid-cols-[minmax(0,1fr)_150px_150px_120px_90px_32px]'
@@ -841,13 +920,14 @@ function ListView({ items, viewKey, sort, onSort, renderRow }: {
             <div className="flex min-w-0 items-center gap-3">
               <DriveIcon item={item} />
               <span className="truncate font-medium">{item.name}</span>
+              <SharedMark item={item} />
               {item.starred && <Star className="h-3.5 w-3.5 shrink-0 fill-current text-muted-foreground" />}
             </div>
-            <span className="hidden truncate text-muted-foreground md:block">{item.createdByName ?? '—'}</span>
+            <span className="hidden truncate text-muted-foreground md:block">{item.access === 'OWNER' ? 'me' : item.ownerName ?? '—'}</span>
             {showLocation && (
               <span className="hidden items-center gap-1.5 truncate text-muted-foreground md:flex">
                 {item.parentId ? <DriveIcon item={{ kind: 'FOLDER', name: '', mimeType: null, color: null }} className="h-4 w-4" /> : <HardDrive className="h-4 w-4 shrink-0" />}
-                <span className="truncate">{item.locationName ?? 'My Drive'}</span>
+                <span className="truncate">{item.locationName ?? (item.access === 'OWNER' ? 'My Drive' : 'Shared with me')}</span>
               </span>
             )}
             <span className="hidden truncate text-muted-foreground md:block">
@@ -862,9 +942,12 @@ function ListView({ items, viewKey, sort, onSort, renderRow }: {
   )
 }
 
-function EmptyState({ view, onUpload }: { view: NavView | 'search'; onUpload: () => void }) {
+function EmptyState({ view, canUpload, onUpload }: { view: NavView | 'search'; canUpload: boolean; onUpload: () => void }) {
   const copy = {
-    drive: { icon: FolderUp, title: 'Drop files here', text: 'or use the "New" button.' },
+    drive: canUpload
+      ? { icon: FolderUp, title: 'Drop files here', text: 'or use the "New" button.' }
+      : { icon: FolderUp, title: 'This folder is empty', text: 'You can view this folder, not add to it.' },
+    shared: { icon: Users, title: 'Nothing shared with you yet', text: 'Files and folders other people share with you show up here.' },
     recent: { icon: Clock, title: 'No recent files', text: 'Files you upload or change show up here.' },
     starred: { icon: Star, title: 'No starred files', text: 'Add stars to things you want to find easily later.' },
     trash: { icon: Trash2, title: 'Trash is empty', text: `Items moved to the trash are deleted forever after ${HR_DRIVE_TRASH_DAYS} days.` },
@@ -877,7 +960,7 @@ function EmptyState({ view, onUpload }: { view: NavView | 'search'; onUpload: ()
       </div>
       <p className="text-lg font-medium">{copy.title}</p>
       <p className="mt-1 text-sm text-muted-foreground">{copy.text}</p>
-      {view === 'drive' && <Button variant="outline" className="mt-5 rounded-full" onClick={onUpload}><Upload className="mr-2 h-4 w-4" />Upload files</Button>}
+      {view === 'drive' && canUpload && <Button variant="outline" className="mt-5 rounded-full" onClick={onUpload}><Upload className="mr-2 h-4 w-4" />Upload files</Button>}
     </div>
   )
 }

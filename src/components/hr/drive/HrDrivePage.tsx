@@ -8,11 +8,13 @@ import DriveLockScreen, { type DriveStatus } from './DriveLockScreen'
 
 const UNLOCK_URL = '/api/hr/drive/unlock'
 
-// HR Drive: a Google-Drive-style file store for HR and owners, behind its own drive password.
-// Like Payroll, it asks for the password every time the menu is opened: opening clears any
-// earlier unlock first, and leaving the page locks it again. The real gate is server-side
-// (src/lib/hr-drive-server.ts): without the unlock cookie every drive API answers 423.
-export default function HrDrivePage() {
+// Drive: a Google-Drive-style file store. Every account has its own drive behind its own drive
+// password, and can share items with other ERP users (Viewer / Editor). Like Payroll, it asks
+// for the password every time the menu is opened: opening clears any earlier unlock first, and
+// leaving the page locks it again. The real gate is server-side (src/lib/hr-drive-server.ts):
+// without the unlock cookie every drive API answers 423.
+// deepLinkId: an item to open after unlocking (share notice / copied link, `?open=drive:<id>`).
+export default function HrDrivePage({ deepLinkId, onDeepLinkHandled }: { deepLinkId?: string | null; onDeepLinkHandled?: () => void } = {}) {
   const [status, setStatus] = useState<DriveStatus | null>(null)
   const [denied, setDenied] = useState(false)
 
@@ -29,7 +31,7 @@ export default function HrDrivePage() {
 
   const onLocked = useCallback(() => {
     setStatus(s => (s?.unlocked ? { ...s, unlocked: false } : s))
-    toast('HR Drive was locked. Enter the password again.')
+    toast('Drive was locked. Enter your drive password again.')
   }, [])
 
   const lock = useCallback(async () => {
@@ -43,14 +45,14 @@ export default function HrDrivePage() {
       {denied ? (
         <div className="flex h-full flex-col items-center justify-center text-center">
           <ShieldAlert className="mb-3 h-10 w-10 text-muted-foreground/50" />
-          <p className="font-medium">HR Drive is for HR and owners only</p>
+          <p className="font-medium">Drive is not available for this account</p>
         </div>
       ) : !status ? (
         <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       ) : !status.unlocked ? (
         <DriveLockScreen status={status} onUnlocked={() => setStatus(s => s && { ...s, passwordSet: true, unlocked: true })} />
       ) : (
-        <DriveExplorer isOwner={status.isOwner} onLocked={onLocked} onLock={lock} />
+        <DriveExplorer onLocked={onLocked} onLock={lock} openItemId={deepLinkId} onOpenItemHandled={onDeepLinkHandled} />
       )}
     </div>
   )

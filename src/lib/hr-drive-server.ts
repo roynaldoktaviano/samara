@@ -3,27 +3,27 @@ import bcrypt from 'bcryptjs'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { getServerSession, type Session } from 'next-auth'
-import type { HrDriveItem } from '@prisma/client'
+import type { HrDriveItem, HrDriveShare } from '@prisma/client'
 import { authOptions } from '@/lib/auth'
 import { logActivity } from '@/lib/activity'
 import { getDb } from '@/lib/get-db'
 import { centralDb } from '@/lib/central-db'
-import { hrAccessRole, isOwnerAccount, roleMatches } from '@/lib/role-utils'
 import { deleteFromR2 } from '@/lib/r2'
-import { HR_DRIVE_TRASH_DAYS, type DriveCrumb, type DriveItem } from '@/lib/hr-drive'
+import { HR_DRIVE_TRASH_DAYS, type DriveAccess, type DriveCrumb, type DriveItem } from '@/lib/hr-drive'
 
-// HR Drive access, in two layers:
-//  1. Role: OWNER accounts (and a super admin inside the ERP) plus HR-type roles. Fixed here,
-//     not via Roles & Permissions, so ticking the menu for another role never opens the files.
-//  2. Drive password: one password for the whole drive, set and changed by an owner, stored as
-//     a bcrypt hash in SystemSetting. Entering it (POST /api/hr/drive/unlock) sets a signed
-//     httpOnly cookie bound to the user, tenant and the current password, valid UNLOCK_TTL_MS.
-//     Changing the password locks everyone out again.
+// Drive (menu "Drive"; the code and API keep the old "hr-drive" names). Every ERP account has
+// its own drive. Access, in two layers:
+//  1. Account: any signed-in user except the BOT role. What they see is their own items plus
+//     what someone shared with them (HrDriveShare, Viewer / Editor, inherited down a folder).
+//  2. Drive password: each account sets its own (bcrypt hash in SystemSetting
+//     'hr-drive-password:<userId>'), confirming with their login password, which is also how a
+//     forgotten one is reset. Entering it (POST /api/hr/drive/unlock) sets a signed httpOnly
+//     cookie bound to the user, tenant and their current password, valid UNLOCK_TTL_MS.
+//     Changing it locks that account's other sessions only.
 
 type Db = Awaited<ReturnType<typeof getDb>>
 
-export const HR_DRIVE_ROLES = ['OWNER', 'HR']
-const PASSWORD_KEY = 'hr-drive-password'
+const PASSWORD_KEY_PREFIX = 'hr-drive-password:'
 const COOKIE = 'hr_drive_unlock'
 const COOKIE_PATH = '/api/hr/drive'
 const UNLOCK_TTL_MS = 2 * 60 * 60 * 1000
@@ -52,41 +52,42 @@ export function userName(session: Session): string {
 
 // ── Gates ───────────────────────────────────────────────────────────────────────────────
 
-type Gate = { session: Session; db: Db; isOwner: boolean }
+export type DriveGate = { session: Session; db: Db; userId: string }
 
-/** Role check only (no password): for the lock screen's status / unlock / password routes. */
-export async function hrDriveRoleGate(): Promise<Gate | { error: NextResponse }> {
+/** Signed in, not the BOT account (no password check): lock screen, unlock, password routes. */
+export async function driveAccountGate(): Promise<DriveGate | { error: NextResponse }> {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
-  if (!roleMatches(hrAccessRole(session.user), HR_DRIVE_ROLES)) {
-    return { error: NextResponse.json({ error: 'HR Drive is for HR and owners only' }, { status: 403 }) }
-  }
-  return { session, db: await getDb(session), isOwner: isOwnerAccount(session.user) }
+  if (session.user.role === 'BOT') return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) }
+  const db = await getDb(session)
+  await ensureOwners(db)
+  return { session, db, userId: session.user.id }
 }
 
-/** Role check + unlocked drive: every route that reads or changes files. */
-export async function requireHrDrive(): Promise<Gate | { error: NextResponse }> {
-  const gate = await hrDriveRoleGate()
+/** Account gate + this account's drive unlocked: every route that reads or changes files. */
+export async function requireDrive(): Promise<DriveGate | { error: NextResponse }> {
+  const gate = await driveAccountGate()
   if ('error' in gate) return gate
-  const hash = await getDrivePasswordHash(gate.db)
+  const hash = await getDrivePasswordHash(gate.db, gate.userId)
   if (!hash || !(await isUnlocked(gate.session, hash))) {
-    return { error: NextResponse.json({ error: 'HR Drive is locked', locked: true, passwordSet: !!hash }, { status: 423 }) }
+    return { error: NextResponse.json({ error: 'Drive is locked', locked: true, passwordSet: !!hash }, { status: 423 }) }
   }
   return gate
 }
 
 // ── Password + unlock cookie ────────────────────────────────────────────────────────────
 
-export async function getDrivePasswordHash(db: Db): Promise<string | null> {
-  const row = await db.systemSetting.findUnique({ where: { key: PASSWORD_KEY }, select: { textValue: true } })
+export async function getDrivePasswordHash(db: Db, userId: string): Promise<string | null> {
+  const row = await db.systemSetting.findUnique({ where: { key: PASSWORD_KEY_PREFIX + userId }, select: { textValue: true } })
   return row?.textValue || null
 }
 
-export async function saveDrivePassword(db: Db, password: string, updatedBy: string): Promise<string> {
+export async function saveDrivePassword(db: Db, userId: string, password: string, updatedBy: string): Promise<string> {
   const hash = await bcrypt.hash(password, 10)
+  const key = PASSWORD_KEY_PREFIX + userId
   await db.systemSetting.upsert({
-    where: { key: PASSWORD_KEY },
-    create: { key: PASSWORD_KEY, textValue: hash, updatedBy },
+    where: { key },
+    create: { key, textValue: hash, updatedBy },
     update: { textValue: hash, updatedBy },
   })
   return hash
@@ -146,7 +147,38 @@ export async function isUnlocked(session: Session, hash: string): Promise<boolea
   }
 }
 
-// ── Tree helpers (the whole drive is small enough to load at once) ──────────────────────
+// ── Owners (one-time move from the single shared HR Drive) ─────────────────────────────
+
+/**
+ * Rows from before per-account drives have no owner. Each tree goes to whoever created its
+ * top-level item, so a folder and everything in it stay together in one person's drive (they
+ * can share it back with the rest of HR). Cheap no-op once done: one indexed count.
+ */
+async function ensureOwners(db: Db) {
+  if (!(await db.hrDriveItem.count({ where: { ownerId: null } }))) return
+  const rows = await db.hrDriveItem.findMany({ select: { id: true, parentId: true, ownerId: true, createdById: true } })
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const ownerOf = (id: string): string | null => {
+    let cur = byId.get(id)
+    for (let i = 0; cur && i < 200; i++) {
+      if (cur.ownerId) return cur.ownerId
+      if (!cur.parentId) return cur.createdById
+      cur = byId.get(cur.parentId)
+    }
+    return null
+  }
+  const groups = new Map<string, string[]>()
+  for (const r of rows) {
+    if (r.ownerId) continue
+    const owner = ownerOf(r.id)
+    if (owner) groups.set(owner, [...(groups.get(owner) ?? []), r.id])
+  }
+  for (const [ownerId, ids] of groups) {
+    await db.hrDriveItem.updateMany({ where: { id: { in: ids }, ownerId: null }, data: { ownerId } })
+  }
+}
+
+// ── The part of the drive one user can reach ────────────────────────────────────────────
 
 export type TreeRow = Pick<HrDriveItem, 'id' | 'parentId' | 'kind' | 'name' | 'trashedAt'>
 
@@ -169,43 +201,118 @@ export function subtreeIds(rows: TreeRow[], rootId: string): string[] {
   const children = new Map<string, string[]>()
   for (const r of rows) if (r.parentId) children.set(r.parentId, [...(children.get(r.parentId) ?? []), r.id])
   const out: string[] = []
+  const seen = new Set<string>()
   const stack = [rootId]
   while (stack.length) {
     const id = stack.pop()!
-    if (out.includes(id)) continue
+    if (seen.has(id)) continue
+    seen.add(id)
     out.push(id)
     stack.push(...(children.get(id) ?? []))
   }
   return out
 }
 
-export function pathTo(rows: TreeRow[], folderId: string | null): DriveCrumb[] {
-  const byId = new Map(rows.map(r => [r.id, r]))
-  const path: DriveCrumb[] = []
-  let cur = folderId ? byId.get(folderId) : undefined
-  while (cur && path.length < 200) {
-    path.unshift({ id: cur.id, name: cur.name })
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined
-  }
-  return path
+export interface DriveIndex {
+  userId: string
+  /** My items plus the whole drives of people who shared something with me (filter by access). */
+  rows: HrDriveItem[]
+  byId: Map<string, HrDriveItem>
+  hidden: Set<string>
+  access: (id: string | null | undefined) => DriveAccess | null
+  /** Live items shared with me whose folder above is not also shared with me. */
+  sharedRoots: HrDriveItem[]
+  /** Number of people each of my items is shared with. */
+  shareCount: Map<string, number>
+  ownerNames: Map<string, string>
 }
 
-export function toDto(item: HrDriveItem, userId: string, names: Map<string, string>): DriveItem {
+const RANK: Record<DriveAccess, number> = { VIEWER: 1, EDITOR: 2, OWNER: 3 }
+export const atLeast = (a: DriveAccess | null, min: DriveAccess) => !!a && RANK[a] >= RANK[min]
+
+export async function loadDrive(db: Db, userId: string): Promise<DriveIndex> {
+  const myShares = await db.hrDriveShare.findMany({ where: { userId }, select: { itemId: true, role: true, item: { select: { ownerId: true } } } })
+  const otherOwners = [...new Set(myShares.map(s => s.item.ownerId).filter((o): o is string => !!o && o !== userId))]
+  const [rows, ownShares, owners] = await Promise.all([
+    db.hrDriveItem.findMany({ where: { ownerId: { in: [userId, ...otherOwners] } }, orderBy: { name: 'asc' } }),
+    db.hrDriveShare.groupBy({ by: ['itemId'], where: { item: { ownerId: userId } }, _count: { _all: true } }),
+    otherOwners.length
+      ? db.user.findMany({ where: { id: { in: otherOwners } }, select: { id: true, name: true, email: true } })
+      : Promise.resolve([] as { id: string; name: string | null; email: string }[]),
+  ])
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const hidden = hiddenIds(rows)
+  const roleOn = new Map(myShares.map(s => [s.itemId, s.role === 'EDITOR' ? 'EDITOR' as const : 'VIEWER' as const]))
+
+  const memo = new Map<string, DriveAccess | null>()
+  const access = (id: string | null | undefined): DriveAccess | null => {
+    if (!id) return null
+    if (memo.has(id)) return memo.get(id)!
+    const row = byId.get(id)
+    let result: DriveAccess | null = null
+    if (row?.ownerId === userId) result = 'OWNER'
+    else if (row) {
+      let cur: HrDriveItem | undefined = row
+      for (let i = 0; cur && i < 200; i++) {
+        const r = roleOn.get(cur.id)
+        if (r === 'EDITOR') { result = 'EDITOR'; break }
+        if (r === 'VIEWER') result = 'VIEWER'
+        cur = cur.parentId ? byId.get(cur.parentId) : undefined
+      }
+    }
+    memo.set(id, result)
+    return result
+  }
+
+  const sharedRoots = rows.filter(r =>
+    r.ownerId !== userId && roleOn.has(r.id) && !hidden.has(r.id) && !(r.parentId && access(r.parentId)))
+
+  const ownerNames = new Map<string, string>(owners.map(u => [u.id, u.name || u.email]))
+  // An owner who is not a tenant user (super admin): fall back to who made their top-level items.
+  for (const r of rows) if (r.ownerId && !ownerNames.has(r.ownerId) && !r.parentId && r.createdByName) ownerNames.set(r.ownerId, r.createdByName)
+
+  return {
+    userId, rows, byId, hidden, access, sharedRoots,
+    shareCount: new Map(ownShares.map(s => [s.itemId, s._count._all])),
+    ownerNames,
+  }
+}
+
+/**
+ * Breadcrumb from the drive root to a folder. For someone else's folder it starts at the
+ * topmost folder I can open, so it never shows names of folders that were not shared with me.
+ */
+export function pathTo(ix: DriveIndex, folderId: string | null): DriveCrumb[] {
+  const path: DriveCrumb[] = []
+  let cur = folderId ? ix.byId.get(folderId) : undefined
+  while (cur && path.length < 200) {
+    path.unshift({ id: cur.id, name: cur.name })
+    cur = cur.parentId ? ix.byId.get(cur.parentId) : undefined
+  }
+  const first = path.findIndex(c => ix.access(c.id))
+  return first < 0 ? [] : path.slice(first)
+}
+
+export function toDto(item: HrDriveItem, ix: DriveIndex): DriveItem {
+  const parentAccess = item.parentId ? ix.access(item.parentId) : null
   return {
     id: item.id,
     kind: item.kind === 'FOLDER' ? 'FOLDER' : 'FILE',
     name: item.name,
     parentId: item.parentId,
-    locationName: item.parentId ? names.get(item.parentId) ?? null : null,
+    locationName: parentAccess ? ix.byId.get(item.parentId!)?.name ?? null : null,
     mimeType: item.mimeType,
     size: item.size,
     color: item.color,
-    starred: item.starredBy.includes(userId),
+    starred: item.starredBy.includes(ix.userId),
     trashedAt: item.trashedAt?.toISOString() ?? null,
     createdByName: item.createdByName,
     updatedByName: item.updatedByName,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
+    access: ix.access(item.id) ?? 'VIEWER',
+    ownerName: item.ownerId && item.ownerId !== ix.userId ? ix.ownerNames.get(item.ownerId) ?? null : null,
+    shareCount: item.ownerId === ix.userId ? ix.shareCount.get(item.id) ?? 0 : 0,
   }
 }
 
@@ -215,12 +322,21 @@ export function cleanName(raw: unknown): string | null {
   return name || null
 }
 
-/** A folder that exists and is not in Trash (null = My Drive, always valid). */
-export async function liveFolder(db: Db, folderId: string | null): Promise<boolean> {
-  if (!folderId) return true
-  const rows = await db.hrDriveItem.findMany({ select: { id: true, parentId: true, kind: true, name: true, trashedAt: true } })
-  const row = rows.find(r => r.id === folderId)
-  return !!row && row.kind === 'FOLDER' && !hiddenIds(rows).has(folderId)
+/**
+ * Where a new folder / file goes: my My Drive (null) or a live folder I can edit. Returns the
+ * owner the new item gets (the folder's owner, so it stays in their drive), or an error.
+ */
+export async function uploadTarget(gate: DriveGate, parentId: string | null): Promise<{ ownerId: string } | { error: NextResponse }> {
+  if (!parentId) return { ownerId: gate.userId }
+  const ix = await loadDrive(gate.db, gate.userId)
+  const folder = ix.byId.get(parentId)
+  if (!folder || folder.kind !== 'FOLDER' || ix.hidden.has(parentId) || !ix.access(parentId)) {
+    return { error: NextResponse.json({ error: 'The destination folder no longer exists' }, { status: 404 }) }
+  }
+  if (!atLeast(ix.access(parentId), 'EDITOR')) {
+    return { error: NextResponse.json({ error: 'You can only view this folder' }, { status: 403 }) }
+  }
+  return { ownerId: folder.ownerId ?? gate.userId }
 }
 
 /** Activity Log entry for a drive action (who opened/changed what). */
@@ -237,7 +353,12 @@ export type DriveDb = Db
 /** Deletes items with everything inside them, rows first, then their R2 objects. Returns the count. */
 export async function deleteForever(db: Db, rootIds: string[]): Promise<number> {
   if (!rootIds.length) return 0
-  const rows = await db.hrDriveItem.findMany({ select: { id: true, parentId: true, kind: true, name: true, trashedAt: true, fileKey: true } })
+  const roots = await db.hrDriveItem.findMany({ where: { id: { in: rootIds } }, select: { ownerId: true } })
+  const owners = [...new Set(roots.map(r => r.ownerId).filter((o): o is string => !!o))]
+  const rows = await db.hrDriveItem.findMany({
+    where: { ownerId: { in: owners } },
+    select: { id: true, parentId: true, kind: true, name: true, trashedAt: true, fileKey: true },
+  })
   const ids = new Set(rootIds.flatMap(id => subtreeIds(rows, id)))
   const keys = rows.filter(r => ids.has(r.id) && r.fileKey).map(r => r.fileKey!)
   await db.hrDriveItem.deleteMany({ where: { id: { in: [...ids] } } })
@@ -245,9 +366,11 @@ export async function deleteForever(db: Db, rootIds: string[]): Promise<number> 
   return ids.size
 }
 
-/** Drive empties Trash after HR_DRIVE_TRASH_DAYS; done lazily whenever Trash is opened. */
-export async function purgeOldTrash(db: Db): Promise<void> {
+/** Drive empties Trash after HR_DRIVE_TRASH_DAYS; done lazily whenever the owner opens Trash. */
+export async function purgeOldTrash(db: Db, userId: string): Promise<void> {
   const cutoff = new Date(Date.now() - HR_DRIVE_TRASH_DAYS * 86400_000)
-  const old = await db.hrDriveItem.findMany({ where: { trashedAt: { lt: cutoff } }, select: { id: true } })
+  const old = await db.hrDriveItem.findMany({ where: { ownerId: userId, trashedAt: { lt: cutoff } }, select: { id: true } })
   await deleteForever(db, old.map(o => o.id))
 }
+
+export type { HrDriveShare }

@@ -104,6 +104,7 @@ import NationalHolidaysPage from '@/components/hr/NationalHolidaysPage'
 import EmployeeLoansPage from '@/components/hr/EmployeeLoansPage'
 import BoatDocumentsPage from '@/components/hr/BoatDocumentsPage'
 import HrDrivePage from '@/components/hr/drive/HrDrivePage'
+import { parseDriveLink } from '@/lib/hr-drive'
 import SeparationPage from '@/components/hr/SeparationPage'
 import EmailInboxPage from '@/components/email-inbox/EmailInboxPage'
 import UnifiedInbox from '@/components/chat/UnifiedInbox'
@@ -358,13 +359,18 @@ export default function Home() {
   const [openParam] = useState(() => typeof window === 'undefined' ? null : parseChatLink(new URLSearchParams(window.location.search).get('open')))
   // Same for a "New lead" push (`?open=lead:<id>`) → Leads page with that lead open.
   const [openLeadParam] = useState(() => typeof window === 'undefined' ? null : parseLeadLink(new URLSearchParams(window.location.search).get('open')))
+  // A Drive share notice / copied link (`?open=drive:<id>`) → Drive, opening that item after unlock.
+  const [openDriveParam] = useState(() => typeof window === 'undefined' ? null : parseDriveLink(new URLSearchParams(window.location.search).get('open')))
   // A push with nowhere specific to go (approvals, HR, POs…) lands on `?open=bell` → open the bell.
   const [openBellParam] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'bell')
   const [currentView, setCurrentView] = useState<View>(() => {
     if (typeof window === 'undefined') return 'calendar'
     if (openParam) return openParam.channel === 'email' ? 'chat-email' : 'chat-inbox'
     if (openLeadParam) return 'leads'
-    return (localStorage.getItem('lastView') as View | null) ?? 'calendar'
+    if (openDriveParam) return 'my-drive'
+    const last = localStorage.getItem('lastView')
+    // 'hr-drive' was the HR-only menu that became everyone's "Drive" (my-drive), 23 Dec 2026.
+    return (last === 'hr-drive' ? 'my-drive' : last as View | null) ?? 'calendar'
   })
   // Remembers the last section visited so a browser refresh lands back where the
   // user was instead of resetting to the default view. Role/visibility is still
@@ -408,9 +414,16 @@ export default function Home() {
   // Generic version of the same idea, for every other notification-click deep link:
   // holds which view the id belongs to (so a page only consumes it when it's actually
   // the one being navigated to) and the record id itself.
-  const [deepLink, setDeepLink] = useState<{ view: View; id: string } | null>(() => openLeadParam ? { view: 'leads', id: openLeadParam } : null)
+  const [deepLink, setDeepLink] = useState<{ view: View; id: string } | null>(() =>
+    openLeadParam ? { view: 'leads', id: openLeadParam } : openDriveParam ? { view: 'my-drive', id: openDriveParam } : null)
   // Opens the conversation (or lead) a notice points at (Notification.link / `?open=` from an OS push).
   const openChatLink = useCallback((link: string | null | undefined) => {
+    const driveItemId = parseDriveLink(link)
+    if (driveItemId) {
+      setDeepLink({ view: 'my-drive', id: driveItemId })
+      setCurrentView('my-drive')
+      return true
+    }
     const leadId = parseLeadLink(link)
     if (leadId) {
       setDeepLink({ view: 'leads', id: leadId })
@@ -518,7 +531,7 @@ export default function Home() {
           else if (n.type === 'DEPOSIT_DUE_H0')        toast.error(n.title,   { description: n.body })
           else if (n.type === 'DEPOSIT_DUE_H1')        toast.warning(n.title, { description: n.body })
           else if (n.type === 'PR_VERIFY_REMINDER')    toast.warning(n.title, { description: n.body })
-          else if (parseChatLink(n.link) || parseLeadLink(n.link)) toast.info(n.title, { description: n.body, action: { label: 'Open', onClick: () => { fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x)); openChatLink(n.link) } } })
+          else if (parseChatLink(n.link) || parseLeadLink(n.link) || parseDriveLink(n.link)) toast.info(n.title, { description: n.body, action: { label: 'Open', onClick: () => { fetch(`/api/notifications/${n.id}`, { method: 'PATCH' }).catch(() => {}); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x)); openChatLink(n.link) } } })
           else                                          toast.info(n.title,    { description: n.body })
         })
       }
@@ -1262,7 +1275,7 @@ export default function Home() {
       case 'hr-attendance': return <AttendanceRecapPage />
       case 'hr-national-holidays': return <NationalHolidaysPage />
       case 'hr-loans': return <EmployeeLoansPage />
-      case 'hr-drive': return <HrDrivePage />
+      case 'my-drive': return <HrDrivePage deepLinkId={deepLink?.view === 'my-drive' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'hr-boat-documents': return <BoatDocumentsPage deepLinkId={deepLink?.view === 'hr-boat-documents' ? deepLink.id : null} onDeepLinkHandled={() => setDeepLink(null)} />
       case 'hr-separation': return <SeparationPage />
       case 'settings':      return (

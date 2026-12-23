@@ -1,8 +1,19 @@
-// HR Drive: shared types and helpers, safe to import from client components.
-// Server side: src/lib/hr-drive-server.ts. API: src/app/api/hr/drive/*.
+// Drive (was HR Drive; every account has its own): shared types and helpers, safe to import
+// from client components. Server side: src/lib/hr-drive-server.ts. API: src/app/api/hr/drive/*.
 
 export type DriveKind = 'FOLDER' | 'FILE'
-export type DriveView = 'drive' | 'recent' | 'starred' | 'trash' | 'search'
+export type DriveView = 'drive' | 'shared' | 'recent' | 'starred' | 'trash' | 'search'
+
+/** What the signed-in user may do with an item: their own, or what a share gives them. */
+export type DriveAccess = 'OWNER' | 'EDITOR' | 'VIEWER'
+export type DriveShareRole = 'VIEWER' | 'EDITOR'
+
+export const SHARE_ROLES: { id: DriveShareRole; label: string; hint: string }[] = [
+  { id: 'VIEWER', label: 'Viewer', hint: 'Can open and download' },
+  { id: 'EDITOR', label: 'Editor', hint: 'Can also rename, upload and move to trash' },
+]
+
+export const canEdit = (access: DriveAccess | null | undefined) => access === 'OWNER' || access === 'EDITOR'
 
 export interface DriveItem {
   id: string
@@ -20,6 +31,11 @@ export interface DriveItem {
   updatedByName: string | null
   createdAt: string
   updatedAt: string
+  access: DriveAccess
+  /** Whose drive it is in (null = mine). */
+  ownerName: string | null
+  /** How many people the item itself is shared with (owner's view; 0 for others). */
+  shareCount: number
 }
 
 export interface DriveCrumb { id: string; name: string }
@@ -27,9 +43,24 @@ export interface DriveFolderLite { id: string; name: string; parentId: string | 
 
 export interface DriveListResponse {
   items: DriveItem[]
-  /** Breadcrumb from the root to the open folder (empty at My Drive). */
+  /** Breadcrumb from the root to the open folder (empty at My Drive). For a shared folder it
+   *  starts at the topmost folder shared with me. */
   path: DriveCrumb[]
+  /** My access to the open folder (null in lists that are not a folder, e.g. Shared with me). */
+  folderAccess: DriveAccess | null
+  /** Where the open folder lives: my own drive, or someone else's shared with me. */
+  root: 'mine' | 'shared'
   usage: { bytes: number; files: number }
+}
+
+export interface DrivePerson { id: string; name: string; email: string }
+export interface DriveShareEntry extends DrivePerson { role: DriveShareRole; sharedByName: string | null }
+export interface DriveSharesResponse {
+  owner: DrivePerson | null
+  shares: DriveShareEntry[]
+  /** Shares on folders above this item (read-only here, managed on that folder). */
+  inherited: (DriveShareEntry & { fromName: string })[]
+  canManage: boolean
 }
 
 export const HR_DRIVE_MAX_FILE_SIZE = 500 * 1024 * 1024 // must fit HrDriveItem.size (INTEGER)
@@ -79,6 +110,15 @@ export function formatBytes(bytes: number | null | undefined): string {
   let i = 0
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`
+}
+
+/** Link that opens an item in the ERP (notification, email, "Copy link"): page.tsx reads `?open=drive:<id>`. */
+export function driveItemPath(id: string): string {
+  return `/?open=${encodeURIComponent(`drive:${id}`)}`
+}
+
+export function parseDriveLink(link: string | null | undefined): string | null {
+  return link?.match(/^drive:(.+)$/)?.[1] ?? null
 }
 
 export function driveFileUrl(id: string, opts: { download?: boolean } = {}): string {

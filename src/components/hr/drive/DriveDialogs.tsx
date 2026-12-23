@@ -99,7 +99,7 @@ function MoveBody({ items, onClose, onMove, onLocked }: {
   )
 }
 
-// ── Change password (owners) ──────────────────────────────────────────────────────────
+// ── Change my drive password ──────────────────────────────────────────────────────────
 
 export function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
@@ -107,9 +107,9 @@ export function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Change drive password</DialogTitle>
-          <DialogDescription>Everyone else who has the drive open is locked out and needs the new password.</DialogDescription>
+          <DialogDescription>Only your drive uses this password. Your other open sessions are locked out.</DialogDescription>
         </DialogHeader>
-        {open && <SetupForm changing onDone={onClose} />}
+        {open && <SetupForm mode="change" onDone={onClose} />}
       </DialogContent>
     </Dialog>
   )

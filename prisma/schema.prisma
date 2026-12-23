@@ -6888,16 +6888,21 @@ model FlywireInstallment {
   @@index([paymentId])
 }
 
-// HR Drive: a Google-Drive-style file store for HR only (OWNER + HR roles), behind its own
-// password (bcrypt hash in SystemSetting key 'hr-drive-password', set by an owner). One table
-// for folders and files. `parentId` null = the drive root. Bytes live in R2 under
-// `private/hr-drive/<uuid>/<name>` (fileKey) and are only served through
+// Drive (menu "Drive", every ERP account; was HR Drive): a Google-Drive-style file store where
+// each account has its own drive, behind that account's own drive password (bcrypt hash in
+// SystemSetting key 'hr-drive-password:<userId>'). One table for folders and files.
+// `ownerId` = whose drive the item is in; everything inside a folder has the folder's owner,
+// also what an editor uploads into a shared folder. `parentId` null = the owner's My Drive root.
+// Bytes live in R2 under `private/hr-drive/<uuid>/<name>` (fileKey) and are only served through
 // /api/hr/drive/items/[id]/file. Trashing sets `trashedAt` on the item only; its contents
-// are hidden with it and come back on restore. See src/lib/hr-drive-server.ts.
+// are hidden with it and come back on restore. Sharing: HrDriveShare. See src/lib/hr-drive-server.ts.
 model HrDriveItem {
   id            String        @id @default(cuid())
   kind          String // 'FOLDER' | 'FILE'
   name          String
+  // Null only on rows from before per-account drives; backfilled on first use (ensureOwners).
+  ownerId       String?
+  shares        HrDriveShare[]
   parentId      String?
   parent        HrDriveItem?  @relation("HrDriveTree", fields: [parentId], references: [id], onDelete: Cascade)
   children      HrDriveItem[] @relation("HrDriveTree")
@@ -6916,4 +6921,24 @@ model HrDriveItem {
 
   @@index([parentId])
   @@index([trashedAt])
+  @@index([ownerId])
+}
+
+// Drive sharing: one row per (item, person). Sharing a folder gives access to everything in it.
+// role 'VIEWER' (open, download) | 'EDITOR' (also rename, upload into a folder, move to trash).
+// Only the item's owner adds, changes or removes shares. userId is a tenant User.id (no FK, like
+// HrDriveItem.ownerId, so a super admin's central id never breaks a write).
+model HrDriveShare {
+  id           String      @id @default(cuid())
+  itemId       String
+  item         HrDriveItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  userId       String
+  role         String // 'VIEWER' | 'EDITOR'
+  sharedById   String?
+  sharedByName String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@unique([itemId, userId])
+  @@index([userId])
 }

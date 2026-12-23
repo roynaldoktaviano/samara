@@ -1,31 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isRateLimited, recordFailedAttempt, clearAttempts } from '@/lib/rate-limit'
 import {
-  checkDrivePassword, clearUnlockCookie, getDrivePasswordHash, hrDriveRoleGate, isUnlocked, logDrive, setUnlockCookie,
+  checkDrivePassword, clearUnlockCookie, driveAccountGate, getDrivePasswordHash, isUnlocked, logDrive, setUnlockCookie,
 } from '@/lib/hr-drive-server'
 
-/** GET — lock-screen state: is a drive password set, is it unlocked for me, am I an owner. */
+/** GET — lock-screen state for my drive: have I set my drive password, is it unlocked. */
 export async function GET() {
-  const gate = await hrDriveRoleGate()
+  const gate = await driveAccountGate()
   if ('error' in gate) return gate.error
-  const hash = await getDrivePasswordHash(gate.db)
+  const hash = await getDrivePasswordHash(gate.db, gate.userId)
   return NextResponse.json({
     passwordSet: !!hash,
     unlocked: !!hash && (await isUnlocked(gate.session, hash)),
-    isOwner: gate.isOwner,
   })
 }
 
-/** POST { password } — enter the drive password; sets the unlock cookie. */
+/** POST { password } — enter my drive password; sets the unlock cookie. */
 export async function POST(req: NextRequest) {
-  const gate = await hrDriveRoleGate()
+  const gate = await driveAccountGate()
   if ('error' in gate) return gate.error
-  const { session, db } = gate
+  const { db, userId } = gate
 
-  const hash = await getDrivePasswordHash(db)
-  if (!hash) return NextResponse.json({ error: 'No HR Drive password has been set yet. An owner has to set it first.' }, { status: 409 })
+  const hash = await getDrivePasswordHash(db, userId)
+  if (!hash) return NextResponse.json({ error: 'Set your drive password first.' }, { status: 409 })
 
-  const rateKey = `hr-drive-unlock:${session.user.id}`
+  const rateKey = `hr-drive-unlock:${userId}`
   if (isRateLimited(rateKey)) return NextResponse.json({ error: 'Too many attempts. Try again in 15 minutes.' }, { status: 429 })
 
   const { password } = await req.json().catch(() => ({}))
@@ -33,13 +32,13 @@ export async function POST(req: NextRequest) {
 
   if (!(await checkDrivePassword(password, hash))) {
     recordFailedAttempt(rateKey)
-    await logDrive(gate, 'HR_DRIVE_UNLOCK_FAILED', 'Wrong HR Drive password')
+    await logDrive(gate, 'HR_DRIVE_UNLOCK_FAILED', 'Wrong drive password')
     return NextResponse.json({ error: 'Incorrect password' }, { status: 401 })
   }
 
   clearAttempts(rateKey)
   const res = NextResponse.json({ ok: true })
-  setUnlockCookie(res, session, hash)
+  setUnlockCookie(res, gate.session, hash)
   return res
 }
 

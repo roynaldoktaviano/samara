@@ -27,8 +27,8 @@ const ALWAYS_ON: Partial<Record<Role, string[]>> = {
 // "My Works" is a private to-do list, so there's nothing to restrict. "Recruitment Request"
 // is gated by identity instead (only employees with direct reports see it in the sidebar).
 // "Work Calendar" is company-wide (office working days, holidays, birthdays). "Loan Request"
-// only ever touches the caller's own Employee record.
-const ALWAYS_ON_EVERY_ROLE = ['my-works', 'my-recruitment', 'my-purchase-requests', 'my-loans', 'work-calendar']
+// only ever touches the caller's own Employee record. "Drive" is each account's own file store.
+const ALWAYS_ON_EVERY_ROLE = ['my-works', 'my-recruitment', 'my-purchase-requests', 'my-loans', 'work-calendar', 'my-drive']
 
 /** Modules a role can never have unchecked (used to grey out those checkboxes client-side too). */
 export function getForcedModules(role: Role): string[] {
@@ -58,9 +58,7 @@ export function effectiveModulesFromOverride(role: Role, overrideModules: string
   // Flywire Links is part of the Payments workflow (its button lives in Generate Invoice) —
   // whoever can open Payments gets it, so saved overrides from before it existed still show it.
   const withFlywire = withContacts.includes('payments') ? [...withContacts, 'finance-flywire'] : withContacts
-  // HR Drive is for HR-type roles (HR, FINANCE_DIRECTOR) — its API refuses everyone else — so an
-  // override row saved before the menu existed still shows it to them.
-  const modules = roleMatches(role, ['HR']) ? [...withFlywire, 'hr-drive'] : withFlywire
+  const modules = withFlywire
   const forced = getForcedModules(role)
   const blocked = NEVER_ON[role]
   return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))

@@ -9,31 +9,37 @@ import { Label } from '@/components/ui/label'
 import { HR_DRIVE_MIN_PASSWORD } from '@/lib/hr-drive'
 import { errorText } from './drive-ui'
 
-export interface DriveStatus { passwordSet: boolean; unlocked: boolean; isOwner: boolean }
+export interface DriveStatus { passwordSet: boolean; unlocked: boolean }
 
 export default function DriveLockScreen({ status, onUnlocked }: { status: DriveStatus; onUnlocked: () => void }) {
+  // "Forgot it?" swaps the unlock form for the set-password form (confirmed with the login password).
+  const [resetting, setResetting] = useState(false)
+  const setup = !status.passwordSet || resetting
   return (
     <div className="flex h-full items-center justify-center px-4">
       <div className="w-full max-w-sm rounded-2xl border bg-card p-8 shadow-sm">
         <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary/15 ring-8 ring-primary/5">
-          {status.passwordSet ? <Lock className="h-7 w-7 text-primary" /> : <ShieldCheck className="h-7 w-7 text-primary" />}
+          {setup ? <ShieldCheck className="h-7 w-7 text-primary" /> : <Lock className="h-7 w-7 text-primary" />}
         </div>
-        <h2 className="text-center text-xl font-semibold tracking-tight">HR Drive</h2>
-        {status.passwordSet ? (
-          <UnlockForm onUnlocked={onUnlocked} />
-        ) : status.isOwner ? (
-          <SetupForm onDone={onUnlocked} />
+        <h2 className="text-center text-xl font-semibold tracking-tight">{resetting ? 'Reset drive password' : 'Drive'}</h2>
+        {setup ? (
+          <>
+            <SetupForm onDone={onUnlocked} mode={resetting ? 'reset' : 'setup'} />
+            {resetting && (
+              <button type="button" onClick={() => setResetting(false)} className="mt-3 w-full text-center text-xs text-muted-foreground hover:text-foreground">
+                Back to unlock
+              </button>
+            )}
+          </>
         ) : (
-          <p className="mt-2 text-center text-sm text-muted-foreground">
-            The HR Drive is not set up yet. Ask an owner to set the drive password, then come back here.
-          </p>
+          <UnlockForm onUnlocked={onUnlocked} onForgot={() => setResetting(true)} />
         )}
       </div>
     </div>
   )
 }
 
-function UnlockForm({ onUnlocked }: { onUnlocked: () => void }) {
+function UnlockForm({ onUnlocked, onForgot }: { onUnlocked: () => void; onForgot: () => void }) {
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -57,7 +63,7 @@ function UnlockForm({ onUnlocked }: { onUnlocked: () => void }) {
 
   return (
     <form onSubmit={submit} className="mt-1 space-y-4">
-      <p className="text-center text-sm text-muted-foreground">Confidential HR files. Enter the drive password to continue.</p>
+      <p className="text-center text-sm text-muted-foreground">Your private drive. Enter your drive password to continue.</p>
       <div className="space-y-1.5">
         <Label htmlFor="hr-drive-password" className="text-xs">Drive password</Label>
         <div className="relative">
@@ -81,6 +87,9 @@ function UnlockForm({ onUnlocked }: { onUnlocked: () => void }) {
           </button>
         </div>
         {error && <p className="text-xs text-destructive">{error}</p>}
+        <button type="button" onClick={onForgot} className="text-xs text-muted-foreground hover:text-foreground hover:underline">
+          Forgot your drive password?
+        </button>
       </div>
       <Button type="submit" className="w-full" disabled={busy || !password}>
         {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <HardDrive className="mr-2 h-4 w-4" />}
@@ -91,8 +100,12 @@ function UnlockForm({ onUnlocked }: { onUnlocked: () => void }) {
   )
 }
 
-/** First-time setup, owners only. Also used (as a dialog body) to change the password. */
-export function SetupForm({ onDone, changing = false }: { onDone: () => void; changing?: boolean }) {
+/**
+ * My own drive password: first-time setup, reset when forgotten (lock screen) or change (dialog).
+ * Always confirmed with the login password, never the old drive password.
+ */
+export function SetupForm({ onDone, mode }: { onDone: () => void; mode: 'setup' | 'reset' | 'change' }) {
+  const changing = mode !== 'setup'
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
   const [account, setAccount] = useState('')
@@ -112,7 +125,7 @@ export function SetupForm({ onDone, changing = false }: { onDone: () => void; ch
         body: JSON.stringify({ newPassword: next, accountPassword: account }),
       })
       if (!res.ok) { toast.error(await errorText(res)); return }
-      toast.success(changing ? 'Drive password changed. Everyone else has to enter the new one.' : 'HR Drive is ready')
+      toast.success(mode === 'setup' ? 'Your drive is ready' : 'Drive password changed')
       onDone()
     } finally {
       setBusy(false)
@@ -121,9 +134,11 @@ export function SetupForm({ onDone, changing = false }: { onDone: () => void; ch
 
   return (
     <form onSubmit={submit} className="mt-1 space-y-4">
-      {!changing && (
+      {mode !== 'change' && (
         <p className="text-center text-sm text-muted-foreground">
-          Set the password HR and owners will use to open the drive. Share it only with people who should see HR files.
+          {mode === 'setup'
+            ? 'Set a password for your own drive. Only you use it; it is separate from your login password.'
+            : 'Choose a new drive password. Your files stay as they are.'}
         </p>
       )}
       <div className="space-y-1.5">
@@ -143,7 +158,7 @@ export function SetupForm({ onDone, changing = false }: { onDone: () => void; ch
       </div>
       <Button type="submit" className="w-full" disabled={busy || !valid}>
         {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        {changing ? 'Change password' : 'Set password and open drive'}
+        {mode === 'setup' ? 'Set password and open drive' : mode === 'reset' ? 'Reset and open drive' : 'Change password'}
       </Button>
     </form>
   )
