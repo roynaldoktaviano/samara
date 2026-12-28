@@ -49,11 +49,22 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     : null
   const revisedBy = await db.serviceInvoice.findFirst({ where: { revisedFromId: invoice.id }, select: { id: true, invoiceNumber: true } })
 
+  // The document (PDF + bank / payment link on it) is Finance's until they generate it: Sales
+  // see the figures, but no invoice to send and no payment details, before that.
+  const isFinance = roleMatches(sessionActor(auth.session).role, SERVICE_INVOICE_FINANCE_ROLES)
+  const documentReady = isFinance || !!invoice.issuedAt
+  if (!documentReady) {
+    return NextResponse.json({
+      ...invoice, bankId: null, bank: null, paymentLink: null, suggestedBankId: null, documentReady,
+      revisedFromNumber: revisedFrom?.invoiceNumber ?? null, revisedBy,
+    })
+  }
+
   // Finance chooses the bank; until they do, suggest the one last used for this yacht.
   const suggestedBankId = invoice.bankId
     ?? (invoice.status === 'requested' ? await defaultBankIdForYacht(db, invoice.booking.openTrip?.yacht?.id ?? invoice.booking.yacht?.id ?? null) : null)
 
-  return NextResponse.json({ ...invoice, suggestedBankId, revisedFromNumber: revisedFrom?.invoiceNumber ?? null, revisedBy })
+  return NextResponse.json({ ...invoice, suggestedBankId, documentReady, revisedFromNumber: revisedFrom?.invoiceNumber ?? null, revisedBy })
 }
 
 /** "pay.flywire.com/…" → "https://pay.flywire.com/…"; blank → null. */

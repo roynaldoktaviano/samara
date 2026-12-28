@@ -59,6 +59,8 @@ type Detail = {
   /** The bank last used for this yacht — preselected for Finance while none is chosen. */
   suggestedBankId: string | null
   paymentLink: string | null
+  /** false → Sales before Finance generated it: no PDF / preview / payment details yet. */
+  documentReady: boolean
   bank: { name: string; beneficiaryName: string | null } | null
   items: { id: string; name: string; description: string | null; guestLabel: string | null; quantity: number; unit: string | null; unitPrice: number }[]
   requests: { id: string; serviceName: string; quantity: number; unit: string | null; requestedByName: string | null }[]
@@ -254,11 +256,12 @@ export function ServiceInvoiceDetail({
   const previewLoading = loadedSrc !== previewSrc
   const commitLink = () => setPreviewLink(link)
   const shownBillTo = payMode ? billTo : inv?.billToType
+  const showDoc = !!inv && inv.documentReady !== false
 
   return (
     <>
       <Dialog open={open} onOpenChange={v => !busy && onOpenChange(v)}>
-        <DialogContent className="sm:max-w-[min(1240px,calc(100vw-2rem))] h-[92vh] p-0 gap-0 flex flex-col overflow-hidden">
+        <DialogContent className={`p-0 gap-0 flex flex-col overflow-hidden ${!inv || showDoc ? 'sm:max-w-[min(1240px,calc(100vw-2rem))] h-[92vh]' : 'sm:max-w-xl max-h-[92vh]'}`}>
           <DialogHeader className="px-5 pt-5 pb-3 border-b pr-12">
             <DialogTitle className="flex flex-wrap items-center gap-2">
               <span className="font-mono">{inv?.invoiceNumber ?? 'Service Invoice'}</span>
@@ -270,9 +273,9 @@ export function ServiceInvoiceDetail({
           {loading || !inv ? (
             <div className="flex flex-1 items-center justify-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>
           ) : (
-            <div className="flex-1 min-h-0 grid lg:grid-cols-[minmax(0,1fr)_400px]">
-              {/* ── Invoice preview ── */}
-              <div className="relative hidden lg:block min-h-0 bg-muted/50 border-r">
+            <div className={`flex-1 min-h-0 grid ${showDoc ? 'lg:grid-cols-[minmax(0,1fr)_400px]' : ''}`}>
+              {/* ── Invoice preview (once there is a document to show) ── */}
+              {showDoc && <div className="relative hidden lg:block min-h-0 bg-muted/50 border-r">
                 {previewLoading && (
                   <div className="absolute inset-0 z-10 flex items-center justify-center bg-muted/40 text-muted-foreground">
                     <Loader2 className="h-5 w-5 animate-spin" />
@@ -285,7 +288,7 @@ export function ServiceInvoiceDetail({
                   onLoad={() => setLoadedSrc(previewSrc)}
                   className="h-full w-full bg-white"
                 />
-              </div>
+              </div>}
 
               {/* ── Details + actions ── */}
               <div className="flex flex-col min-h-0">
@@ -340,7 +343,7 @@ export function ServiceInvoiceDetail({
                   </div>
 
                   {/* Items — the preview shows them on wide screens */}
-                  <div className="lg:hidden rounded-lg border divide-y">
+                  <div className={`${showDoc ? 'lg:hidden ' : ''}rounded-lg border divide-y`}>
                     {inv.items.map(i => (
                       <div key={i.id} className="px-3 py-2 flex items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -536,9 +539,13 @@ export function ServiceInvoiceDetail({
                           <XCircle className="h-4 w-4" /> Cancel Invoice
                         </Button>
                       ) : <span />}
-                      <Button variant="ghost" size="sm" onClick={() => window.open(`/print/service-invoice/${inv.id}`, '_blank')}>
-                        <FileDown className="h-4 w-4" /> {inv.status === 'draft' || inv.status === 'requested' ? 'Open PDF' : 'Download PDF'}
-                      </Button>
+                      {showDoc ? (
+                        <Button variant="ghost" size="sm" onClick={() => window.open(`/print/service-invoice/${inv.id}`, '_blank')}>
+                          <FileDown className="h-4 w-4" /> {inv.status === 'draft' || inv.status === 'requested' ? 'Open PDF' : 'Download PDF'}
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">PDF available once Finance generates it</span>
+                      )}
                     </div>
                   </div>
                 )}

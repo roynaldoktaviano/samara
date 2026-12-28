@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { PrintButton } from '../../PrintButton'
 import { AttachmentPages } from '../../AttachmentPages'
 import { getPrintContext } from '@/lib/print-helpers'
+import { AdditionalServicesBox, getCrewServiceInvoices } from '../AdditionalServices'
 
 /* ─── Helpers ─────────────────────────────────────────────────────────────── */
 function fmtRange(start: Date, end: Date) {
@@ -41,7 +42,9 @@ const getTrip = cache(async (id: string) => {
       },
     },
   })
-  return { company, trip }
+  // Extras on Additional Services invoices, for every booking on the trip.
+  const serviceInvoices = trip ? await getCrewServiceInvoices(db, trip.bookings.map(b => b.id)) : []
+  return { company, trip, serviceInvoices }
 })
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
@@ -105,7 +108,7 @@ function Sec({ title, children, accent, last }: { title: string; children: React
 /* ─── Page ─────────────────────────────────────────────────────────────────── */
 export default async function CrewSheetPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { company, trip } = await getTrip(id)
+  const { company, trip, serviceInvoices } = await getTrip(id)
 
   if (!trip) notFound()
 
@@ -326,6 +329,8 @@ export default async function CrewSheetPage({ params }: { params: Promise<{ id: 
                 ))}
               </div>
             )}
+
+            <AdditionalServicesBox invoices={serviceInvoices} showBooking />
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { PrintButton } from '../../../PrintButton'
 import { AttachmentPages } from '../../../AttachmentPages'
 import { getPrintContext } from '@/lib/print-helpers'
+import { AdditionalServicesBox, getCrewServiceInvoices } from '../../AdditionalServices'
 
 function fmtRange(start: Date, end: Date) {
   if (start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear()) {
@@ -32,15 +33,11 @@ const getBooking = cache(async (bookingId: string) => {
         include: { customer: true, cabin: true },
         orderBy: [{ isLead: 'desc' }, { id: 'asc' }],
       },
-      // Extras sold on a separate Additional Services invoice — crew prepares them once issued.
-      serviceInvoices: {
-        where: { status: { in: ['issued', 'pending_confirmation', 'paid'] } },
-        orderBy: { createdAt: 'asc' },
-        select: { invoiceNumber: true, status: true, items: { orderBy: { sortOrder: 'asc' }, select: { name: true, description: true, guestLabel: true, quantity: true, unit: true } } },
-      },
     },
   })
-  return { db, company, booking }
+  // Extras on a separate Additional Services invoice — own query (see getCrewServiceInvoices).
+  const serviceInvoices = booking ? await getCrewServiceInvoices(db, [booking.id]) : []
+  return { db, company, booking, serviceInvoices }
 })
 
 export async function generateMetadata({ params }: { params: Promise<{ bookingId: string }> }): Promise<Metadata> {
@@ -100,7 +97,7 @@ function Sec({ title, children, accent, last }: { title: string; children: React
 
 export default async function CrewSheetBookingPage({ params }: { params: Promise<{ bookingId: string }> }) {
   const { bookingId } = await params
-  const { company, booking } = await getBooking(bookingId)
+  const { company, booking, serviceInvoices } = await getBooking(bookingId)
 
   if (!booking) notFound()
 
@@ -335,21 +332,7 @@ export default async function CrewSheetBookingPage({ params }: { params: Promise
               </div>
             )}
 
-            {booking.serviceInvoices.length > 0 && (
-              <div style={{ marginTop: 12, padding: '8px 12px', border: `1px solid ${GOLD}`, borderRadius: 4, background: '#fbf8f0' }}>
-                <p style={{ fontSize: 9, fontWeight: 700, letterSpacing: '1px', textTransform: 'uppercase', color: '#8a7a4e', marginBottom: 6 }}>
-                  Additional Services
-                </p>
-                {booking.serviceInvoices.flatMap(inv => inv.items.map((it, i) => (
-                  <p key={`${inv.invoiceNumber}-${i}`} style={{ fontSize: 10, marginBottom: 3, color: DARK }}>
-                    <span style={{ fontWeight: 700 }}>{it.name} ×{it.quantity}{it.unit ? ` ${it.unit}` : ''}</span>
-                    {it.guestLabel && <span style={{ color: '#555' }}> — {it.guestLabel}</span>}
-                    {it.description && <span style={{ color: '#777' }}> · {it.description}</span>}
-                    <span style={{ color: '#999', fontSize: 9 }}> ({inv.invoiceNumber}{inv.status === 'paid' ? ', paid' : ''})</span>
-                  </p>
-                )))}
-              </div>
-            )}
+            <AdditionalServicesBox invoices={serviceInvoices} />
           </div>
         </div>
       )}
