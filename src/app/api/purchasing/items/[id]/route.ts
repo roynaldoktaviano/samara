@@ -5,7 +5,7 @@ import { getDb } from '@/lib/get-db'
 
 import { roleMatches } from '@/lib/role-utils'
 import { defaultTreatmentForType } from '@/lib/purchasing/treatment'
-import { baseUnitRatio, rescaleItemBaseQuantities } from '@/lib/purchasing/rescaleItemUnits'
+import { baseUnitRatio, rescaleItemBaseQuantities, effectiveConversionFactor } from '@/lib/purchasing/rescaleItemUnits'
 
 const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
 
@@ -43,7 +43,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (skuConflict) return NextResponse.json({ error: `SKU "${sku}" is already in use` }, { status: 409 })
   const prev = await db.purchaseItem.findUnique({ where: { id }, select: { baseUnit: true, purchaseUnit: true, conversionFactor: true, standardCost: true, sellingPrice: true, minStock: true } })
   if (!prev) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const factor = Number(conversionFactor) || 1
+  const factor = effectiveConversionFactor(baseUnit, purchaseUnit, conversionFactor)
   // Base unit changed → existing stock/history is still counted in the old base unit; rescale it.
   const ratio = baseUnitRatio(prev, { baseUnit, purchaseUnit, conversionFactor: factor })
   if (ratio === null) {

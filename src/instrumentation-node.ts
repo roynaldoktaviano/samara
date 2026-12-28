@@ -380,6 +380,13 @@ export async function startNodeInstrumentation() {
     await fetch(`http://127.0.0.1:${port}/api/marketing/meta-ads/sync`, { headers: cronHeaders })
   })
 
+  // Google Ads stats (src/lib/google-ads-insights.ts): campaigns, ad groups / asset groups, ads and the
+  // daily stats of the last 14 days for every tenant's configured Google Ads accounts. Twice a day,
+  // half an hour after Meta — Google keeps adding conversions to recent days. Unconfigured tenants are skipped.
+  scheduleDailyAtWita([[4, 0], [15, 0]], 'google-ads stats sync', async () => {
+    await fetch(`http://127.0.0.1:${port}/api/marketing/google-ads/sync`, { headers: cronHeaders })
+  })
+
   // Go-live offline feed (parity D, src/lib/ad-offline-feed.ts): ledger + feed sheet (+ a preview
   // of the Meta CAPI events, which the meta-capi/live tick and the 00:00 offline-sheets sync send). Only tenants with googleOfflineFeedSheetId set take part. Same schedule as the
   // box runners it replaces (handover §6): booking writer ~05:45 and stage writer ~06:15 WITA, daily —
@@ -499,5 +506,33 @@ export async function startNodeInstrumentation() {
     // (~240/h per Page), well inside Meta's Page rate limit. `syncing` skips overlapping ticks.
     setTimeout(messengerTick, 30_000)
     setInterval(messengerTick, Number(process.env.MESSENGER_SYNC_INTERVAL_MS) || 15_000)
+  }
+
+  // Comments on the brands' own Instagram posts → Marketing › Comments (syncInstagramComments in
+  // src/lib/social-comments.ts). Every 10 min the newest 50 posts per brand; once a day (and at
+  // boot) every post. Production only; IG_COMMENTS_SYNC=off disables it.
+  if (process.env.NODE_ENV === 'production' && process.env.IG_COMMENTS_SYNC !== 'off') {
+    let running = false
+    let lastFull = 0
+    const igCommentsTick = async () => {
+      if (running) return
+      running = true
+      try {
+        const { syncInstagramComments } = await import('@/lib/social-comments')
+        const full = Date.now() - lastFull > 24 * 60 * 60 * 1000
+        const log = (m: string) => console.log(`[ig-comments] ${m}`)
+        const tenants = await centralDb.tenant.findMany({ where: { isActive: true }, select: { id: true, databaseUrl: true } })
+        for (const t of tenants) {
+          await syncInstagramComments(t.databaseUrl === process.env.DATABASE_URL ? db : getTenantDb(t.databaseUrl), t.id, { full, log })
+        }
+        if (full) lastFull = Date.now()
+      } catch (err) {
+        console.error('[ig-comments] sync failed:', err)
+      } finally {
+        running = false
+      }
+    }
+    setTimeout(igCommentsTick, 2 * 60_000)
+    setInterval(igCommentsTick, 10 * 60_000)
   }
 }

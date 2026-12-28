@@ -12,8 +12,9 @@ import { WHATSAPP_BRAND_LABELS, WHATSAPP_GRAPH_VERSION, type WhatsappBrand } fro
 // Meta App → Facebook Login for Business → Settings → Valid OAuth Redirect URIs:
 //   <NEXT_PUBLIC_APP_URL>/api/meta/instagram/callback
 // Configurations → the config with pages_show_list, pages_messaging, pages_manage_metadata,
-// instagram_basic, instagram_manage_messages, pages_read_engagement, pages_read_user_content
-// (who commented — Marketing › Comments) → its id is "Facebook Login for Business Configuration ID".
+// instagram_basic, instagram_manage_messages, pages_read_engagement, pages_read_user_content +
+// instagram_manage_comments (who commented on Facebook / Instagram — Marketing › Comments) → its id
+// is "Facebook Login for Business Configuration ID".
 
 const GRAPH = `https://graph.facebook.com/${WHATSAPP_GRAPH_VERSION}`
 // messaging_referrals: someone with an open thread came back through an ad (src/lib/meta-dm-attribution.ts).

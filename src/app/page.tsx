@@ -37,6 +37,8 @@ import UsersPage from '@/components/users/Users'
 import RolesPermissionsPage from '@/components/roles/RolesPermissions'
 import Payments from '@/components/payments/Payments'
 import TripSheet from '@/components/payments/TripSheet'
+import ServiceInvoicesPage from '@/components/service-invoices/ServiceInvoicesPage'
+import MyServiceRequests from '@/components/service-invoices/MyServiceRequests'
 import PurchaseOrderPayments from '@/components/finance/PurchaseOrderPayments'
 import POReimbursements from '@/components/finance/POReimbursements'
 import BusinessTripReimbursements from '@/components/finance/BusinessTripReimbursements'
@@ -145,6 +147,7 @@ import CollaborationBooksReport from '@/components/marketing/reports/Collaborati
 import SheetSyncLog from '@/components/marketing/reports/SheetSyncLog'
 import MetaCapiLog from '@/components/marketing/reports/MetaCapiLog'
 import MetaAdsPage from '@/components/marketing/meta-ads/MetaAdsPage'
+import GoogleAdsPage from '@/components/marketing/google-ads/GoogleAdsPage'
 import MediaKit from '@/components/marketing/MediaKit'
 import ContentStudioPage from '@/components/marketing/content/ContentStudioPage'
 import CampaignHubPage from '@/components/marketing/campaign/CampaignHubPage'
@@ -224,6 +227,7 @@ const NOTIF_ICON: Record<string, React.ElementType> = {
   DEPOSIT_DUE_H2:         Bell,
   DEPOSIT_DUE_H1:         Bell,
   DEPOSIT_DUE_H0:         Bell,
+  DEPOSIT_OVERDUE:        Bell,
   PO_ORDERED:             ShoppingCart,
   PO_IN_TRANSIT:          ArrowRightLeft,
   PO_RECEIVED:            CheckCircle2,
@@ -246,6 +250,7 @@ const NOTIF_COLOR: Record<string, string> = {
   DEPOSIT_DUE_H2:    'text-warning',
   DEPOSIT_DUE_H1:    'text-warning',
   DEPOSIT_DUE_H0:    'text-destructive',
+  DEPOSIT_OVERDUE:   'text-destructive',
   REQUEST_ORDER_SUBMITTED: 'text-info',
   LEGAL_DOC_EXPIRING: 'text-destructive',
   PR_VERIFY_REMINDER: 'text-destructive',
@@ -1009,6 +1014,16 @@ export default function Home() {
     if (openChatLink(n.link)) {
       // Chat notice (WhatsApp / Instagram / Messenger / Email) → straight into that conversation;
       // "New lead" notice → Leads page with that lead open.
+    } else if (n.type.startsWith('SERVICE_REQUEST_') && visibleNavItems.some(i => i.id === 'my-service-requests')) {
+      // Sales took / rejected a Cruise Director's service request → back to their requests.
+      setCurrentView('my-service-requests')
+    } else if ((n.type === 'SERVICE_INVOICE_REQUESTED' || n.type === 'SERVICE_PROOF_SUBMITTED') && n.bookingId && visibleNavItems.some(i => i.id === 'payments')) {
+      // Finance's side of an Additional Services invoice lives in Payments › Additional Services.
+      setCurrentView('payments')
+      setDeepLink({ view: 'payments', id: `svc:${n.bookingId}` })
+    } else if (n.type.startsWith('SERVICE_') && visibleNavItems.some(i => i.id === 'service-invoices')) {
+      // Additional Services invoice / yacht request — must come before the generic bookingId branch.
+      setCurrentView('service-invoices')
     } else if (NEW_LEAD_NOTIFICATION_TYPES.includes(n.type)) {
       setCurrentView('leads')
     } else if (n.type.startsWith('TASK_')) {
@@ -1209,6 +1224,7 @@ export default function Home() {
       case 'marketing-reports': return <CollaborationBooksReport />
       case 'marketing-sheet-sync-log': return <SheetSyncLog />
       case 'marketing-meta-capi-log': return <MetaCapiLog />
+      case 'marketing-google-ads': return <GoogleAdsPage />
       case 'marketing-meta-ads': return <MetaAdsPage links={{
         // Email-only or chat-only access doesn't exist: both menus go to the same roles
         onOpenConversation: canOpen('chat-inbox') && canOpen('chat-email') ? t => {
@@ -1224,6 +1240,8 @@ export default function Home() {
       case 'my-leave-requests': return <MyLeaveRequestsPage />
       case 'my-business-trips': return <MyBusinessTripsPage />
       case 'my-purchase-requests': return <MyPurchaseRequestsPage />
+      case 'my-service-requests': return <MyServiceRequests />
+      case 'service-invoices': return <ServiceInvoicesPage />
       case 'my-recruitment': return <MyRecruitmentRequestsPage />
       case 'my-overtime':    return <MyOvertimePage />
       case 'my-loans':       return <MyLoansPage />

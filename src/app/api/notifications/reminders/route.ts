@@ -15,6 +15,8 @@ const PR_RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
 // longer than the PR/deposit reminders above.
 const DOC_WARNING_DAYS = 30
 const DOC_RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
+// Overdue-deposit reminder (invoice already generated, so no auto-cancel) repeats once a day.
+const DEPOSIT_RENOTIFY_AFTER_MS = 20 * 60 * 60 * 1000
 const HR_ROLES = ['OWNER', 'SUPER_ADMIN', 'HR'] // HR notifications go to owners, not plain ADMIN
 
 export async function POST() {
@@ -65,6 +67,52 @@ export async function POST() {
 
     // Query 3: batch upsert — skip already-existing ones
     if (records.length > 0) await db.notification.createMany({ data: records, skipDuplicates: true })
+
+    // Deposit overdue on a booking that already has an invoice — those are no longer
+    // auto-cancelled (api/bookings GET), so keep nagging the salesperson once a day until the
+    // deposit is paid or Sales cancels it themselves. One row per booking (unique userId+type+
+    // bookingId), re-surfaced as unread at most once per DEPOSIT_RENOTIFY_AFTER_MS.
+    const overdueBookings = await db.booking.findMany({
+      where: {
+        status: 'pending',
+        depositDueDate: { lt: today },
+        salespersonId: { not: null },
+        payments: { some: { invoiceGeneratedAt: { not: null }, status: { notIn: ['cancelled', 'rejected'] } } },
+      },
+      select: { id: true, bookingCode: true, depositDueDate: true, salespersonId: true, customer: { select: { name: true } } },
+    })
+    let overdueGenerated = 0
+    if (overdueBookings.length > 0) {
+      const existing = await db.notification.findMany({
+        where: { type: 'DEPOSIT_OVERDUE', bookingId: { in: overdueBookings.map(b => b.id) } },
+        select: { id: true, userId: true, bookingId: true, createdAt: true },
+      })
+      const byKey = new Map(existing.map(n => [`${n.userId}|${n.bookingId}`, n]))
+      const renotifyCutoff = new Date(Date.now() - DEPOSIT_RENOTIFY_AFTER_MS)
+      const pushTo = new Set<string>()
+      for (const b of overdueBookings) {
+        const due = new Date(b.depositDueDate!)
+        due.setHours(0, 0, 0, 0)
+        const daysLate = Math.max(1, Math.round((today.getTime() - due.getTime()) / 86400000))
+        const title = `🔴 Deposit overdue (${daysLate} ${daysLate === 1 ? 'day' : 'days'})`
+        const body = `${b.bookingCode} — ${b.customer.name}. Invoice already sent but the deposit is still unpaid. Follow up with the customer, or cancel the booking if they've dropped out.`
+        const prev = byKey.get(`${b.salespersonId}|${b.id}`)
+        if (prev && prev.createdAt >= renotifyCutoff) continue
+        if (prev) {
+          await db.notification.update({ where: { id: prev.id }, data: { title, body, isRead: false, createdAt: new Date() } })
+        } else {
+          await db.notification.create({ data: { userId: b.salespersonId!, type: 'DEPOSIT_OVERDUE', title, body, bookingId: b.id } })
+        }
+        pushTo.add(b.salespersonId!)
+        overdueGenerated++
+      }
+      if (pushTo.size > 0) {
+        sendPushToUsers(db, [...pushTo], {
+          title: 'Deposit overdue',
+          body: `${overdueGenerated} ${overdueGenerated === 1 ? 'booking has' : 'bookings have'} an unpaid deposit past its due date.`,
+        }).catch(() => {})
+      }
+    }
 
     // Purchase requests stuck in DRAFT (submitted but never verified by Purchasing) —
     // nag Purchasing/Admin daily until someone verifies. requestId isn't part of the
@@ -144,7 +192,7 @@ export async function POST() {
       }
     }
 
-    return NextResponse.json({ ok: true, generated: records.length, prGenerated, docGenerated })
+    return NextResponse.json({ ok: true, generated: records.length, overdueGenerated, prGenerated, docGenerated })
   } catch (error) {
     console.error('Reminder generation failed:', error)
     return NextResponse.json({ error: 'Failed' }, { status: 500 })

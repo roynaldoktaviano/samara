@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { signSalesProToken, SALES_PRO_COOKIE } from '@/lib/sales-pro-access'
 import { isRateLimited, recordFailedAttempt, clearAttempts } from '@/lib/rate-limit'
+import { createHash, timingSafeEqual } from 'crypto'
+
+// Constant-time compare (hash first so different lengths don't short-circuit or throw).
+function samePassword(a: string, b: string) {
+  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest())
+}
 
 function getIp(request: NextRequest) {
-  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? request.headers.get('x-real-ip')
-    ?? 'unknown'
+  return getClientIp(request) ?? 'unknown'
 }
 
 export async function POST(request: NextRequest) {
@@ -15,7 +20,9 @@ export async function POST(request: NextRequest) {
   }
 
   const rateLimitKey = `sales-pro:${getIp(request)}`
-  if (isRateLimited(rateLimitKey)) {
+  // One shared password for everyone: also cap wrong guesses from all IPs together.
+  const globalKey = 'sales-pro:all'
+  if (isRateLimited(rateLimitKey) || isRateLimited(globalKey, 50)) {
     return NextResponse.json({ error: 'Too many failed attempts. Please try again in a few minutes.' }, { status: 429 })
   }
 
@@ -24,8 +31,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'This page is not configured yet (SALES_PRO_PASSWORD is empty)' }, { status: 500 })
   }
 
-  if (password !== expected) {
+  if (!samePassword(password, expected)) {
     recordFailedAttempt(rateLimitKey)
+    recordFailedAttempt(globalKey)
     return NextResponse.json({ error: 'Incorrect password' }, { status: 401 })
   }
   clearAttempts(rateLimitKey)

@@ -225,25 +225,35 @@ export const authOptions: NextAuthOptions = {
       }
       // Refresh name/email on subsequent requests
       if (token.isSuperAdmin) return token
+      // A user deleted from the tenant (Team → delete) or a deactivated tenant must lose access
+      // now, not when the 30-day sliding cookie runs out. Throwing here makes getServerSession
+      // return null (every API route 401s) and /api/auth/session clear the cookie (next-auth
+      // core/routes/session.js catch → sessionStore.clean()). A DB that's merely unreachable
+      // still keeps the existing token, so an outage doesn't log everybody out.
+      let revoked: string | null = null
       try {
+        let client: typeof db = db
         if (token.tenantId) {
-          const tenantDb = getTenantDb(await resolveTenantDbUrl(token.tenantId))
-          const dbUser = await tenantDb.user.findUnique({
+          try {
+            client = getTenantDb(await resolveTenantDbUrl(token.tenantId))
+          } catch (e) {
+            if (/not found or inactive/.test((e as Error).message ?? '')) revoked = 'tenant inactive'
+            else throw e
+          }
+        }
+        if (!revoked) {
+          const dbUser = await client.user.findUnique({
             where: { id: token.id as string },
             select: { name: true, email: true, role: true },
-          }).catch(() => null)
+          })
           if (dbUser) { token.name = dbUser.name; token.email = dbUser.email; token.role = dbUser.role }
-        } else {
-          const dbUser = await db.user.findUnique({
-            where: { id: token.id as string },
-            select: { name: true, email: true, role: true },
-          }).catch(() => null)
-          if (dbUser) { token.name = dbUser.name; token.email = dbUser.email; token.role = dbUser.role }
+          else revoked = 'user deleted'
         }
       } catch (e) {
         // Tenant DB unavailable — return existing token so user stays logged in
         console.error('[auth] JWT refresh failed, keeping existing token:', (e as Error).message)
       }
+      if (revoked) throw new Error(`session revoked: ${revoked}`)
       return token
     },
     async session({ session, token }) {

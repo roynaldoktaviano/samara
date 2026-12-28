@@ -17,7 +17,10 @@ dotenv.config({ path: '.env.local' })
 dotenv.config({ path: '.env' })
 
 const APPLY = process.argv.includes('--apply')
-const PASSWORD = 'samara123'
+// Initial password comes from the environment. It used to be a shared literal committed to git;
+// every account created with it must change its password.
+const PASSWORD = process.env.MANAGER_INITIAL_PASSWORD ?? ''
+if (APPLY && PASSWORD.length < 12) throw new Error('Set MANAGER_INITIAL_PASSWORD (min 12 chars) to run with --apply')
 
 // [employeeNumber, email, display name, role, yacht name]
 const ACCOUNTS: [string, string, string, Role, string | null][] = [

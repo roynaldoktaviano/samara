@@ -4,6 +4,7 @@ import { canAccessCustomer, customerAccessScope } from './customer-access'
 import { resolveCustomerLeadIds, resolveLeadCustomerId } from './customer-lead-link'
 import { sameGuestPerson, sameLeadPerson } from './contact-dedupe'
 import { CONTACT_TAGS, leadContactTag, type ContactTag } from './contact-tags'
+import { incompleteLeadSql } from './contacts-list'
 
 /**
  * One person across every record the ERP keeps of them — the Contact profile (Freshsales-style):
@@ -131,17 +132,15 @@ export async function resolveContactPerson(
   const guestIds = [customer?.id, ...otherGuests.map(g => g.id)].filter((x): x is string => !!x)
   const byEmail = emails.map(e => ({ email: { equals: e, mode: 'insensitive' as const } }))
   const leadIds = rows.map(l => l.id)
-  const ownerOr = [...(leadIds.length ? [{ leadId: { in: leadIds } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])]
   const [magnet, subscribed, incomplete, commented] = await Promise.all([
     db.leadMagnetSend.findFirst({
       where: { OR: [...byEmail, ...(rows.length ? [{ leadId: { in: rows.map(l => l.id) } }] : []), ...(guestIds.length ? [{ customerId: { in: guestIds } }] : [])] },
       select: { id: true },
     }).then(m => m ?? (byEmail.length ? db.newsletterSubscriber.findFirst({ where: { source: 'LEAD_MAGNET', OR: byEmail }, select: { id: true } }) : null)),
     byEmail.length ? db.newsletterSubscriber.findFirst({ where: { status: 'SUBSCRIBED', isJunk: false, OR: byEmail }, select: { id: true } }) : null,
-    // Incomplete Lead: a refused website form the ERP saved anyway (rescued / handed over from Freshsales)
-    ownerOr.length
-      ? db.formCapture.findFirst({ where: { outcome: 'rescued', OR: ownerOr }, select: { id: true } })
-        .then(f => f ?? db.inquiry.findFirst({ where: { rawPayload: { path: ['erp_via'], equals: 'freshsales' }, OR: ownerOr }, select: { id: true } }))
+    // Incomplete Lead: one of their leads was made by a website form the site refused (the list's rule)
+    leadIds.length
+      ? db.$queryRawUnsafe<{ id: string }[]>(`SELECT l.id FROM "Lead" l WHERE l.id = ANY($1::text[]) AND ${incompleteLeadSql('l')} LIMIT 1`, leadIds).then(r => r[0] ?? null)
       : null,
     // Commenter: a comment on a brand's Facebook / Instagram post / ad tied to one of their leads
     leadIds.length ? db.socialComment.findFirst({ where: { leadId: { in: leadIds } }, select: { id: true } }) : null,

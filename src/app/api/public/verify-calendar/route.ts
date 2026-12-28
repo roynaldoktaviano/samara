@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { db as defaultDb } from '@/lib/db'
 import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
@@ -15,9 +16,7 @@ async function logAccess(db: PrismaClient, agentId: string, ip: string, userAgen
 }
 
 function getIp(req: NextRequest) {
-  return req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? req.headers.get('x-real-ip')
-    ?? 'unknown'
+  return getClientIp(req) ?? 'unknown'
 }
 
 /** Resolves the tenant a stored calendarToken belongs to, alongside its centralDb tenant id

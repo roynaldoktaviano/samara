@@ -1,6 +1,6 @@
 import { getDb } from '@/lib/get-db'
 import { movingAverageCost } from '@/lib/valuation'
-import { shipArrivalRouter, shipUsageOnArrival, USAGE_LOCATION_SELECT } from '@/lib/purchasing/usage'
+import { shipArrivalRouter, shipUsageOnArrival, usedUpOnArrival, USAGE_LOCATION_SELECT } from '@/lib/purchasing/usage'
 import { attemptFinalizePOStatus, getRouteLocationIds, resolveNextHop, spawnNextTransitLeg } from '@/lib/purchasing/transitChain'
 import { nextSeq } from '@/lib/purchasing/docNumber'
 import { notifyPoArrivalToRequester, notifyRequester } from '@/lib/notify-purchasing'
@@ -208,26 +208,31 @@ export async function receiveTransferLeg(db: Db, transferId: string, params: {
         const destId = dest?.id ?? transfer.toLocationId
         // Stock → ship/galley is usage (pemakaian); ship → stock is a reversal. See usage.ts.
         const usage = dest ? shipUsageOnArrival(fromLoc, dest) : null
+        const treatment = effectiveTreatment(null, it.itemId ? treatmentMap.get(it.itemId) : null)
 
-        const lotWhere = it.itemId
-          ? { itemId: it.itemId, locationId: destId }
-          : { itemId: null, itemName: it.itemName, locationId: destId }
         // The cost carried from the source location is blended into the destination's
         // moving average (see movingAverageCost in src/lib/valuation.ts).
         const incomingCost = transferItem?.unitCost || (it.itemId ? stdCostMap.get(it.itemId) ?? 0 : 0)
-        const lot = await tx.stockLot.findFirst({ where: lotWhere })
-        if (lot) {
-          await tx.stockLot.update({
-            where: { id: lot.id },
-            data: { quantity: { increment: qty }, costPerUnit: movingAverageCost(lot.quantity, lot.costPerUnit, qty, incomingCost), updatedAt: new Date() },
-          })
-        } else {
-          await tx.stockLot.create({
-            data: {
-              id: crypto.randomUUID(), locationId: destId, quantity: qty, costPerUnit: incomingCost, updatedAt: new Date(),
-              ...(it.itemId ? { itemId: it.itemId } : { itemName: it.itemName }),
-            },
-          })
+        // On the ship/galley (final stop only) it's used up, not stock — only the movement below
+        // records it. Beverages were routed to the bar above, so they still land as stock.
+        if (!(isFinalStop && dest && usedUpOnArrival(dest, treatment))) {
+          const lotWhere = it.itemId
+            ? { itemId: it.itemId, locationId: destId }
+            : { itemId: null, itemName: it.itemName, locationId: destId }
+          const lot = await tx.stockLot.findFirst({ where: lotWhere })
+          if (lot) {
+            await tx.stockLot.update({
+              where: { id: lot.id },
+              data: { quantity: { increment: qty }, costPerUnit: movingAverageCost(lot.quantity, lot.costPerUnit, qty, incomingCost), updatedAt: new Date() },
+            })
+          } else {
+            await tx.stockLot.create({
+              data: {
+                id: crypto.randomUUID(), locationId: destId, quantity: qty, costPerUnit: incomingCost, updatedAt: new Date(),
+                ...(it.itemId ? { itemId: it.itemId } : { itemName: it.itemName }),
+              },
+            })
+          }
         }
         await tx.stockMovement.create({
           data: {
@@ -236,8 +241,8 @@ export async function receiveTransferLeg(db: Db, transferId: string, params: {
             unitCost: incomingCost,
             totalCost: qty * incomingCost * (usage?.sign ?? 1),
             // TRADING/CONSUMABLE → trip usage, ASSET → none (equipment). Legacy SPARE_PART = CONSUMABLE.
-            ...(usage && usageTypeForTreatment(effectiveTreatment(null, it.itemId ? treatmentMap.get(it.itemId) : null)) && {
-              usageType: usageTypeForTreatment(effectiveTreatment(null, it.itemId ? treatmentMap.get(it.itemId) : null))!,
+            ...(usage && usageTypeForTreatment(treatment) && {
+              usageType: usageTypeForTreatment(treatment)!,
               yachtId: usage.yachtId,
               openTripId: transfer.openTripId,
               tripBookingId: transfer.tripBookingId,

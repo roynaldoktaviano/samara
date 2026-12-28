@@ -94,6 +94,15 @@ export type TenantSecretKey =
   | 'metaAdsMischiefAccountIds'
   | 'metaAdsOtiumAccountIds'
   | 'metaAdsSiloinaAccountIds'
+  | 'googleAdsDeveloperToken'
+  | 'googleAdsClientId'
+  | 'googleAdsClientSecret'
+  | 'googleAdsRefreshToken'
+  | 'googleAdsLoginCustomerId'
+  | 'googleAdsSamaraCustomerIds'
+  | 'googleAdsMischiefCustomerIds'
+  | 'googleAdsOtiumCustomerIds'
+  | 'googleAdsSiloinaCustomerIds'
   | 'flywireApiKey'
   | 'flywireSharedSecret'
   | 'flywireRecipientId'
@@ -191,6 +200,15 @@ export interface TenantSecrets {
   metaAdsMischiefAccountIds?: string
   metaAdsOtiumAccountIds?: string
   metaAdsSiloinaAccountIds?: string
+  googleAdsDeveloperToken?: string
+  googleAdsClientId?: string
+  googleAdsClientSecret?: string
+  googleAdsRefreshToken?: string
+  googleAdsLoginCustomerId?: string
+  googleAdsSamaraCustomerIds?: string
+  googleAdsMischiefCustomerIds?: string
+  googleAdsOtiumCustomerIds?: string
+  googleAdsSiloinaCustomerIds?: string
   flywireApiKey?: string
   flywireSharedSecret?: string
   flywireRecipientId?: string
@@ -251,6 +269,15 @@ export const TENANT_SECRET_DEFINITIONS: {
   { key: 'metaAdsMischiefAccountIds', label: 'Meta Ad Account IDs — Mischief', description: 'Comma-separated ad account IDs whose campaigns are Mischief\'s (may repeat an account shared with another brand)', envFallback: 'META_ADS_MISCHIEF_ACCOUNT_IDS' },
   { key: 'metaAdsOtiumAccountIds', label: 'Meta Ad Account IDs — Otium', description: 'Comma-separated ad account IDs whose campaigns are Otium\'s', envFallback: 'META_ADS_OTIUM_ACCOUNT_IDS' },
   { key: 'metaAdsSiloinaAccountIds', label: 'Meta Ad Account IDs — Siloina', description: 'Comma-separated ad account IDs whose campaigns are Siloina\'s — set it on the Siloina tenant', envFallback: 'META_ADS_SILOINA_ACCOUNT_IDS' },
+  { key: 'googleAdsDeveloperToken', label: 'Google Ads Developer Token', description: 'From the manager (MCC) account › Tools › API Center. Needs Basic access or higher: a Test-access token only reads test accounts. Pulls campaign / ad stats into Marketing › Google Ads. Read-only, never changes ads', envFallback: 'GOOGLE_ADS_DEVELOPER_TOKEN' },
+  { key: 'googleAdsClientId', label: 'Google Ads OAuth Client ID', description: 'OAuth client (Google Cloud › Credentials) the refresh token below was made with', envFallback: 'GOOGLE_ADS_CLIENT_ID' },
+  { key: 'googleAdsClientSecret', label: 'Google Ads OAuth Client Secret', description: 'Secret of the OAuth client above', envFallback: 'GOOGLE_ADS_CLIENT_SECRET' },
+  { key: 'googleAdsRefreshToken', label: 'Google Ads Refresh Token', description: 'OAuth refresh token (scope adwords) of a Google user with access to the accounts below', envFallback: 'GOOGLE_ADS_REFRESH_TOKEN' },
+  { key: 'googleAdsLoginCustomerId', label: 'Google Ads Login Customer ID (MCC)', description: 'The manager account the accounts below are reached through, e.g. 123-456-7890. Empty when the user has direct access to each account', envFallback: 'GOOGLE_ADS_LOGIN_CUSTOMER_ID' },
+  { key: 'googleAdsSamaraCustomerIds', label: 'Google Ads Customer IDs — Samara', description: 'Comma-separated Google Ads account IDs (123-456-7890 or 1234567890) whose campaigns are Samara\'s. Ad accounts only, not the manager account', envFallback: 'GOOGLE_ADS_SAMARA_CUSTOMER_IDS' },
+  { key: 'googleAdsMischiefCustomerIds', label: 'Google Ads Customer IDs — Mischief', description: 'Comma-separated Google Ads account IDs whose campaigns are Mischief\'s (may repeat an account shared with another brand)', envFallback: 'GOOGLE_ADS_MISCHIEF_CUSTOMER_IDS' },
+  { key: 'googleAdsOtiumCustomerIds', label: 'Google Ads Customer IDs — Otium', description: 'Comma-separated Google Ads account IDs whose campaigns are Otium\'s', envFallback: 'GOOGLE_ADS_OTIUM_CUSTOMER_IDS' },
+  { key: 'googleAdsSiloinaCustomerIds', label: 'Google Ads Customer IDs — Siloina', description: 'Comma-separated Google Ads account IDs whose campaigns are Siloina\'s — set it on the Siloina tenant', envFallback: 'GOOGLE_ADS_SILOINA_CUSTOMER_IDS' },
   { key: 'flywireApiKey', label: 'Flywire API Key', description: 'Sent as X-Authentication-Key on every Flywire API call (Finance › Flywire Links). Sandbox and live keys differ — must match Flywire Environment', envFallback: 'FLYWIRE_API_KEY' },
   { key: 'flywireSharedSecret', label: 'Flywire Shared Secret', description: 'Verifies the X-Flywire-Digest signature on payment callbacks (/api/webhooks/flywire?tenant=<slug>). Empty = every callback rejected', envFallback: 'FLYWIRE_SHARED_SECRET' },
   { key: 'flywireRecipientId', label: 'Flywire Recipient ID (portal code)', description: 'Portal code payment links are created for, e.g. D0398 (demo). Its booking_reference field carries the ERP reference', envFallback: 'FLYWIRE_RECIPIENT_ID' },
@@ -321,6 +348,7 @@ export const TENANT_SECRET_GROUPS: { id: string; label: string; match: (key: Ten
   { id: 'ig-login', label: 'Instagram Login (DM)', match: k => k.startsWith('igLogin') },
   { id: 'meta-leads', label: 'Meta Lead Ads', match: k => k.startsWith('metaLeads') },
   { id: 'meta-ads', label: 'Meta Ads (stats)', match: k => k.startsWith('metaAds') },
+  { id: 'google-ads', label: 'Google Ads (stats)', match: k => k.startsWith('googleAds') && k !== 'googleAdsConversionsSheetId' },
   { id: 'freshsales', label: 'Freshsales', match: k => k.startsWith('freshsales') },
   { id: 'flywire', label: 'Flywire (payment links)', match: k => k.startsWith('flywire') },
   { id: 'other', label: 'Other', match: () => true },

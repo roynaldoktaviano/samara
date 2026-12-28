@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { NATIONALITIES } from '@/lib/nationalities'
+import { AGENT_TYPES, AGENT_TYPE_LABEL, AGENT_TYPE_DESCRIPTION, type AgentTypeValue } from '@/lib/agent-type'
 import { roleMatches } from '@/lib/role-utils'
 import { parseDuplicateNote } from '@/lib/agent-duplicate'
 import { formatDate } from '@/lib/format'
@@ -82,6 +83,7 @@ function CountrySelect({ id, value, onChange }: { id?: string; value: string; on
 interface AgentRecord {
   id: string
   name: string
+  agentType: AgentTypeValue
   commission: number
   commissionOpenTrip: number
   commissionPrivateCharter: number
@@ -132,7 +134,7 @@ interface AgentContact {
   addedByName: string | null
 }
 
-const EMPTY_FORM = { name: '', commission: '0', commissionOpenTrip: '0', commissionPrivateCharter: '0', commissionB2B: '0', salespersonId: '', country: '', address: '', email: '', whatsapp: '', note: '', website: '', instagram: '', source: '', currentCondition: '', contract: '', contractFile: '', contractFileName: '' }
+const EMPTY_FORM = { name: '', agentType: '' as AgentTypeValue | '', commission: '0', commissionOpenTrip: '0', commissionPrivateCharter: '0', commissionB2B: '0', salespersonId: '', country: '', address: '', email: '', whatsapp: '', note: '', website: '', instagram: '', source: '', currentCondition: '', contract: '', contractFile: '', contractFileName: '' }
 const EMPTY_CONTACT = { name: '', email: '', whatsapp: '', jobTitle: '', dateOfBirth: '' }
 const ACCENT = 'var(--primary)'
 const TODAY = new Date().toISOString().split('T')[0]
@@ -451,6 +453,7 @@ export default function Agents() {
     setEditing(a)
     setForm({
       name:          a.name,
+      agentType:     a.agentType,
       commission:               String(a.commission),
       commissionOpenTrip:       String(a.commissionOpenTrip),
       commissionPrivateCharter: String(a.commissionPrivateCharter),
@@ -480,6 +483,7 @@ export default function Agents() {
 
   const handleSave = async () => {
     if (!form.name.trim()) return
+    if (!form.agentType) { setSaveError('Choose an agent type: Reseller or Commission Based'); return }
     setSaving(true)
     setSaveError('')
     try {
@@ -490,6 +494,7 @@ export default function Agents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name:          form.name.trim(),
+          agentType:     form.agentType,
           commission:               parseFloat(form.commission) || 0,
           commissionOpenTrip:       parseFloat(form.commissionOpenTrip) || 0,
           commissionPrivateCharter: parseFloat(form.commissionPrivateCharter) || 0,
@@ -979,6 +984,9 @@ export default function Agents() {
                           <div>
                             <div className="font-semibold text-sm leading-tight flex items-center gap-1.5">
                               {a.name}
+                              <StatusBadge size="sm" tone={a.agentType === 'RESELLER' ? 'info' : 'neutral'} className="leading-4">
+                                {AGENT_TYPE_LABEL[a.agentType] ?? a.agentType}
+                              </StatusBadge>
                               {duplicateInfo && (
                                 <StatusBadge size="sm" tone="destructive" className="leading-4">
                                   Duplicate
@@ -1513,6 +1521,31 @@ export default function Agents() {
 
             {/* Form */}
             <div className="flex-1 p-6 space-y-5 overflow-y-auto">
+
+              {/* Agent type — Reseller vs Commission Based (each has its own T&C) */}
+              <div className="space-y-1.5">
+                <Label id="agent-type-label" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Agent Type <span className="text-destructive">*</span></Label>
+                <RadioGroup
+                  aria-labelledby="agent-type-label"
+                  value={form.agentType}
+                  onValueChange={v => { setForm(f => ({ ...f, agentType: v as AgentTypeValue })); setSaveError('') }}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                >
+                  {AGENT_TYPES.map(t => (
+                    <Label
+                      key={t}
+                      htmlFor={`agent-type-${t}`}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors ${form.agentType === t ? 'border-primary bg-primary/10' : 'hover:bg-muted/40'}`}
+                    >
+                      <RadioGroupItem value={t} id={`agent-type-${t}`} className="mt-0.5" />
+                      <span className="space-y-0.5">
+                        <span className="block text-sm font-semibold">{AGENT_TYPE_LABEL[t]}</span>
+                        <span className="block text-[11px] font-normal text-muted-foreground leading-snug">{AGENT_TYPE_DESCRIPTION[t]}</span>
+                      </span>
+                    </Label>
+                  ))}
+                </RadioGroup>
+              </div>
 
               {/* Name */}
               <div className="space-y-1.5">

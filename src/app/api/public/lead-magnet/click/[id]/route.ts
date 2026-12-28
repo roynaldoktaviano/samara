@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { resolveTenantByLookup } from '@/lib/resolve-tenant'
 import { isHttpUrl } from '@/lib/url-safety'
 import { clickSignatureValid, SCANNER_UA } from '@/lib/lead-magnet-tracking'
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       )
       if (match) {
         const now = new Date()
-        const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || null
+        const ip = getClientIp(req)
         await match.db.leadMagnetClick.create({ data: { sendId: id, url: url.slice(0, 2000), ipAddress: ip?.slice(0, 64) ?? null, userAgent: ua.slice(0, 1000) } })
         await match.db.leadMagnetSend.update({ where: { id }, data: { clickCount: { increment: 1 }, lastClickUrl: url.slice(0, 2000) } })
         await match.db.leadMagnetSend.updateMany({ where: { id, clickedAt: null }, data: { clickedAt: now } })

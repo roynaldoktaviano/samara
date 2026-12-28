@@ -13,6 +13,7 @@ import { renumberTripYear } from '@/lib/openTripNumbering'
 import { syncLeadStageFromBooking } from '@/lib/lead-stage-auto'
 import { linkBookingDealAfterCreate } from '@/lib/deal-booking'
 import { sendPushToUsers } from '@/lib/push'
+import { requireBookingEditor, hasBookingAccess, stripPassport } from '@/lib/booking-access'
 
 function paymentStatus(depositPaid: number, totalPrice: number): 'pending' | 'partially_paid' | 'fully_paid' {
   if (depositPaid <= 0)          return 'pending'
@@ -47,7 +48,16 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
       },
     })
     if (!booking) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    return NextResponse.json(booking.yacht ? { ...booking, yacht: { ...booking.yacht, cabins: sortCabins(booking.yacht.cabins) } } : booking)
+    const sorted = booking.yacht ? { ...booking, yacht: { ...booking.yacht, cabins: sortCabins(booking.yacht.cabins) } } : booking
+    // Every role reads this (Trip Calendar popups), but guest passports are for booking roles
+    // only. masterFormToken goes too: it's the guest-form link key, which opens every guest's
+    // passport, DOB, address and medical data (see /api/booking-form/[token]).
+    if (await hasBookingAccess(session, db)) return NextResponse.json(sorted)
+    return NextResponse.json({
+      ...sorted,
+      masterFormToken: null,
+      guests: sorted.guests.map(g => ({ ...g, customer: g.customer ? stripPassport(g.customer) : g.customer })),
+    })
   } catch (error) {
     console.error('Error fetching booking:', error)
     return NextResponse.json({ error: 'Failed to fetch booking' }, { status: 500 })
@@ -55,9 +65,9 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
 }
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await getServerSession(authOptions)
-  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const db = await getDb(session)
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { session, db } = access
   const tripSheetId = await getTenantSecret((session.user as { tenantId?: string }).tenantId ?? '', 'tripSheetGoogleSheetId')
   try {
     const { id } = await params
@@ -235,9 +245,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await getServerSession(authOptions)
-  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const db = await getDb(session)
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { session, db } = access
   const tripSheetId = await getTenantSecret((session.user as { tenantId?: string }).tenantId ?? '', 'tripSheetGoogleSheetId')
   try {
     const { id }  = await params

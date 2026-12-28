@@ -54,6 +54,8 @@ interface HistoryEntry {
   notes: string | null; by: string | null
   unitCost: number | null; supplier: string | null
   poNumber: string | null; grNumber: string | null
+  // Arrived on a ship/galley → used up there, not stock in (see the history API).
+  usage?: boolean
 }
 interface StockEntry { locationId: string; locationName: string; locationType: string; qty: number; costPerUnit: number }
 interface LotEntry { id: string; locationId: string; locationName: string; quantity: number; costPerUnit: number; batch: string | null; expiresAt: string | null; createdAt: string }
@@ -1252,6 +1254,7 @@ const TYPE_META: Record<string, { label: string; color: string; bg: string }> = 
 // Stock movements store a positive quantity; the direction comes from the type, or for
 // ADJUSTMENT/CONSUME from which side has a location (from only = out, to only = in).
 function isOutflow(entry: HistoryEntry) {
+  if (entry.usage) return false
   if (entry.type === 'TRANSFER_OUT' || entry.type === 'CONSUME') return true
   if (entry.type === 'TRANSFER_IN' || entry.type === 'RECEIVE' || entry.type === 'RECEIPT' || entry.type === 'INITIAL') return false
   if (entry.type === 'TRANSFER') return !!entry.fromLocation
@@ -1259,7 +1262,9 @@ function isOutflow(entry: HistoryEntry) {
 }
 
 function TimelineRow({ entry, item }: { entry: HistoryEntry; item: UnitInfo }) {
-  const meta = TYPE_META[entry.type] ?? { label: entry.type, color: 'text-muted-foreground', bg: 'bg-muted' }
+  const meta = entry.usage
+    ? { label: 'Used on Board', color: 'text-muted-foreground', bg: 'bg-muted' }
+    : TYPE_META[entry.type] ?? { label: entry.type, color: 'text-muted-foreground', bg: 'bg-muted' }
   // Stock movements come in base units (ml); GR receipts already in the purchase unit.
   const inBase = entry.unit === item.baseUnit
   const qty = inBase ? displayQty(item, entry.qty) : null
@@ -1268,7 +1273,7 @@ function TimelineRow({ entry, item }: { entry: HistoryEntry; item: UnitInfo }) {
     <div className="flex gap-3 py-2.5 group">
       <div className="flex flex-col items-center gap-1 shrink-0">
         <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${meta.bg} ${meta.color}`}>
-          {entry.type === 'RECEIVE' || entry.type === 'RECEIPT' || entry.type === 'INITIAL' ? '↓' : entry.type === 'TRANSFER' || entry.type === 'TRANSFER_IN' || entry.type === 'TRANSFER_OUT' ? '→' : entry.type === 'CONSUME' ? '↑' : '±'}
+          {entry.usage ? '↑' : entry.type === 'RECEIVE' || entry.type === 'RECEIPT' || entry.type === 'INITIAL' ? '↓' : entry.type === 'TRANSFER' || entry.type === 'TRANSFER_IN' || entry.type === 'TRANSFER_OUT' ? '→' : entry.type === 'CONSUME' ? '↑' : '±'}
         </div>
       </div>
       <div className="flex-1 min-w-0 pb-2.5 border-b group-last:border-0">
@@ -1288,8 +1293,9 @@ function TimelineRow({ entry, item }: { entry: HistoryEntry; item: UnitInfo }) {
             </div>
           </div>
           <div className="text-right shrink-0">
-            <p className={`text-sm font-bold ${isOutflow(entry) ? 'text-destructive' : 'text-success'}`}>
-              {isOutflow(entry) ? '-' : '+'}{qty ? `${formatNumber(qty.qty, { decimals: 3 })} ${qty.unit}` : `${entry.qty} ${entry.unit}`}
+            {/* Usage on board doesn't change stock (it already left at Transfer Out), so no +/- */}
+            <p className={`text-sm font-bold ${entry.usage ? 'text-muted-foreground' : isOutflow(entry) ? 'text-destructive' : 'text-success'}`}>
+              {entry.usage ? '' : isOutflow(entry) ? '-' : '+'}{qty ? `${formatNumber(qty.qty, { decimals: 3 })} ${qty.unit}` : `${entry.qty} ${entry.unit}`}
             </p>
             {qty?.baseQty != null && <p className="text-[10px] text-muted-foreground">{formatNumber(qty.baseQty, { decimals: 3 })} {qty.baseUnit}</p>}
             {entry.unitCost != null && entry.unitCost > 0 && (

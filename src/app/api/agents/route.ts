@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
 import { AGENT_SAFE_SELECT, toSafeAgent } from '@/lib/agent-select'
+import { isAgentType } from '@/lib/agent-type'
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest) {
     const agents = await db.agent.findMany({
       where: all ? undefined : { isActive: true },
       select: {
-        id: true, name: true, commission: true, commissionOpenTrip: true, commissionPrivateCharter: true, commissionB2B: true, isActive: true, createdAt: true,
+        id: true, name: true, agentType: true, commission: true, commissionOpenTrip: true, commissionPrivateCharter: true, commissionB2B: true, isActive: true, createdAt: true,
         country: true, address: true, email: true, whatsapp: true, note: true, website: true, instagram: true, source: true, currentCondition: true, contract: true, contractFileName: true,
         calendarToken: true, calendarActive: true,
         portalPasswordHash: true, portalActive: true,
@@ -53,10 +54,13 @@ export async function POST(request: NextRequest) {
   const db = await getDb(session)
   try {
     const body = await request.json()
-    const { name, commission, commissionOpenTrip, commissionPrivateCharter, commissionB2B, salespersonId, country, address, email, whatsapp, note, website, instagram, source, currentCondition, contract, contractFile, contractFileName } = body
+    const { name, agentType, commission, commissionOpenTrip, commissionPrivateCharter, commissionB2B, salespersonId, country, address, email, whatsapp, note, website, instagram, source, currentCondition, contract, contractFile, contractFileName } = body
 
     if (!name) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 })
+    }
+    if (!isAgentType(agentType)) {
+      return NextResponse.json({ error: 'Agent type is required (Reseller or Commission Based)' }, { status: 400 })
     }
 
     const duplicate = await db.agent.findFirst({
@@ -70,6 +74,7 @@ export async function POST(request: NextRequest) {
     const agent = await db.agent.create({
       data: {
         name,
+        agentType,
         commission:                   commission ? parseFloat(commission) : 0,
         commissionOpenTrip:           commissionOpenTrip ? parseFloat(commissionOpenTrip) : 0,
         commissionPrivateCharter:     commissionPrivateCharter ? parseFloat(commissionPrivateCharter) : 0,

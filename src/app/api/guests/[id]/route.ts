@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
+import { requireBookingEditor } from '@/lib/booking-access'
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const db = await getDb()
@@ -22,10 +23,10 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
 }
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { id } = await params
     const body = await request.json()
@@ -96,10 +97,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { id } = await params
     const { customerId } = await request.json()
@@ -122,10 +123,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 }
 
 export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { id } = await params
     await db.bookingGuest.delete({ where: { id } })

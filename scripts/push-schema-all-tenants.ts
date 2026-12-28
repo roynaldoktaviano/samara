@@ -31,7 +31,10 @@ async function main() {
 
   for (const t of tenants) {
     console.log(`→ Pushing schema to "${t.slug}"...`)
-    const result = spawnSync('npx', ['prisma', 'db', 'push', '--skip-generate', '--accept-data-loss'], {
+    // No --accept-data-loss: on a tenant that has drifted from the schema (e.g. Siloina) it would
+    // silently drop columns, enum values and their data. Without it Prisma stops and reports the
+    // destructive change for that tenant; review it (prisma migrate diff) and handle it by hand.
+    const result = spawnSync('npx', ['prisma', 'db', 'push', '--skip-generate'], {
       env: {
         ...process.env,
         DATABASE_URL: t.databaseUrl,

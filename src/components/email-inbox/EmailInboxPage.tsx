@@ -9,6 +9,7 @@ import { useFileDrop } from '@/hooks/useFileDrop'
 import {
   Search, Send, Loader2, Mail, Paperclip, X, Star, Pencil, ArrowLeft, Inbox,
   Reply, Forward, Trash2, ChevronLeft, ChevronRight, Plus, PanelRight, Archive, ArchiveRestore, Undo2, Save,
+  Check, CheckCheck,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -66,6 +67,10 @@ interface Message {
   status: 'PENDING' | 'SENT' | 'DELIVERED' | 'FAILED'
   sentByName: string | null
   createdAt: string
+  // Open tracking (src/lib/email-open-tracking.ts): null = sent without the pixel, unknown
+  openCount?: number | null
+  openedAt?: string | null
+  lastOpenedAt?: string | null
 }
 interface ConversationDetail extends Omit<ConversationSummary, 'messageCount' | 'hasReply' | 'hasInbound' | 'awaitingSince' | 'attachmentUrls'> {
   messages: Message[]
@@ -1029,7 +1034,10 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
             <p className="text-sm font-semibold truncate">{name}</p>
-            <span className="text-xs text-muted-foreground shrink-0">{fmtListTime(m.createdAt)}</span>
+            <span className="text-xs text-muted-foreground shrink-0 inline-flex items-center gap-1">
+              {out && <OpenStatus m={m} compact />}
+              {fmtListTime(m.createdAt)}
+            </span>
           </div>
           <p className="text-xs text-muted-foreground truncate">{snippet}</p>
         </div>
@@ -1055,6 +1063,7 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
             {/* Phone: short time so the sender's name/email keep the room. */}
             <span className="text-xs text-muted-foreground md:hidden">{fmtListTime(m.createdAt)}</span>
             <span className="text-xs text-muted-foreground hidden md:inline">{formatDate(m.createdAt, 'datetime')}</span>
+            {out && <OpenStatus m={m} />}
             <div className="mt-1 flex items-center gap-0.5">
               <Button type="button" variant="ghost" size="icon" onClick={onReply} title="Reply" aria-label="Reply" className={iconBtn}><Reply className="h-4 w-4" /></Button>
               <Button type="button" variant="ghost" size="icon" onClick={onForward} title="Forward" aria-label="Forward" className={iconBtn}><Forward className="h-4 w-4" /></Button>
@@ -1090,6 +1099,32 @@ function MessageItem({ m, detail, expanded, onToggle, onReply, onForward }: {
         {out && m.status === 'PENDING' && <p className="text-xs mt-2 text-muted-foreground">Sending…</p>}
       </div>
     </div>
+  )
+}
+
+/**
+ * Read receipt of an email we sent: Opened (first open time, count in the tooltip) or Sent / not
+ * opened yet. Nothing for mail sent before tracking existed, or still sending / failed.
+ */
+function OpenStatus({ m, compact }: { m: Message; compact?: boolean }) {
+  if (m.openCount == null || (m.status !== 'SENT' && m.status !== 'DELIVERED')) return null
+  if (m.openedAt) {
+    const count = m.openCount ?? 1
+    const title = `Opened ${formatDate(m.openedAt, 'datetime')}`
+      + (count > 1 && m.lastOpenedAt ? ` · ${count} opens, last ${formatDate(m.lastOpenedAt, 'datetime')}` : '')
+      + ' — a signal, not proof (some mail apps load images automatically)'
+    return (
+      <span title={title} className="inline-flex items-center gap-1 text-xs text-success">
+        <CheckCheck className="h-3.5 w-3.5" />
+        {!compact && <>Opened {fmtListTime(m.openedAt)}{count > 1 ? ` · ${count}×` : ''}</>}
+      </span>
+    )
+  }
+  return (
+    <span title="Sent — not opened yet (or the guest's mail app blocks images)" className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <Check className="h-3.5 w-3.5" />
+      {!compact && 'Not opened yet'}
+    </span>
   )
 }
 

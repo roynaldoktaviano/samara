@@ -184,7 +184,16 @@ export function createWhatsappWebhookHandlers(endpointBrand?: WhatsappBrand) {
 
     const rawBody = await request.text()
     const appSecret = await brandSecret(tenant.id, 'appSecret')
-    if (appSecret && !verifySignature(rawBody, request.headers.get('x-hub-signature-256'), appSecret)) {
+    // Fail closed: without an App Secret there's no way to tell Meta's calls from anyone POSTing
+    // fake inbound messages/leads to ?tenant=<slug>. A non-2xx makes Meta redeliver for ~7 days,
+    // so messages arriving while the secret is missing aren't lost once it's set in tenant
+    // secrets. WHATSAPP_ALLOW_UNSIGNED=1 is an emergency switch only.
+    if (!appSecret) {
+      if (process.env.WHATSAPP_ALLOW_UNSIGNED !== '1') {
+        console.error(`[whatsapp webhook] "${tenant.slug}"${endpointBrand ? ` (${endpointBrand})` : ''}: no WhatsApp App Secret configured — rejecting unsigned webhook`)
+        return NextResponse.json({ error: 'Webhook signing is not configured' }, { status: 401 })
+      }
+    } else if (!verifySignature(rawBody, request.headers.get('x-hub-signature-256'), appSecret)) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
     }
 

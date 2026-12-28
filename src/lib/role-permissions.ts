@@ -21,6 +21,8 @@ export const ALL_ROLES: Role[] = [
 const ALWAYS_ON: Partial<Record<Role, string[]>> = {
   ADMIN: ['users', 'roles'],
   SUPER_ADMIN: ['users', 'roles'],
+  // How a Cruise Director asks Sales to bill an onboard extra — part of the job, never toggled off.
+  CRUISE_DIRECTOR: ['my-service-requests'],
 }
 
 // Personal modules every login account gets regardless of role or admin override — e.g.
@@ -58,7 +60,11 @@ export function effectiveModulesFromOverride(role: Role, overrideModules: string
   // Flywire Links is part of the Payments workflow (its button lives in Generate Invoice) —
   // whoever can open Payments gets it, so saved overrides from before it existed still show it.
   const withFlywire = withContacts.includes('payments') ? [...withContacts, 'finance-flywire'] : withContacts
-  const modules = withFlywire
+  // Service Invoices (28 Dec 2026) belong to the booking/payment workflow — whoever can open
+  // Bookings or Payments gets it, so override rows saved before it existed still show it.
+  // Finance handles Additional Services invoices inside Payments (own tab) — the page is Sales'.
+  const withServiceInvoices = withFlywire.includes('bookings') ? [...withFlywire, 'service-invoices'] : withFlywire
+  const modules = withServiceInvoices
   const forced = getForcedModules(role)
   const blocked = NEVER_ON[role]
   return Array.from(new Set([...modules, ...forced])).filter(m => !blocked?.(m))

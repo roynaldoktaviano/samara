@@ -6,7 +6,7 @@ import type { FeedRow } from '@/lib/ad-offline-feed'
 // read by Marketing › Sheet Sync Log. Logging never breaks a sync: a failed write (e.g. the tables
 // are not pushed to this tenant's DB yet) is only console-logged.
 
-export type SheetSyncJob = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS' | 'META_CAPI' | 'META_ADS_STATS'
+export type SheetSyncJob = 'OFFLINE_SHEETS' | 'OFFLINE_FEED' | 'GOOGLE_ADS_CONVERSIONS' | 'META_CAPI' | 'META_ADS_STATS' | 'GOOGLE_ADS_STATS'
 export type SheetSyncStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED'
 
 export const SHEET_SYNC_JOBS: Record<SheetSyncJob, { label: string; schedule: string }> = {
@@ -17,6 +17,8 @@ export const SHEET_SYNC_JOBS: Record<SheetSyncJob, { label: string; schedule: st
   META_CAPI: { label: 'Meta Conversions API (AC / Invoice / Purchase)', schedule: 'Live (every minute) + daily 00:00 WITA' },
   // Not a sheet: Meta Ads Insights → MetaAdDailyStat (src/lib/meta-ads-insights.ts)
   META_ADS_STATS: { label: 'Meta Ads stats (plays / watch time / spend)', schedule: 'Daily 03:30 + 14:30 WITA' },
+  // Not a sheet: Google Ads API → GoogleAdsDailyStat (src/lib/google-ads-insights.ts)
+  GOOGLE_ADS_STATS: { label: 'Google Ads stats (clicks / conversions / cost)', schedule: 'Daily 04:00 + 15:00 WITA' },
 }
 
 export interface SheetSyncRowInput {

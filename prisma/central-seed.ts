@@ -3,6 +3,14 @@ import bcrypt from 'bcryptjs'
 
 const db = new PrismaClient()
 
+// Tenant DB URLs come from the environment. They were hardcoded here (with the Neon owner
+// password) and committed to git; never put credentials back in this file.
+function requireEnv(name: string): string {
+  const v = process.env[name]
+  if (!v) throw new Error(`Set ${name} to run the central seed`)
+  return v
+}
+
 async function main() {
   // Super admin
   // Password only used when the account is first created — never reset on re-seed.
@@ -24,8 +32,8 @@ async function main() {
     create: {
       name: 'Samara Yachting',
       slug: 'samara',
-      databaseUrl: 'postgresql://neondb_owner:npg_ftKp2Abn9gEO@ep-raspy-bird-aor9pld0-pooler.c-2.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&pgbouncer=true&connection_limit=5&pool_timeout=30',
-      directUrl: 'postgresql://neondb_owner:npg_ftKp2Abn9gEO@ep-raspy-bird-aor9pld0.c-2.ap-southeast-1.aws.neon.tech/neondb?sslmode=require',
+      databaseUrl: requireEnv('SEED_SAMARA_DATABASE_URL'),
+      directUrl: requireEnv('SEED_SAMARA_DIRECT_URL'),
     },
   })
   console.log('✅ Tenant samara:', samara.id)
@@ -37,8 +45,8 @@ async function main() {
     create: {
       name: 'Siloina',
       slug: 'siloina',
-      databaseUrl: 'postgresql://neondb_owner:npg_ftKp2Abn9gEO@ep-raspy-bird-aor9pld0-pooler.c-2.ap-southeast-1.aws.neon.tech/siloina?sslmode=require&channel_binding=require&pgbouncer=true&connection_limit=5&pool_timeout=30',
-      directUrl: 'postgresql://neondb_owner:npg_ftKp2Abn9gEO@ep-raspy-bird-aor9pld0.c-2.ap-southeast-1.aws.neon.tech/siloina?sslmode=require',
+      databaseUrl: requireEnv('SEED_SILOINA_DATABASE_URL'),
+      directUrl: requireEnv('SEED_SILOINA_DIRECT_URL'),
     },
   })
   console.log('✅ Tenant siloina:', siloina.id)

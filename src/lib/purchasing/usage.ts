@@ -1,5 +1,6 @@
 import type { PrismaClient, StockConsumptionMode, StockLocationType } from '@prisma/client'
 import { effectiveConsumptionMode } from '@/lib/purchasing/consumptionMode'
+import type { Treatment } from '@/lib/purchasing/treatment'
 
 export interface UsageLocation {
   type: StockLocationType | string
@@ -23,6 +24,17 @@ export function shipUsageOnArrival(from: UsageLocation | null, to: UsageLocation
   if (toExpensed && !fromExpensed) return { sign: 1, yachtId: to.yachtId }
   if (fromExpensed && !toExpensed) return { sign: -1, yachtId: from!.yachtId }
   return null
+}
+
+/**
+ * Whether goods landing at their final destination are used up there and so never become stock
+ * (no StockLot): a ship/galley (EXPENSE_ON_RECEIVE) — on a yacht only the POS bar holds stock,
+ * which is where beverages are routed (shipArrivalRouter). ASSETs are the exception: without a
+ * Room/Category they're still held as stock until registered in the ship Inventory. The arrival
+ * movement is still written, so the usage (pemakaian) and its cost stay on record.
+ */
+export function usedUpOnArrival(dest: UsageLocation, treatment: Treatment): boolean {
+  return effectiveConsumptionMode(dest) === 'EXPENSE_ON_RECEIVE' && treatment !== 'ASSET'
 }
 
 type ArrivalLocation = UsageLocation & { id: string }

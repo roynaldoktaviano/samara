@@ -7,6 +7,7 @@ import { roleMatches } from '@/lib/role-utils'
 import { sendPushToUsers } from '@/lib/push'
 import { isDuplicateAgent } from '@/lib/agent-duplicate'
 import { AGENT_SAFE_SELECT, toSafeAgent } from '@/lib/agent-select'
+import { isAgentType } from '@/lib/agent-type'
 
 async function requireManage() {
   const session = await getServerSession(authOptions)
@@ -58,9 +59,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       return NextResponse.json(toSafeAgent(agent))
     }
 
-    const { name, commission, commissionOpenTrip, commissionPrivateCharter, commissionB2B, isActive, salespersonId, country, address, email, whatsapp, note, website, instagram, source, currentCondition, contract, contractFile, contractFileName } = body
+    const { name, agentType, commission, commissionOpenTrip, commissionPrivateCharter, commissionB2B, isActive, salespersonId, country, address, email, whatsapp, note, website, instagram, source, currentCondition, contract, contractFile, contractFileName } = body
 
     if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 })
+    if (agentType !== undefined && !isAgentType(agentType)) {
+      return NextResponse.json({ error: 'Invalid agent type' }, { status: 400 })
+    }
 
     const duplicate = await db.agent.findFirst({
       where: { name: { equals: name.trim(), mode: 'insensitive' }, NOT: { id } },
@@ -76,6 +80,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       where: { id },
       data: {
         name,
+        agentType:                   agentType !== undefined ? agentType : undefined,
         commission:                  commission               !== undefined ? parseFloat(String(commission)) || 0               : undefined,
         commissionOpenTrip:          commissionOpenTrip       !== undefined ? parseFloat(String(commissionOpenTrip)) || 0       : undefined,
         commissionPrivateCharter:    commissionPrivateCharter !== undefined ? parseFloat(String(commissionPrivateCharter)) || 0 : undefined,

@@ -43,6 +43,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       cc: extra.cc,
       bcc: extra.bcc,
       status: 'PENDING',
+      openCount: 0,
       sentByUserId: session.user.id,
       sentByName: session.user.name ?? session.user.email ?? 'Admin',
     },
@@ -77,6 +78,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         smtp,
         cc: extra.cc,
         bcc: extra.bcc,
+        trackingId: message.id,
       })
     : { ok: false, error: 'No tenant on session' }
 

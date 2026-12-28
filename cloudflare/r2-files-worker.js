@@ -33,6 +33,10 @@ export default {
     }
     // No bucket listing, no path tricks.
     if (!key || key.endsWith('/') || key.split('/').includes('..')) return new Response('Not found', { status: 404 })
+    // private/… holds HR documents (KTP, passports, CVs) and Drive files. The ERP serves those only
+    // via /api/files/private (session + role check → 5-minute signed S3 URL), never through this
+    // public proxy, so refuse them here before the cache or the bucket is touched.
+    if (key.startsWith('private/')) return new Response('Not found', { status: 404, headers: corsHeaders() })
 
     const range = request.headers.get('range')
     const cache = caches.default

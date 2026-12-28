@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import { customerAccessScope, isOwnGuestsOnly } from '@/lib/customer-access'
+import { hasBookingAccess, stripPassport } from '@/lib/booking-access'
 import type { Prisma } from '@prisma/client'
 
 export async function GET(request: NextRequest) {
@@ -20,12 +21,15 @@ export async function GET(request: NextRequest) {
     // picker that reads this list (Booking wizard, Calendar, Waiting List).
     const role = (session.user as { role?: string }).role
     const where: Prisma.CustomerWhereInput = { deletedAt: null, AND: [customerAccessScope(role, session.user.id)] }
+    // Guest passports are for booking roles only (src/lib/booking-access.ts) — hidden from the
+    // response and not searchable either, so they can't be probed digit by digit.
+    const seesPassport = await hasBookingAccess(session, db)
     if (search) {
       where.OR = [
         { name:     { contains: search, mode: 'insensitive' } },
         { email:    { contains: search, mode: 'insensitive' } },
         { phone:    { contains: search, mode: 'insensitive' } },
-        { passport: { contains: search, mode: 'insensitive' } },
+        ...(seesPassport ? [{ passport: { contains: search, mode: 'insensitive' as const } }] : []),
       ]
     }
 
@@ -67,7 +71,7 @@ export async function GET(request: NextRequest) {
       const { guestOf, bookings, ...rest } = c
       const bookingIds = new Set([...bookings.map(b => b.id), ...guestOf.map(g => g.bookingId)])
       return {
-        ...rest,
+        ...(seesPassport ? rest : stripPassport(rest)),
         totalBookings: bookingIds.size,
         totalSpent: bookings.reduce((s, b) => s + b.totalPrice, 0),
         isSubscribed: isEligible ? !unsubscribedSet.has(c.email!.toLowerCase()) : null,

@@ -8,10 +8,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { formatDate, formatMoney } from '@/lib/format'
 import { LEAD_STAGE_LABEL, LEAD_STAGE_COLOR, type LeadStage } from '@/lib/lead-pipeline'
 import { DetailList, LinkedRow, RecordSection, Tile } from '@/components/shared/RecordPage'
+import { AGENT_TYPE_LABEL, type AgentTypeValue } from '@/lib/agent-type'
 
 interface AgentProfile {
   agent: {
-    id: string; name: string; isActive: boolean; country: string | null; email: string | null; whatsapp: string | null
+    id: string; name: string; agentType: AgentTypeValue; isActive: boolean; country: string | null; email: string | null; whatsapp: string | null
     website: string | null; instagram: string | null
     commissionOpenTrip: number; commissionPrivateCharter: number; commissionB2B: number
     createdAt: string; bookings: number; salespersonName: string | null
@@ -106,6 +107,7 @@ export default function AgentProfileSheet({ agentId, onClose, onOpenDeal }: {
 
               <RecordSection title="Commission" icon={Percent} tone="gold">
                 <DetailList empty="No commission set" rows={[
+                  [BriefcaseBusiness, 'Agent Type', AGENT_TYPE_LABEL[a.agentType] ?? null],
                   [Percent, 'Open Trip', pct(a.commissionOpenTrip)],
                   [Percent, 'Private Charter', pct(a.commissionPrivateCharter)],
                   [Percent, 'B2B', pct(a.commissionB2B)],

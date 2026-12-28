@@ -52,6 +52,13 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   // GR IDs that are already shown as RECEIVE entries — skip their RECEIPT stock movements
   const grIds = new Set(receiptItems.map(ri => ri.receipt.id))
 
+  // Arrival on a ship/galley is usage (pemakaian), not stock in: the goods left stock at the
+  // source (Transfer Out) or never were stock (PO straight to the ship). A reversal (ship → stock,
+  // negative cost) is a real stock in, so it isn't flagged.
+  const isShipUsage = (m: { type: string; usageType: string | null; totalCost: number | null }) =>
+    (m.type === 'TRANSFER_IN' || m.type === 'RECEIPT') && (m.usageType === 'SHIP_USAGE' || m.usageType === 'MAINTENANCE') && (m.totalCost ?? 0) >= 0
+  const usedGrIds = new Set(movements.filter(m => m.type === 'RECEIPT' && m.referenceId && isShipUsage(m)).map(m => m.referenceId!))
+
   const baseUnit = item?.baseUnit ?? ''
   const purchaseUnit = item?.purchaseUnit ?? baseUnit
 
@@ -74,6 +81,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
         supplier: null as string | null,
         poNumber: null as string | null,
         grNumber: null as string | null,
+        usage: isShipUsage(m),
       })),
     ...receiptItems.map(ri => ({
       id: ri.id,
@@ -89,6 +97,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
       supplier: ri.receipt.order.supplierName,
       poNumber: ri.receipt.order.poNumber,
       grNumber: ri.receipt.grNumber,
+      usage: usedGrIds.has(ri.receipt.id),
     })),
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
 

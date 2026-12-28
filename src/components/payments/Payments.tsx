@@ -32,6 +32,8 @@ import { getAgentCommissionPct } from '@/lib/agent-commission'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { StatusBadge, type StatusTone } from '@/components/ui/status-badge'
 import CreateFlywireLinkDialog, { partLabel } from '@/components/finance/flywire/CreateFlywireLinkDialog'
+import { ServiceInvoiceDetail } from '@/components/service-invoices/ServiceInvoiceDetail'
+import type { ServiceInvoiceStatusValue } from '@/lib/service-invoice-shared'
 
 interface Bank {
   id: string
@@ -115,6 +117,44 @@ const STATUS_CONFIG: Record<string, { label: string; tone: StatusTone; icon: Rea
   refunded:             { label: 'Refunded',         tone: 'info',        icon: XCircle },
 }
 
+/** Additional Services invoice (src/components/service-invoices) — listed in its own tab here. */
+type ServiceInvoiceRow = {
+  id: string
+  invoiceNumber: string
+  bookingId: string
+  status: ServiceInvoiceStatusValue
+  currency: string
+  total: number
+  paymentMethod: string | null
+  paymentLink: string | null
+  createdByName: string | null
+  confirmedByName: string | null
+  createdAt: string
+  items: { name: string }[]
+  booking: {
+    bookingCode: string
+    tripType: string
+    customer: { name: string }
+    agent: { name: string } | null
+    yacht: { name: string; model: string | null } | null
+    openTrip: { title: string; yacht: { name: string } | null } | null
+  }
+}
+
+/** Service invoice status → the Payments status it lines up with (drafts stay with Sales). */
+const SERVICE_TO_PAYMENT_STATUS: Partial<Record<ServiceInvoiceStatusValue, string>> = {
+  requested: 'requested', issued: 'invoice_ready', pending_confirmation: 'pending_confirmation', paid: 'confirmed', cancelled: 'cancelled',
+}
+
+type PaymentSource = 'all' | 'booking' | 'service'
+
+/** One line of the list — a charter payment or an Additional Services invoice. */
+type ListRow =
+  | { kind: 'booking'; id: string; status: string; createdAt: string; vessel: string | null; p: Payment }
+  | { kind: 'service'; id: string; status: string; createdAt: string; vessel: string | null; s: ServiceInvoiceRow }
+
+const serviceTrip = (s: ServiceInvoiceRow) =>
+  s.booking.tripType === 'OPEN_TRIP' ? (s.booking.openTrip?.title ?? s.booking.openTrip?.yacht?.name ?? null) : (s.booking.yacht?.name ?? null)
 
 const CONVERT_CURRENCIES = ['EUR', 'IDR', 'SGD', 'AUD', 'GBP'] as const
 
@@ -164,6 +204,12 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
   const [proofPreview, setProofPreview] = useState<string | null>(null)
   const [proofLoading, setProofLoading] = useState(false)
   const [tableView,    setTableView]    = useState<'payments' | 'refunds' | 'trip-sheet'>('payments')
+  // Booking (charter) invoices vs Additional Services invoices — "All" shows both in one list.
+  const [source,       setSource]       = useState<PaymentSource>('all')
+  const [svcInvoices,  setSvcInvoices]  = useState<ServiceInvoiceRow[]>([])
+  const [svcOpenId,    setSvcOpenId]    = useState<string | null>(null)
+  const [svcLoaded,    setSvcLoaded]    = useState(false)
+  const [svcLinkDone,  setSvcLinkDone]  = useState<string | null>(null)
 
   /* generate invoice */
   const [genInvSaving,       setGenInvSaving]      = useState(false)
@@ -269,37 +315,55 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
   }, [])
 
   useEffect(() => { fetchPayments() }, [fetchPayments])
+
+  const loadServiceInvoices = useCallback(async (): Promise<ServiceInvoiceRow[]> => {
+    const res = await fetch('/api/service-invoices').catch(() => null)
+    const list = res?.ok ? await res.json().catch(() => []) : []
+    return (Array.isArray(list) ? list : []).filter((s: ServiceInvoiceRow) => s.status !== 'draft')
+  }, [])
+  const fetchServiceInvoices = useCallback(() => { loadServiceInvoices().then(setSvcInvoices) }, [loadServiceInvoices])
+  useEffect(() => {
+    let alive = true
+    loadServiceInvoices().then(list => { if (alive) { setSvcInvoices(list); setSvcLoaded(true) } })
+    return () => { alive = false }
+  }, [loadServiceInvoices])
   useEffect(() => { if (isFinance) { fetchRefundBookings(); fetchRefundHistory() } }, [fetchRefundBookings, fetchRefundHistory, isFinance])
 
   useEffect(() => {
     fetch('/api/banks').then(r => r.json()).then(d => setBanks(Array.isArray(d) ? d.filter((b: Bank) => b.isActive) : [])).catch(() => {})
   }, [])
 
+  const bookingRows: ListRow[] = payments.map(p => ({
+    kind: 'booking', id: p.id, status: p.status, createdAt: p.createdAt, vessel: p.booking.yacht?.name ?? null, p,
+  }))
+  const serviceRows: ListRow[] = svcInvoices.map(s => ({
+    kind: 'service', id: s.id, status: SERVICE_TO_PAYMENT_STATUS[s.status] ?? s.status, createdAt: s.createdAt,
+    vessel: s.booking.openTrip?.yacht?.name ?? s.booking.yacht?.name ?? null, s,
+  }))
+  const scopedRows: ListRow[] = source === 'booking' ? bookingRows
+    : source === 'service' ? serviceRows
+    : [...bookingRows, ...serviceRows].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
   const vessels = Array.from(new Set(
-    payments.map(p => p.booking.yacht?.name).filter(Boolean) as string[]
+    scopedRows.map(r => r.vessel).filter(Boolean) as string[]
   )).sort()
 
   // Rows needing finance action (generate an invoice, or confirm/reject a submitted
   // transfer proof) float to the top so they don't get buried under a long history of
   // already-settled rows — everything else keeps its original (date-desc) order.
   const ACTION_NEEDED_STATUSES = ['pending_confirmation', 'requested']
-  const filtered = payments
-    .filter(p => {
-      if (filter !== 'all' && p.status !== filter) return false
-      if (vesselFilter !== 'all') {
-        const v = p.booking.yacht?.name ?? null
-        if (v !== vesselFilter) return false
-      }
-      if (dateFrom && p.createdAt < dateFrom) return false
-      if (dateTo   && p.createdAt > dateTo + 'T23:59:59') return false
+  const filtered = scopedRows
+    .filter(r => {
+      if (filter !== 'all' && r.status !== filter) return false
+      if (vesselFilter !== 'all' && r.vessel !== vesselFilter) return false
+      if (dateFrom && r.createdAt < dateFrom) return false
+      if (dateTo   && r.createdAt > dateTo + 'T23:59:59') return false
       if (search) {
         const q = search.toLowerCase()
-        return (
-          p.invoiceNumber.toLowerCase().includes(q) ||
-          p.booking.bookingCode.toLowerCase().includes(q) ||
-          p.booking.customer.name.toLowerCase().includes(q) ||
-          (p.submittedByName ?? '').toLowerCase().includes(q)
-        )
+        const hay = r.kind === 'booking'
+          ? [r.p.invoiceNumber, r.p.booking.bookingCode, r.p.booking.customer.name, r.p.submittedByName]
+          : [r.s.invoiceNumber, r.s.booking.bookingCode, r.s.booking.customer.name, r.s.booking.agent?.name, r.s.createdByName, ...r.s.items.map(i => i.name)]
+        return hay.some(h => (h ?? '').toLowerCase().includes(q))
       }
       return true
     })
@@ -311,16 +375,23 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
       return rankOf(a.status) - rankOf(b.status)
     })
 
+  const countStatus = (st: string) => scopedRows.filter(r => r.status === st).length
   const counts = {
-    all:                  payments.length,
-    requested:            payments.filter(p => p.status === 'requested').length,
-    invoice_ready:        payments.filter(p => p.status === 'invoice_ready').length,
-    pending_confirmation: payments.filter(p => p.status === 'pending_confirmation').length,
-    confirmed:            payments.filter(p => p.status === 'confirmed').length,
-    rejected:             payments.filter(p => p.status === 'rejected').length,
-    cancelled:            payments.filter(p => p.status === 'cancelled').length,
-    refunded:             payments.filter(p => p.status === 'refunded').length,
+    all:                  scopedRows.length,
+    requested:            countStatus('requested'),
+    invoice_ready:        countStatus('invoice_ready'),
+    pending_confirmation: countStatus('pending_confirmation'),
+    confirmed:            countStatus('confirmed'),
+    rejected:             countStatus('rejected'),
+    cancelled:            countStatus('cancelled'),
+    refunded:             countStatus('refunded'),
   }
+  const needsFinance = (rows: ListRow[]) => rows.filter(r => ACTION_NEEDED_STATUSES.includes(r.status)).length
+  const sourceTabs: { id: PaymentSource; label: string; total: number; waiting: number }[] = [
+    { id: 'all',     label: 'All',                 total: bookingRows.length + serviceRows.length, waiting: needsFinance(bookingRows) + needsFinance(serviceRows) },
+    { id: 'booking', label: 'Booking',             total: bookingRows.length,                      waiting: needsFinance(bookingRows) },
+    { id: 'service', label: 'Additional Services', total: serviceRows.length,                      waiting: needsFinance(serviceRows) },
+  ]
 
   const totalConfirmed = payments
     .filter(p => p.status === 'confirmed')
@@ -615,12 +686,123 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
   // (p.booking.source, p.amount, ...), so find the real row in the already-loaded list
   // rather than opening a bare {id} stub.
   useEffect(() => {
-    if (!deepLinkId || payments.length === 0) return
+    if (!deepLinkId || deepLinkId.startsWith('svc:') || payments.length === 0) return
     const found = payments.find(p => p.id === deepLinkId)
     if (found) openDetail(found)
     onDeepLinkHandled?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkId, payments])
+
+  // "svc:<bookingId>" — a Service Invoice notice (requested / proof submitted): open that
+  // booking's invoice that's waiting on Finance (else its newest) in the Additional Services tab.
+  if (deepLinkId?.startsWith('svc:') && svcLoaded && svcLinkDone !== deepLinkId) {
+    const bookingId = deepLinkId.slice(4)
+    const mine = svcInvoices.filter(x => x.bookingId === bookingId)
+    const pick = mine.find(x => x.status === 'requested' || x.status === 'pending_confirmation') ?? mine[0]
+    setSvcLinkDone(deepLinkId)
+    setTableView('payments')
+    setSource('service')
+    if (pick) setSvcOpenId(pick.id)
+  }
+  useEffect(() => {
+    if (deepLinkId && deepLinkId === svcLinkDone) onDeepLinkHandled?.()
+  }, [deepLinkId, svcLinkDone, onDeepLinkHandled])
+
+  // ── Additional Services invoice rows (same columns as a charter payment) ──
+  const renderServiceCard = (row: Extract<ListRow, { kind: 'service' }>) => {
+    const sv = row.s
+    const sc = STATUS_CONFIG[row.status]
+    const StatusIcon = sc?.icon ?? Clock
+    const trip = serviceTrip(sv)
+    return (
+      <div key={`svc-${sv.id}`} role="button" tabIndex={0} onClick={() => setSvcOpenId(sv.id)} onKeyDown={e => { if (e.key === 'Enter') setSvcOpenId(sv.id) }}
+        className="rounded-2xl border bg-card px-4 py-3.5 shadow-xs active:bg-muted/40 transition-colors cursor-pointer">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[15px] font-semibold truncate">{sv.booking.customer.name}</p>
+            <p className="text-xs text-muted-foreground truncate mt-0.5">{[trip, sv.items.map(i => i.name).join(', ')].filter(Boolean).join(' · ')}</p>
+          </div>
+          <p className="shrink-0 text-base font-bold tabular-nums">{formatMoney(sv.total, { currency: sv.currency })}</p>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <StatusBadge size="sm" tone={sc?.tone ?? 'neutral'} className="font-semibold">
+            <StatusIcon className="h-3 w-3" /> {sc?.label ?? row.status}
+          </StatusBadge>
+          <span className="text-[11px] text-muted-foreground truncate">
+            {[sv.paymentMethod, formatDate(sv.createdAt)].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <div className="mt-2.5 pt-2 border-t flex items-center gap-2 text-[11px] text-muted-foreground">
+          <Receipt className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <span className="font-mono text-foreground/80 truncate">{sv.invoiceNumber}</span>
+          <span className="truncate">· Additional Services</span>
+          {isFinance && (row.status === 'requested' || row.status === 'pending_confirmation') && (
+            <span className="ml-auto shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary-strong">
+              {row.status === 'requested' ? 'Generate invoice' : 'Review'}
+            </span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const renderServiceRow = (row: Extract<ListRow, { kind: 'service' }>) => {
+    const sv = row.s
+    const sc = STATUS_CONFIG[row.status]
+    const StatusIcon = sc?.icon ?? Clock
+    return (
+      <TableRow key={`svc-${sv.id}`} className="cursor-pointer hover:bg-muted/50 text-sm" onClick={() => setSvcOpenId(sv.id)}>
+        <TableCell>
+          <div className="flex items-center gap-1.5">
+            <Receipt className="h-3.5 w-3.5 text-primary shrink-0" />
+            <div className="min-w-0">
+              <span className="font-mono text-xs font-medium">{sv.invoiceNumber}</span>
+              <div className="text-[10px] text-muted-foreground mt-0.5 truncate max-w-[180px]" title={sv.items.map(i => i.name).join(', ')}>
+                Additional Services{sv.items.length ? ` · ${sv.items.map(i => i.name).join(', ')}` : ''}
+              </div>
+            </div>
+          </div>
+        </TableCell>
+        <TableCell className="hidden sm:table-cell">
+          <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{sv.booking.bookingCode}</span>
+        </TableCell>
+        <TableCell className="font-medium">{sv.booking.customer.name}</TableCell>
+        <TableCell className="font-semibold whitespace-nowrap">{formatMoney(sv.total, { currency: sv.currency })}</TableCell>
+        <TableCell className="hidden md:table-cell text-xs text-muted-foreground whitespace-nowrap">
+          {sv.paymentMethod ?? (sv.paymentLink ? 'Payment link' : '—')}
+        </TableCell>
+        <TableCell className="hidden sm:table-cell text-sm">
+          <div className="font-medium leading-tight">{serviceTrip(sv) ?? '—'}</div>
+          {sv.booking.tripType !== 'OPEN_TRIP' && sv.booking.yacht?.model && (
+            <div className="text-xs text-muted-foreground">{sv.booking.yacht.model}</div>
+          )}
+        </TableCell>
+        <TableCell className="hidden lg:table-cell text-muted-foreground text-xs">{sv.createdByName ?? '—'}</TableCell>
+        <TableCell className="hidden md:table-cell text-muted-foreground text-xs">{formatDate(sv.createdAt)}</TableCell>
+        <TableCell>
+          <StatusBadge size="sm" tone={sc?.tone ?? 'neutral'}>
+            <StatusIcon className="h-3 w-3" />
+            <span className="hidden xs:inline">{sc?.label ?? row.status}</span>
+          </StatusBadge>
+        </TableCell>
+        <TableCell className="hidden lg:table-cell text-xs text-muted-foreground">{sv.confirmedByName ?? '—'}</TableCell>
+        <TableCell className="text-right">
+          <div className="flex justify-end gap-1" onClick={e => e.stopPropagation()}>
+            {isFinance && row.status === 'requested' && (
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs font-medium text-info hover:text-info/80 hover:bg-info/10 gap-1" onClick={() => setSvcOpenId(sv.id)}>
+                <FilePlus className="h-3.5 w-3.5" /><span className="hidden sm:inline">Generate</span>
+              </Button>
+            )}
+            {isFinance && row.status === 'pending_confirmation' && (
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs font-medium text-success hover:text-success/80 hover:bg-success/10 gap-1" onClick={() => setSvcOpenId(sv.id)}>
+                <Eye className="h-3.5 w-3.5" /><span className="hidden sm:inline">Review</span>
+              </Button>
+            )}
+          </div>
+        </TableCell>
+      </TableRow>
+    )
+  }
 
   const tripLabel = (p: Payment) =>
     p.booking.openTrip?.title ?? p.booking.destination ?? p.booking.yacht?.name ?? '—'
@@ -718,7 +900,7 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
               <div>
-                <CardTitle>{tableView === 'payments' ? 'All Payments' : tableView === 'refunds' ? 'Refund Records' : 'Trip Sheet'}</CardTitle>
+                <CardTitle>{tableView === 'payments' ? (source === 'service' ? 'Additional Services' : source === 'booking' ? 'Booking Payments' : 'All Payments') : tableView === 'refunds' ? 'Refund Records' : 'Trip Sheet'}</CardTitle>
                 <CardDescription>
                   {tableView === 'payments' ? `${filtered.length} record(s) found` : tableView === 'refunds' ? `${refundHistory.length} record(s)` : 'Trip-by-trip guest & payment breakdown'}
                 </CardDescription>
@@ -768,6 +950,26 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
           {/* Row 2: status + date filters — payments view only */}
           {tableView === 'payments' && (
             <div className="flex flex-col gap-2">
+
+              {/* Source: charter (booking) invoices vs Additional Services invoices */}
+              <div role="tablist" aria-label="Invoice type" className="flex gap-0.5 rounded-lg border p-0.5 bg-muted/40 w-fit max-w-full overflow-x-auto max-sm:w-full max-sm:grid max-sm:grid-flow-col max-sm:auto-cols-fr">
+                {sourceTabs.map(t => (
+                  <button
+                    key={t.id}
+                    role="tab"
+                    aria-selected={source === t.id}
+                    onClick={() => { setSource(t.id); setVesselFilter('all') }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${source === t.id ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    {t.id === 'service' && <Receipt className="h-3.5 w-3.5" />}
+                    {t.label}
+                    <span className="opacity-60 tabular-nums">{t.total}</span>
+                    {isFinance && t.waiting > 0 && (
+                      <span className="rounded-full bg-primary px-1.5 text-[10px] leading-4 font-semibold text-primary-foreground tabular-nums">{t.waiting}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
 
               {/* Status: dropdown on mobile, chips on sm+ */}
               <div className="sm:hidden">
@@ -950,7 +1152,9 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
               [...Array(5)].map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-2xl" />)
             ) : filtered.length === 0 ? (
               <p className="rounded-2xl border border-dashed py-10 text-center text-sm text-muted-foreground">No payments found</p>
-            ) : filtered.map(p => {
+            ) : filtered.map(row => {
+              if (row.kind === 'service') return renderServiceCard(row)
+              const p = row.p
               const sc = STATUS_CONFIG[p.status]
               const StatusIcon = sc?.icon ?? Clock
               const trip = p.booking.tripType === 'OPEN_TRIP' ? (p.booking.openTrip?.title ?? p.booking.destination) : p.booking.yacht?.name
@@ -1018,7 +1222,9 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                       No payments found
                     </TableCell>
                   </TableRow>
-                ) : filtered.map(p => {
+                ) : filtered.map(row => {
+                  if (row.kind === 'service') return renderServiceRow(row)
+                  const p = row.p
                   const sc = STATUS_CONFIG[p.status]
                   const StatusIcon = sc?.icon ?? Clock
                   return (
@@ -2300,6 +2506,18 @@ export default function Payments({ deepLinkId, onDeepLinkHandled }: { deepLinkId
           </Dialog>
         )
       })()}
+
+      {/* Additional Services invoice — Finance generates (bank / payment link), confirms or rejects proof */}
+      {svcOpenId && (
+        <ServiceInvoiceDetail
+          key={svcOpenId}
+          invoiceId={svcOpenId}
+          open
+          onOpenChange={v => !v && setSvcOpenId(null)}
+          onChanged={fetchServiceInvoices}
+          onOpenInvoice={id => setSvcOpenId(id)}
+        />
+      )}
 
       {/* Flywire payment link for the open invoice */}
       <CreateFlywireLinkDialog

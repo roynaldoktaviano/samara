@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { SignJWT } from 'jose'
 import bcrypt from 'bcryptjs'
 import { db as defaultDb } from '@/lib/db'
@@ -43,9 +44,7 @@ async function findAccountByEmail(email: string, role: PortalLoginRole) {
 }
 
 function getIp(request: NextRequest) {
-  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? request.headers.get('x-real-ip')
-    ?? 'unknown'
+  return getClientIp(request) ?? 'unknown'
 }
 
 export async function POST(request: NextRequest) {
@@ -56,7 +55,9 @@ export async function POST(request: NextRequest) {
   }
 
   const rateLimitKey = `${getIp(request)}:${role}:${email.trim().toLowerCase()}`
-  if (isRateLimited(rateLimitKey)) {
+  // Per account across all IPs too, so rotating IPs can't keep guessing one agent's password.
+  const accountKey = `agent-portal-account:${role}:${email.trim().toLowerCase()}`
+  if (isRateLimited(rateLimitKey) || isRateLimited(accountKey, 20)) {
     return NextResponse.json({ error: 'Too many failed attempts. Please try again in a few minutes.' }, { status: 429 })
   }
 
@@ -64,17 +65,20 @@ export async function POST(request: NextRequest) {
   const portalPasswordHash = found?.account.portalPasswordHash
   if (!found || !portalPasswordHash) {
     recordFailedAttempt(rateLimitKey)
+    recordFailedAttempt(accountKey)
     return NextResponse.json({ error: 'Incorrect email or password' }, { status: 401 })
   }
   const { tenantId, account } = found
   if (!account.portalActive) {
     recordFailedAttempt(rateLimitKey)
+    recordFailedAttempt(accountKey)
     return NextResponse.json({ error: 'Portal access for this account is currently disabled' }, { status: 403 })
   }
 
   const valid = await bcrypt.compare(password, portalPasswordHash)
   if (!valid) {
     recordFailedAttempt(rateLimitKey)
+    recordFailedAttempt(accountKey)
     return NextResponse.json({ error: 'Incorrect email or password' }, { status: 401 })
   }
 
@@ -85,6 +89,7 @@ export async function POST(request: NextRequest) {
   const ip = getIp(request)
   const isSuspicious = SUSPICIOUS_BOTS.test(userAgent) || getFailedAttemptCount(rateLimitKey) >= 3
   clearAttempts(rateLimitKey)
+  clearAttempts(accountKey)
 
   if (role === 'media') {
     found.db.mediaAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }).catch(() => {})

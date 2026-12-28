@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
-import { getDb } from '@/lib/get-db'
+import { requireModuleAccess } from '@/lib/module-access'
 import { withRetry } from '@/lib/db'
 import { getAgentCommissionPct } from '@/lib/agent-commission'
 
@@ -20,10 +18,11 @@ function netBooking(b: {
 }
 
 export async function GET(request: NextRequest) {
-  const db = await getDb()
+  // Company revenue — Finance Stats only (same rule as trip-stats), not every logged-in role.
+  const access = await requireModuleAccess(['finance-stats'], ['ADMIN', 'SUPER_ADMIN', 'FINANCE'])
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { searchParams } = new URL(request.url)
     const year = parseInt(searchParams.get('year') ?? String(new Date().getFullYear()))

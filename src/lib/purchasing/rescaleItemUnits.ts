@@ -4,6 +4,16 @@ type DbOrTx = PrismaClient | Prisma.TransactionClient
 
 type Units = { baseUnit: string; purchaseUnit: string; conversionFactor: number }
 
+/**
+ * The conversion factor to store for an item: 1 whenever the purchase unit is the base unit (pcs → pcs can't
+ * be ×1000 — such a typo made a GR of 11 pcs land as 11.000), else the typed factor, defaulting to 1.
+ */
+export function effectiveConversionFactor(baseUnit: unknown, purchaseUnit: unknown, factor: unknown): number {
+  const norm = (u: unknown) => String(u ?? '').trim().toLowerCase()
+  if (!norm(purchaseUnit) || norm(purchaseUnit) === norm(baseUnit)) return 1
+  return Number(factor) > 0 ? Number(factor) : 1
+}
+
 // Stock, ledger, transfer lines and recipes all store quantities in the item's BASE unit. When an
 // item's base unit changes (e.g. Aperol "pcs" → "ml", 1 pcs = 700 ml), those numbers must be
 // rescaled too — otherwise 3 bottles silently become 3 ml at Rp 500.000/ml.

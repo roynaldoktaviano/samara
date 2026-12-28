@@ -1,7 +1,7 @@
 import { getDb } from '@/lib/get-db'
 import { notifyByRole, notifyPoArrivalToRequester } from '@/lib/notify-purchasing'
 import { movingAverageCost } from '@/lib/valuation'
-import { shipArrivalRouter, shipUsageOnArrival, USAGE_LOCATION_SELECT } from '@/lib/purchasing/usage'
+import { shipArrivalRouter, shipUsageOnArrival, usedUpOnArrival, USAGE_LOCATION_SELECT } from '@/lib/purchasing/usage'
 import { attemptFinalizePOStatus, resolveNextHop, spawnNextTransitLeg } from '@/lib/purchasing/transitChain'
 import { nextSeq } from '@/lib/purchasing/docNumber'
 import { poLineNetRatio } from '@/lib/po-payment'
@@ -97,9 +97,14 @@ export async function receiveGoods(db: Db, params: {
   const itemIds = items.map(it => it.itemId).filter(Boolean) as string[]
   const purchaseItemsData = await db.purchaseItem.findMany({
     where: { id: { in: itemIds } },
-    select: { id: true, conversionFactor: true, standardCost: true, baseUnit: true, name: true, isStockTracked: true, type: true, treatment: true },
+    select: { id: true, conversionFactor: true, standardCost: true, baseUnit: true, purchaseUnit: true, name: true, isStockTracked: true, type: true, treatment: true },
   })
-  const conversionMap = new Map(purchaseItemsData.map(i => [i.id, i.conversionFactor]))
+  // Purchase → base units. Only when the two units differ: a factor typed on an item whose purchase and base
+  // unit are the same (e.g. pcs → pcs × 1000) would multiply every receipt (11 pcs landing as 11.000).
+  const conversionMap = new Map(purchaseItemsData.map(i => [
+    i.id,
+    i.purchaseUnit && i.baseUnit && i.purchaseUnit.trim().toLowerCase() === i.baseUnit.trim().toLowerCase() ? 1 : (i.conversionFactor || 1),
+  ]))
   const itemDataMap = new Map(purchaseItemsData.map(i => [i.id, i]))
   const stockTrackedMap = new Map(purchaseItemsData.map(i => [i.id, i.isStockTracked]))
 
@@ -281,31 +286,35 @@ export async function receiveGoods(db: Db, params: {
         // in) → no usage at all — it's still equipment, just held as stock until registered.
         const usageType = usageTypeForTreatment(treatment)
         const incomingCost = baseCostPerUnit || (it.itemId ? itemDataMap.get(it.itemId)?.standardCost ?? 0 : 0)
-        if (it.itemId) {
-          // Moving average: the location's running cost is re-blended with this receipt's
-          // invoice price, so later transfers/usage are valued at the true average cost.
-          const lot = await tx.stockLot.findFirst({ where: { itemId: it.itemId, locationId: destId } })
-          if (lot) {
-            await tx.stockLot.update({
-              where: { id: lot.id },
-              data: {
-                quantity: { increment: baseQty },
-                costPerUnit: movingAverageCost(lot.quantity, lot.costPerUnit, baseQty, incomingCost),
-                updatedAt: new Date(),
-              },
-            })
+        // Straight to the ship/galley it's used up, not stock — only the movement below records it.
+        // Beverages were routed to the bar above, so they still land as stock.
+        if (!(!hasRoute && dest && usedUpOnArrival(dest, treatment))) {
+          if (it.itemId) {
+            // Moving average: the location's running cost is re-blended with this receipt's
+            // invoice price, so later transfers/usage are valued at the true average cost.
+            const lot = await tx.stockLot.findFirst({ where: { itemId: it.itemId, locationId: destId } })
+            if (lot) {
+              await tx.stockLot.update({
+                where: { id: lot.id },
+                data: {
+                  quantity: { increment: baseQty },
+                  costPerUnit: movingAverageCost(lot.quantity, lot.costPerUnit, baseQty, incomingCost),
+                  updatedAt: new Date(),
+                },
+              })
+            } else {
+              await tx.stockLot.create({
+                data: { id: crypto.randomUUID(), locationId: destId, quantity: baseQty, costPerUnit: incomingCost, updatedAt: new Date(), itemId: it.itemId },
+              })
+            }
           } else {
             await tx.stockLot.create({
-              data: { id: crypto.randomUUID(), locationId: destId, quantity: baseQty, costPerUnit: incomingCost, updatedAt: new Date(), itemId: it.itemId },
+              data: {
+                id: crypto.randomUUID(), locationId: destId, quantity: baseQty, costPerUnit: baseCostPerUnit, updatedAt: new Date(),
+                itemName: it.itemName, unit: it.unit?.trim() || null, sourcePoId: orderId,
+              },
             })
           }
-        } else {
-          await tx.stockLot.create({
-            data: {
-              id: crypto.randomUUID(), locationId: destId, quantity: baseQty, costPerUnit: baseCostPerUnit, updatedAt: new Date(),
-              itemName: it.itemName, unit: it.unit?.trim() || null, sourcePoId: orderId,
-            },
-          })
         }
         await tx.stockMovement.create({
           data: {

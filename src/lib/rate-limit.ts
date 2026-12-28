@@ -9,10 +9,10 @@ const buckets = new Map<string, Bucket>()
  * this app's single long-running Node server; if it's ever scaled to multiple instances
  * behind a load balancer, this needs to move to a shared store (DB table, Redis) instead.
  */
-export function isRateLimited(key: string): boolean {
+export function isRateLimited(key: string, max = MAX_ATTEMPTS): boolean {
   const bucket = buckets.get(key)
   if (!bucket || bucket.resetAt < Date.now()) return false
-  return bucket.count >= MAX_ATTEMPTS
+  return bucket.count >= max
 }
 
 export function recordFailedAttempt(key: string): void {

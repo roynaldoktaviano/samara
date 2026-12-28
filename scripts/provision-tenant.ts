@@ -70,7 +70,9 @@ async function main() {
 
     // ── 2. Push the tenant schema to the new database ────────────────────
     console.log(`\n→ Pushing schema to new tenant database...`)
-    const pushResult = spawnSync('npx', ['prisma', 'db', 'push', '--skip-generate', '--accept-data-loss'], {
+    // No --accept-data-loss: a brand-new database has nothing to lose, so the flag only mattered
+    // when this was pointed at an existing database by mistake, where it would drop data.
+    const pushResult = spawnSync('npx', ['prisma', 'db', 'push', '--skip-generate'], {
       env: {
         ...process.env,
         DATABASE_URL: databaseUrl,

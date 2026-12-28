@@ -26,11 +26,25 @@ const FORM_LEAD = `coalesce(l."entrySource"::text IN ('WEBSITE_FORM', 'INSTANT_F
 const IMPORTED_LEAD = `(NOT ${FORM_LEAD} AND coalesce(l."entrySource", 'OTHER') = 'OTHER'
   AND (l."freshsalesContactId" IS NOT NULL OR l."freshsalesDealId" IS NOT NULL))`
 const OTHER_LEAD = `(NOT ${FORM_LEAD} AND NOT ${IMPORTED_LEAD})`
-// Incomplete Lead (src/lib/contact-tags.ts): a refused website form the ERP still saved — rescued from
-// the browser copy, or handed over from Freshsales
-const incompleteIds = (col: 'leadId' | 'customerId') => `(
-  SELECT f."${col}" FROM "FormCapture" f WHERE f.outcome = 'rescued' AND f."${col}" IS NOT NULL
-  UNION SELECT i."${col}" FROM "Inquiry" i WHERE i."rawPayload"->>'erp_via' = 'freshsales' AND i."${col}" IS NOT NULL)`
+// Incomplete Lead (src/lib/contact-tags.ts): a lead MADE by a website form the site refused (CF7) — rescued
+// from the browser copy, or handed over from Freshsales. A refused form that only joined a lead which already
+// existed (Marta Schrader 28 Dec 2026: WhatsApp lead first, her spam-flagged form rescued onto it 10 min later)
+// doesn't count — Roy, 28 Dec 2026. "Made by":
+//  - rescued: the lead was created when the capture was processed (the rescue claims it, then creates the lead), 1 min slack;
+//  - Freshsales hand-off: the lead was created with that enquiry (1 min slack), or it IS the Freshsales contact that
+//    refused form created (fs_event 'contact:<id>' = the lead's freshsalesContactId) — the old create-only sync often
+//    made that lead minutes or a day before the hand-off attached the form (21 Dec 2026 batch, Tiarna 9 Dec).
+//    A 'deal:<id>' event (a returning contact's new form) is a form joining a lead that already existed.
+// Also used for one person's profile (src/lib/contact-person.ts) — keep both on this rule.
+// One uncorrelated id list (Postgres hashes it once): a correlated EXISTS per lead re-scanned FormCapture
+// (no leadId index) for each of ~34k leads, +1.3 s on every Contacts page.
+export const incompleteLeadSql = (l: string) => `${l}.id IN (
+  SELECT f."leadId" FROM "FormCapture" f JOIN "Lead" x ON x.id = f."leadId"
+   WHERE f.outcome = 'rescued' AND x."createdAt" >= f."processedAt" - interval '1 minute'
+  UNION
+  SELECT i."leadId" FROM "Inquiry" i JOIN "Lead" x ON x.id = i."leadId"
+   WHERE i."rawPayload"->>'erp_via' = 'freshsales'
+     AND (x."createdAt" >= i."createdAt" - interval '1 minute' OR i."rawPayload"->>'fs_event' = 'contact:' || x."freshsalesContactId"))`
 
 type Row = {
   key: string; customerId: string | null; leadId: string | null; subscriberId: string | null; commenter: string | null
@@ -75,8 +89,7 @@ export async function listContacts(db: PrismaClient, opts: {
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${FORM_LEAD}) AS lf,
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${OTHER_LEAD}) AS lo,
         EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${IMPORTED_LEAD}) AS li,
-        (c.id IN ${incompleteIds('customerId')}
-          OR EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND l.id IN ${incompleteIds('leadId')})) AS ic,
+        EXISTS (SELECT 1 FROM "Lead" l WHERE l."customerId" = c.id AND l."deletedAt" IS NULL AND ${incompleteLeadSql('l')}) AS ic,
         EXISTS (SELECT 1 FROM "SocialComment" sc JOIN "Lead" l ON l.id = sc."leadId" WHERE l."customerId" = c.id AND l."deletedAt" IS NULL) AS cm
       FROM "Customer" c
       WHERE c."deletedAt" IS NULL ${guestScope}
@@ -90,7 +103,7 @@ export async function listContacts(db: PrismaClient, opts: {
     ls AS (
       SELECT l.id, l.name, l.email, l.phone, l."ownerId", l."createdAt", l."phoneE164" AS ph,
         ${emailKeySql('l.email')} AS ek, ${nameKeySql('l.name')} AS nk, ${leadOpen} AS "hasOpen",
-        ${FORM_LEAD} AS lf, ${OTHER_LEAD} AS lo, ${IMPORTED_LEAD} AS li, l.id IN ${incompleteIds('leadId')} AS ic,
+        ${FORM_LEAD} AS lf, ${OTHER_LEAD} AS lo, ${IMPORTED_LEAD} AS li, ${incompleteLeadSql('l')} AS ic,
         EXISTS (SELECT 1 FROM "SocialComment" sc WHERE sc."leadId" = l.id) AS cm
       FROM "Lead" l
       WHERE l."deletedAt" IS NULL AND l."customerId" IS NULL ${own ? 'AND l."ownerId" = $1' : ''}

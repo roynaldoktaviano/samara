@@ -24,9 +24,8 @@ const PUBLIC_PATHS = [
   '/login',
   '/api/public',
   '/api/webhooks',
-  '/proto',
-  '/proto-2',
-  '/proto-3',
+  // /proto, /proto-2, /proto-3 (design blueprints, ~11k lines) used to be listed here. They now
+  // need an ERP login like every other internal page.
   // Internal Request Order page — used by staff without an ERP login (crew, field staff, etc.)
   '/request-order',
   '/api/hr/request-orders',
@@ -85,6 +84,8 @@ const PUBLIC_PATHS = [
   '/api/marketing/meta-capi/live',
   // Meta Ads stats pull — GET is cron-only (CRON_SECRET); POST checks the session itself
   '/api/marketing/meta-ads/sync',
+  // Google Ads stats pull — same: GET is cron-only (CRON_SECRET); POST checks the session itself
+  '/api/marketing/google-ads/sync',
   // PWA manifest + service worker — must be fetchable pre-login (browsers request these
   // to decide installability before the user necessarily has a session)
   '/manifest.webmanifest',

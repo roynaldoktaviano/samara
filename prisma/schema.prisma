@@ -95,6 +95,13 @@ enum YachtStatus {
   maintenance
 }
 
+// How an agent is contracted — each type gets its own terms & conditions.
+// RESELLER buys from us at a net rate and resells; COMMISSION_BASED earns a % commission.
+enum AgentType {
+  RESELLER
+  COMMISSION_BASED
+}
+
 enum InternalEventType {
   DOCKING
   CROSSING
@@ -999,6 +1006,8 @@ model Inquiry {
 model Agent {
   id                       String                   @id @default(cuid())
   name                     String
+  // Reseller vs Commission Based — drives which T&C apply. Existing agents default to COMMISSION_BASED.
+  agentType                AgentType                @default(COMMISSION_BASED)
   commission               Float                    @default(0)
   commissionOpenTrip       Float                    @default(0)
   commissionPrivateCharter Float                    @default(0)
@@ -1594,6 +1603,8 @@ model Booking {
   freelanceTripAssignments      FreelanceTripAssignment[]
   pipelineLeads                 Lead[]                    @relation("LeadBooking")
   deals                         Deal[]                    @relation("DealBooking")
+  serviceInvoices               ServiceInvoice[]
+  serviceRequests               ServiceRequest[]
 
   @@index([status])
   @@index([openTripId, status])
@@ -1761,6 +1772,7 @@ model Bank {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   payments        Payment[]
+  serviceInvoices ServiceInvoice[]
 }
 
 model Payment {
@@ -2362,6 +2374,105 @@ model MetaAd {
 
   @@index([campaignId])
   @@index([adsetId])
+}
+
+// ── Google Ads (read-only, src/lib/google-ads-insights.ts) ─────────────────────────────────────
+// Same idea as the Meta Ads tables above: the ERP only reads Google Ads (GAQL over the REST API),
+// never changes anything there. Money is in the account currency (Google's micros / 1 000 000).
+
+// One Google Ads customer (ad account) from Super Admin › Secrets › Google Ads, as last read.
+model GoogleAdsAccount {
+  customerId String   @id // digits only, no dashes
+  name       String?
+  currency   String?
+  timeZone   String?
+  brand      String? // WhatsappBrand the account is configured under
+  updatedAt  DateTime @updatedAt
+}
+
+// Every non-removed campaign of the configured accounts, refreshed by each sync — Marketing › Google Ads.
+model GoogleAdsCampaign {
+  id              String   @id // Google campaign id
+  customerId      String
+  name            String
+  status          String? // ENABLED | PAUSED (what was set)
+  servingStatus   String? // SERVING | ENDED | PENDING | SUSPENDED | NONE
+  primaryStatus   String? // ELIGIBLE | LIMITED | PAUSED | NOT_ELIGIBLE | ENDED | PENDING | LEARNING | …
+  channelType     String? // SEARCH | PERFORMANCE_MAX | VIDEO | DISPLAY | DEMAND_GEN | SHOPPING | …
+  channelSubType  String?
+  biddingStrategy String? // MAXIMIZE_CONVERSIONS | TARGET_CPA | MANUAL_CPC | …
+  budgetAmount    Float? // account currency
+  budgetPeriod    String? // DAILY | CUSTOM_PERIOD
+  updatedAt       DateTime @updatedAt
+
+  @@index([customerId])
+}
+
+// Ad groups and, for Performance Max, asset groups (kind) — the middle level of the campaign tree.
+model GoogleAdGroup {
+  kind       String // AD_GROUP | ASSET_GROUP
+  id         String
+  campaignId String
+  customerId String
+  name       String
+  status     String?
+  type       String? // SEARCH_STANDARD | DISPLAY_STANDARD | VIDEO_RESPONSIVE | … (ad groups only)
+  cpcBid     Float?
+  finalUrl   String?
+  updatedAt  DateTime @updatedAt
+
+  @@id([kind, id])
+  @@index([campaignId])
+}
+
+// An ad of an ad group, with its copy (responsive ads: every headline / description).
+model GoogleAd {
+  adGroupId      String
+  adId           String
+  campaignId     String
+  customerId     String
+  name           String?
+  type           String? // RESPONSIVE_SEARCH_AD | RESPONSIVE_DISPLAY_AD | VIDEO_RESPONSIVE_AD | …
+  status         String?
+  approvalStatus String? // APPROVED | APPROVED_LIMITED | DISAPPROVED | …
+  headlines      String[] @default([])
+  descriptions   String[] @default([])
+  finalUrl       String?
+  updatedAt      DateTime @updatedAt
+
+  @@id([adGroupId, adId])
+  @@index([campaignId])
+}
+
+// Daily stats per node: level CAMPAIGN (every campaign type, the totals), AD_GROUP, ASSET_GROUP and
+// AD (nodeId = "adGroupId~adId"). date = the account's own calendar day. A synced range is replaced
+// whole. Video quartiles are counts (Google's quartile rate × impressions), so they add up.
+model GoogleAdsDailyStat {
+  id               String   @id @default(cuid())
+  customerId       String
+  campaignId       String
+  level            String // CAMPAIGN | AD_GROUP | ASSET_GROUP | AD
+  nodeId           String
+  adGroupId        String?
+  date             DateTime @db.Date
+  currency         String?
+  impressions      Int      @default(0)
+  clicks           Int      @default(0)
+  interactions     Int      @default(0)
+  cost             Float    @default(0)
+  conversions      Float    @default(0)
+  conversionsValue Float    @default(0)
+  allConversions   Float    @default(0)
+  videoViews       Int      @default(0)
+  p25              Int      @default(0)
+  p50              Int      @default(0)
+  p75              Int      @default(0)
+  p100             Int      @default(0)
+  syncedAt         DateTime @default(now())
+
+  @@unique([level, nodeId, date])
+  @@index([campaignId, level, date])
+  @@index([customerId, date])
 }
 
 model CampaignComment {
@@ -5796,6 +5907,13 @@ model EmailInboxMessage {
   internetMessageId String?
   sentByUserId      String?
   sentByName        String?
+  // Open tracking for OUT messages sent from Chat › Email (pixel at /api/public/email-open/<id>,
+  // added to the sent HTML only, never to bodyHtml). openCount null = sent without the pixel
+  // (older mail, lead-magnet copies) → "unknown", 0 = tracked and not opened yet.
+  // A signal, not proof: Apple Mail Privacy Protection can load it without the guest reading it.
+  openCount         Int?
+  openedAt          DateTime?
+  lastOpenedAt      DateTime?
   createdAt         DateTime                @default(now())
 
   @@index([conversationId, createdAt])
@@ -6941,4 +7059,124 @@ model HrDriveShare {
 
   @@unique([itemId, userId])
   @@index([userId])
+}
+
+// ─── Additional Services invoices ─────────────────────────────────────────────
+// Extras billed on their own invoice (onboard massage, alcohol package, diving course…),
+// separate from the charter's Payment invoices: they never touch Booking.totalPrice,
+// depositPaid, VAT or agent commission. Same hand-off as a charter invoice: Sales drafts and
+// requests it, Finance decides the final figures + bank and generates it, then confirms payment. A Cruise Director asks for one with a ServiceRequest. See
+// src/lib/service-invoices.ts for the shared rules.
+enum ServiceInvoiceStatus {
+  draft
+  // Sales asked Finance to generate it (like a charter invoice request); Finance edits + generates.
+  requested
+  issued
+  pending_confirmation
+  paid
+  cancelled
+}
+
+enum ServiceRequestStatus {
+  pending
+  converted
+  rejected
+  cancelled
+}
+
+model ServiceInvoice {
+  id                   String               @id @default(cuid())
+  // SRV-{bookingCode}-NN
+  invoiceNumber        String               @unique
+  bookingId            String
+  status               ServiceInvoiceStatus @default(draft)
+  // 'AGENT' = billed to the booking's agent (guest named under it); 'CUSTOMER' = billed to the guest.
+  billToType           String               @default("CUSTOMER")
+  // Amounts below are in this currency as typed (no USD conversion).
+  currency             String               @default("IDR")
+  vatPercent           Float                @default(0)
+  subtotal             Float                @default(0)
+  total                Float                @default(0)
+  // Shown as "Pax" on the invoice; defaults to the booking's guest count, editable.
+  paxCount             Int?
+  dueDate              DateTime?
+  // Printed under the line items when set.
+  notes                String?
+  bankId               String?
+  /// Online payment link printed on the invoice (e.g. Flywire). Finance sets it — a bank account, a link, or both.
+  paymentLink          String?
+  // Trip details frozen when the invoice is issued, so a sent PDF never changes later:
+  // { yachtName, packageLabel, destination, startDate, endDate, salesperson }.
+  tripSnapshot         Json?
+  issuedAt             DateTime?
+  paymentMethod        String?
+  paymentDate          DateTime?
+  proofOfTransfer      String?
+  proofOfTransferExtra String[]             @default([])
+  // Finance's note when it rejects a proof (status back to issued) or returns a request to Sales (back to draft).
+  rejectReason         String?
+  confirmedById        String?
+  confirmedByName      String?
+  confirmedAt          DateTime?
+  cancelReason         String?
+  cancelledAt          DateTime?
+  // Set on the draft created by "Revise": the issued invoice it replaces (which is cancelled).
+  revisedFromId        String?
+  createdById          String?
+  createdByName        String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  booking              Booking              @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  bank                 Bank?                @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  items                ServiceInvoiceItem[]
+  requests             ServiceRequest[]
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ServiceInvoiceItem {
+  id          String         @id @default(cuid())
+  invoiceId   String
+  name        String
+  description String?
+  // Who the service is for — a guest's name or free text such as "All guests".
+  guestLabel  String?
+  quantity    Float          @default(1)
+  unit        String?
+  unitPrice   Float          @default(0)
+  sortOrder   Int            @default(0)
+  invoice     ServiceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}
+
+// A Cruise Director asking Sales to bill an extra for a trip on their yacht. Sales turns it
+// into a draft ServiceInvoice (status converted) or rejects it with a reason.
+model ServiceRequest {
+  id               String               @id @default(cuid())
+  bookingId        String
+  status           ServiceRequestStatus @default(pending)
+  serviceName      String
+  quantity         Float                @default(1)
+  unit             String?
+  guestLabel       String?
+  notes            String?
+  requestedById    String?
+  requestedByName  String?
+  serviceInvoiceId String?
+  handledById      String?
+  handledByName    String?
+  handledAt        DateTime?
+  rejectReason     String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  booking          Booking              @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  serviceInvoice   ServiceInvoice?      @relation(fields: [serviceInvoiceId], references: [id], onDelete: SetNull)
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([requestedById])
+  @@index([serviceInvoiceId])
 }

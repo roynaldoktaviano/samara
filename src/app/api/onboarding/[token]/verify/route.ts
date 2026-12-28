@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import {
   checkOnboardingPin, findOnboardingByToken, isOnboardingExpired, setOnboardingSession,
   PIN_LOCK_MINUTES, PIN_MAX_ATTEMPTS,
@@ -10,7 +11,7 @@ import { exceedsRateLimit } from '@/lib/rate-limit'
 //    row, so it survives restarts; HR's "Reset PIN" also clears it);
 //  - per IP: a coarse volume cap across all forms, so one client can't spray many links.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown'
+  const ip = getClientIp(req) ?? 'unknown'
   if (exceedsRateLimit(`onboarding-pin:${ip}`, 30, 15 * 60 * 1000)) {
     return NextResponse.json({ error: 'Too many attempts. Please try again later.' }, { status: 429 })
   }

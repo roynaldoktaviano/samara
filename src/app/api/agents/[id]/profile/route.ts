@@ -19,7 +19,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
     const agent = await db.agent.findUnique({
       where: { id },
       select: {
-        id: true, name: true, isActive: true, country: true, email: true, whatsapp: true, website: true, instagram: true,
+        id: true, name: true, agentType: true, isActive: true, country: true, email: true, whatsapp: true, website: true, instagram: true,
         commissionOpenTrip: true, commissionPrivateCharter: true, commissionB2B: true, createdAt: true,
         salesperson: { select: { name: true } },
         contacts: { orderBy: { name: 'asc' }, select: { id: true, name: true, jobTitle: true, email: true, whatsapp: true } },

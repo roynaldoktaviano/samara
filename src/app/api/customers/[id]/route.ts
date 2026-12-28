@@ -7,6 +7,7 @@ import { withRetry } from '@/lib/db'
 import type { Prisma } from '@prisma/client'
 import { bookingDealName, leadDealName } from '@/lib/deal-name'
 import { canAccessCustomer, isOwnGuestsOnly } from '@/lib/customer-access'
+import { hasBookingAccess, stripPassport } from '@/lib/booking-access'
 import { resolveCustomerLeadIds } from '@/lib/customer-lead-link'
 
 // Booking-history rows carry the deal name (src/lib/deal-name.ts) and the Sales Pipeline lead the
@@ -178,7 +179,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         .map(l => ({ id: l.id, dealName: leadDealName(l), stage: l.stage, ownerName: l.owner?.name ?? null, createdAt: l.createdAt, isDeal: false })),
     ]
 
-    return NextResponse.json({ ...customer, tripHistory, pipelineLeads: leads })
+    // Guest passport (number, expiry, scan) is for booking roles only — src/lib/booking-access.ts.
+    const body = { ...customer, tripHistory, pipelineLeads: leads }
+    return NextResponse.json((await hasBookingAccess(session, db)) ? body : stripPassport(body))
   } catch (error) {
     console.error('Error fetching customer:', error)
     return NextResponse.json({ error: 'Failed to fetch customer' }, { status: 500 })
@@ -239,6 +242,11 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const name = [firstName, lastName].filter(Boolean).join(' ') || body.name
     if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 })
 
+    // Roles without booking access never see the passport fields (GET strips them), so whatever
+    // their form sends back for them is blank, not a real edit. Leave them untouched instead of
+    // wiping the guest's passport number, expiry and scan.
+    const seesPassport = await hasBookingAccess(session, db)
+
     const parsedDob = dateOfBirth ? new Date(dateOfBirth) : null
     const isChild = parsedDob
       ? Math.floor((Date.now() - parsedDob.getTime()) / (365.25 * 24 * 60 * 60 * 1000)) < 12
@@ -248,18 +256,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       where: { id },
       data: {
         name, firstName, lastName, gender, email, phone,
-        passport, address, dietaryRequirements, allergies,
+        ...(seesPassport && { passport }),
+        address, dietaryRequirements, allergies,
         equipmentSizes, operationalNotes,
         nationality, emergencyContact, drinkPreferences,
         dateOfBirth: parsedDob,
-        passportExpiry: passportExpiry ? new Date(passportExpiry) : null,
+        ...(seesPassport && { passportExpiry: passportExpiry ? new Date(passportExpiry) : null }),
         ...(isChild !== undefined && { isChild }),
         ...(medicalData   !== undefined && { medicalData }),
         ...(foodData      !== undefined && { foodData }),
         ...(drinksData    !== undefined && { drinksData }),
         ...(divingData    !== undefined && { divingData }),
         ...(surfingData   !== undefined && { surfingData }),
-        ...(passportImage !== undefined && { passportImage: passportImage || null }),
+        ...(seesPassport && passportImage !== undefined && { passportImage: passportImage || null }),
         // Only roles that see every guest may reassign the owner (SALES can't hand a guest over).
         ...(ownerId !== undefined && !isOwnGuestsOnly(role) && { ownerId: ownerId || null }),
       },
@@ -274,7 +283,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       detail: `Update guest: ${customer.name}`,
     }, db).catch(() => {})
 
-    return NextResponse.json(customer)
+    return NextResponse.json(seesPassport ? customer : stripPassport(customer))
   } catch (error) {
     console.error('Error updating customer:', error)
     return NextResponse.json({ error: 'Failed to update customer' }, { status: 500 })

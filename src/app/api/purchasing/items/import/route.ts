@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 
 import { roleMatches } from '@/lib/role-utils'
 import { defaultTreatmentForType, normalizeTreatment } from '@/lib/purchasing/treatment'
+import { effectiveConversionFactor } from '@/lib/purchasing/rescaleItemUnits'
 
 const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
 
@@ -148,7 +149,7 @@ export async function POST(req: NextRequest) {
     const category       = (iCat >= 0     ? row[iCat]    : '') || (typesWithoutSub.has(type) ? '' : 'Other')
     const baseUnit       = (iBase >= 0    ? row[iBase]   : '') || 'pcs'
     const purchaseUnit   = (iPurch >= 0   ? row[iPurch]  : '') || baseUnit
-    const conversionFactor = parseFloat(iConv >= 0   ? row[iConv]   : '') || 1
+    const conversionFactor = effectiveConversionFactor(baseUnit, purchaseUnit, parseFloat(iConv >= 0   ? row[iConv]   : ''))
     const standardCost     = parseFloat(iCost >= 0   ? row[iCost]   : '') || 0
     const minStock         = parseFloat(iMin >= 0    ? row[iMin]    : '') || 0
     const reorderQty       = parseFloat(iReorder >= 0 ? row[iReorder] : '') || 0

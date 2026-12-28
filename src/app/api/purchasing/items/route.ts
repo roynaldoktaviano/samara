@@ -5,6 +5,7 @@ import { getDb } from '@/lib/get-db'
 
 import { roleMatches } from '@/lib/role-utils'
 import { defaultTreatmentForType } from '@/lib/purchasing/treatment'
+import { effectiveConversionFactor } from '@/lib/purchasing/rescaleItemUnits'
 
 const ALLOWED = ['PURCHASING', 'ADMIN', 'SUPER_ADMIN']
 // Warehouse/Crew/Boat Captain/Cruise Director need the item catalog to build a Purchase
@@ -109,7 +110,7 @@ export async function POST(req: NextRequest) {
       category: category ?? '',
       baseUnit,
       purchaseUnit,
-      conversionFactor: Number(conversionFactor) || 1,
+      conversionFactor: effectiveConversionFactor(baseUnit, purchaseUnit, conversionFactor),
       standardCost: Number(standardCost) || 0,
       sellingPrice: Number(sellingPrice) || 0,
       valuationMethod: valuationMethod || 'FIFO',

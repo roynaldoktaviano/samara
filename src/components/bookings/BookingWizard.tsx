@@ -3380,7 +3380,7 @@ notes:         resolvedNotes,
               </div>
 
               <p className="text-xs text-warning bg-warning/10 border border-warning/30 rounded-lg px-3 py-2 leading-relaxed">
-                ⚠ Booking is auto-cancelled if deposit is unpaid by the due date.
+                ⚠ Booking is auto-cancelled if deposit is unpaid by the due date — unless an invoice has already been generated; then Sales is reminded daily and decides whether to cancel.
               </p>
             </div>
               )

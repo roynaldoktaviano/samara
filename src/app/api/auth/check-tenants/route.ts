@@ -3,6 +3,8 @@ import { centralDb } from '@/lib/central-db'
 import { getTenantDb } from '@/lib/tenant-db'
 import { db } from '@/lib/db'
 import bcrypt from 'bcryptjs'
+import { getClientIp } from '@/lib/client-ip'
+import { isRateLimited, recordFailedAttempt, clearAttempts } from '@/lib/rate-limit'
 
 // Simple in-memory rate limiter: max 10 attempts per IP per minute
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>()
@@ -23,13 +25,22 @@ function checkRateLimit(ip: string): boolean {
 
 // POST { email, password } → returns list of tenants where password matches
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip') ?? 'unknown'
+  const ip = getClientIp(req) ?? 'unknown'
   if (!checkRateLimit(ip)) {
     return NextResponse.json({ error: 'Too many attempts. Please wait a minute.' }, { status: 429 })
   }
 
   const { email, password } = await req.json()
   if (!email || !password) return NextResponse.json({ tenants: [] })
+
+  // This endpoint answers "is this password right?" for any account, super admins included, so
+  // it also needs a per-account brake that rotating IPs can't reset: 8 misses / 15 min per email
+  // (src/lib/rate-limit.ts). The attempt is counted up front and cleared only on a match.
+  const accountKey = `check-tenants:${String(email).trim().toLowerCase()}`
+  if (isRateLimited(accountKey)) {
+    return NextResponse.json({ error: 'Too many failed attempts for this account. Please try again in 15 minutes.' }, { status: 429 })
+  }
+  recordFailedAttempt(accountKey)
 
   // Super admin check
   const centralUser = await centralDb.centralUser.findUnique({
@@ -39,7 +50,10 @@ export async function POST(req: NextRequest) {
   if (centralUser?.isSuperAdmin && centralUser.password) {
     if (!centralUser.isActive) return NextResponse.json({ tenants: [] })
     const valid = await bcrypt.compare(password, centralUser.password)
-    if (valid) return NextResponse.json({ tenants: [{ tenantId: null, tenantName: 'Super Admin', tenantSlug: 'super-admin', logoUrl: null }] })
+    if (valid) {
+      clearAttempts(accountKey)
+      return NextResponse.json({ tenants: [{ tenantId: null, tenantName: 'Super Admin', tenantSlug: 'super-admin', logoUrl: null }] })
+    }
     return NextResponse.json({ tenants: [] })
   }
 
@@ -102,5 +116,6 @@ export async function POST(req: NextRequest) {
     } catch { /* ignore */ }
   }
 
+  if (matched.length > 0) clearAttempts(accountKey)
   return NextResponse.json({ tenants: matched })
 }

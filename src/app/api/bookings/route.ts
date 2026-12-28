@@ -52,16 +52,24 @@ export async function GET(request: NextRequest) {
     const openTripId  = searchParams.get('openTripId')
     const view        = searchParams.get('view')  // 'calendar' = show all + isOwnBooking flag
 
-    // Background: auto-cancel pending bookings past deposit deadline & expired holds
+    // Background: auto-cancel pending bookings past deposit deadline & expired holds.
+    // A booking Finance has already generated an invoice for is never auto-cancelled — it just
+    // shows DP overdue (red date) and Sales gets a DEPOSIT_OVERDUE reminder (notifications/
+    // reminders); cancelling it is Sales' call.
     const todayStart = new Date()
     todayStart.setHours(0, 0, 0, 0)
     ;(async () => {
+      const autoCancelWhere: Prisma.BookingWhereInput = {
+        status: 'pending',
+        depositDueDate: { lt: todayStart },
+        payments: { none: { invoiceGeneratedAt: { not: null }, status: { notIn: ['cancelled', 'rejected'] } } },
+      }
       const overdue = await db.booking.findMany({
-        where: { status: 'pending', depositDueDate: { lt: todayStart }, tripType: 'PRIVATE_CHARTER' },
+        where: { ...autoCancelWhere, tripType: 'PRIVATE_CHARTER' },
         select: { yachtId: true, endDate: true },
       })
       await db.booking.updateMany({
-        where: { status: 'pending', depositDueDate: { lt: todayStart } },
+        where: autoCancelWhere,
         data: { status: 'cancelled' },
       })
       const pairs = new Set(overdue.filter(b => b.yachtId).map(b => `${b.yachtId}|${b.endDate.getFullYear()}`))

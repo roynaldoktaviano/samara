@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
-import { getDb } from '@/lib/get-db'
+import { requireBookingEditor } from '@/lib/booking-access'
 import crypto from 'crypto'
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
-  const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // Anyone holding this link sees every guest's passport, DOB, address and medical data, so only
+  // booking editors may mint or disable it (see src/lib/booking-access.ts).
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
 
   const { id } = await params
   const booking = await db.booking.findUnique({ where: { id } })
@@ -37,9 +37,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
-  const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // Anyone holding this link sees every guest's passport, DOB, address and medical data, so only
+  // booking editors may mint or disable it (see src/lib/booking-access.ts).
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
 
   const { id } = await params
   const booking = await db.booking.findUnique({ where: { id } })

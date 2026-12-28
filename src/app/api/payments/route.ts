@@ -30,7 +30,12 @@ export async function GET(request: NextRequest) {
       const count = await withRetry(db, () => db.payment.count({
         where: { ...where, status: { in: ['pending_confirmation', 'requested'] } },
       }))
-      return NextResponse.json({ count })
+      // Additional Services invoices sit in the same Payments page (own tab) for Finance.
+      // .catch → 0: a tenant whose DB doesn't have the table yet still gets its badge.
+      const serviceCount = salesOnly ? 0 : await db.serviceInvoice.count({
+        where: { status: { in: ['pending_confirmation', 'requested'] } },
+      }).catch(() => 0)
+      return NextResponse.json({ count: count + serviceCount })
     }
 
     // Proof images are base64 in the row (~6 MB over the list) — the list only needs to know

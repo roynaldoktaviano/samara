@@ -1,5 +1,4 @@
 import geoip from 'geoip-lite'
-import type { NextRequest } from 'next/server'
 
 // Maps ISO 3166-1 alpha-2 codes (what geoip-lite returns) to the exact
 // country names used in NATIONALITIES (src/lib/nationalities.ts), so an
@@ -46,12 +45,9 @@ const ISO2_TO_NATIONALITY: Record<string, string> = {
   VE: 'Venezuela', VN: 'Vietnam', YE: 'Yemen', ZM: 'Zambia', ZW: 'Zimbabwe',
 }
 
-// Same header-precedence pattern used elsewhere (e.g. check-tenants, sales-pro
-// login): trust x-forwarded-for's first hop, fall back to x-real-ip.
-export function getClientIp(request: NextRequest): string | null {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  return forwarded || request.headers.get('x-real-ip') || null
-}
+// Kept as a re-export so existing importers keep working — see src/lib/client-ip.ts for why
+// CF-Connecting-IP wins over X-Forwarded-For.
+export { getClientIp } from '@/lib/client-ip'
 
 // Best-effort country guess from an IP, normalized to a NATIONALITIES entry.
 // Returns null for local/private IPs, unresolvable lookups, or countries not

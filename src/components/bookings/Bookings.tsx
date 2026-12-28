@@ -31,6 +31,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { BookingWizard } from './BookingWizard'
 import GuestEditSheet from '@/components/customers/GuestEditSheet'
+import { BookingServiceInvoicesDialog } from '@/components/service-invoices/ServiceInvoicesPage'
 import WaitingListManager from './WaitingListManager'
 import { toast } from 'sonner'
 import { FilePreview } from '@/components/ui/file-preview'
@@ -336,6 +337,8 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
 
   /* booking detail sheet */
   const [detailBooking,       setDetailBooking]       = useState<BookingRecord | null>(null)
+  // Additional Services invoices (SRV-…) for one booking — opened from the detail's action chips.
+  const [serviceInvoicesBooking, setServiceInvoicesBooking] = useState<{ id: string; bookingCode: string } | null>(null)
   const [detailShowIDR,       setDetailShowIDR]       = useState(false)
   const [detailCabins,        setDetailCabins]        = useState<any[]>([])
   const [detailCabinsLoading, setDetailCabinsLoading] = useState(false)
@@ -3671,6 +3674,9 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
                           <FileCheck className="h-3.5 w-3.5" /> Confirmation Letter
                         </button>
                       )}
+                      <button className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-strong bg-primary/10 border border-primary/30 rounded-full px-3 py-1.5 hover:bg-primary/15 transition-colors" onClick={() => { setDetailBooking(null); setServiceInvoicesBooking({ id: db_.id, bookingCode: db_.bookingCode }) }}>
+                        <Receipt className="h-3.5 w-3.5" /> Additional Services
+                      </button>
                       {(db_.status === 'on_hold' || db_.status === 'pending' || db_.status === 'partially_paid' || db_.status === 'fully_paid') && (
                         <button className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning bg-warning/10 border border-warning/30 rounded-full px-3 py-1.5 hover:bg-warning/15 transition-colors" onClick={() => { setDetailBooking(null); setWaitingListBooking(db_) }}>
                           <Users className="h-3.5 w-3.5" /> Waiting List
@@ -3746,6 +3752,13 @@ export default function Bookings({ deepLinkId, onDeepLinkHandled }: { deepLinkId
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ════ Additional Services invoices (from detail) ════ */}
+      <BookingServiceInvoicesDialog
+        booking={serviceInvoicesBooking}
+        open={!!serviceInvoicesBooking}
+        onOpenChange={v => !v && setServiceInvoicesBooking(null)}
+      />
 
       {/* ════ Guest Edit Sheet (from detail) ════ */}
       <GuestEditSheet

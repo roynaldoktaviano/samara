@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
       cc: extra.cc,
       bcc: extra.bcc,
       status: 'PENDING',
+      openCount: 0,
       sentByUserId: session.user.id,
       sentByName: session.user.name ?? session.user.email ?? 'Admin',
     },
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest) {
   const signature = normalizeEmailSignature(me?.emailSignature)
   const smtp = await smtpCredentialsForUser(tenantId, me)
   const result = tenantId
-    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: me?.emailSendAs || session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments, smtp, cc: extra.cc, bcc: extra.bcc })
+    ? await sendEmailInboxReply(tenantId, to, subject, text, { sender: { name: session.user.name, email: me?.emailSendAs || session.user.email }, signature, html: bodyHtml, attachmentUrls: attachments, smtp, cc: extra.cc, bcc: extra.bcc, trackingId: message.id })
     : { ok: false, error: 'No tenant on session' }
 
   await db.emailInboxMessage.update({

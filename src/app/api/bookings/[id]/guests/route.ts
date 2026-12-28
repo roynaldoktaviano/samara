@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
-import { getDb } from '@/lib/get-db'
+import { requireBookingEditor } from '@/lib/booking-access'
 import { recalcOpenTripPrice } from '@/lib/booking-pricing'
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { id } = await params
     const { customerId, cabinId, isPlaceholder } = await request.json()
@@ -75,10 +73,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 }
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const db = await getDb()
+  const access = await requireBookingEditor()
+  if ('error' in access) return access.error
+  const { db } = access
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
     const { id } = await params
     const { bookingGuestId } = await request.json()

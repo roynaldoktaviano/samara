@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { withRetry } from '@/lib/db'
 import { isRateLimited, recordFailedAttempt, clearAttempts } from '@/lib/rate-limit'
+import { getClientIp } from '@/lib/client-ip'
+
+// Cap on wrong PINs for one vessel from ALL clients together, so rotating IPs can't walk a
+// 4–6 digit PIN space. Terminals already unlocked keep their cookie, so hitting this only
+// blocks new unlocks for the window.
+const VESSEL_MAX_FAILED = 30
 import { CASHIER_COOKIE, CASHIER_COOKIE_MAX_AGE, resolveCashierTenant, signCashierAccess } from '@/lib/cashier-access'
 
 // Unlocks a vessel's cashier terminal with its PIN → cashier-access cookie for that yacht only.
@@ -11,9 +17,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'yachtId and pin are required' }, { status: 400 })
   }
 
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const ip = getClientIp(req) ?? 'unknown'
   const rlKey = `cashier:${ip}:${yachtId}`
-  if (isRateLimited(rlKey)) return NextResponse.json({ error: 'Too many wrong PINs — try again in 15 minutes' }, { status: 429 })
+  const vesselKey = `cashier-vessel:${yachtId}`
+  if (isRateLimited(rlKey) || isRateLimited(vesselKey, VESSEL_MAX_FAILED)) {
+    return NextResponse.json({ error: 'Too many wrong PINs — try again in 15 minutes' }, { status: 429 })
+  }
 
   const tenant = await resolveCashierTenant()
   if (!tenant) return NextResponse.json({ error: 'Cashier is not available' }, { status: 404 })
@@ -33,6 +42,7 @@ export async function POST(req: NextRequest) {
 
   if (!(await bcrypt.compare(pin, yacht.cashierTerminal.pinHash))) {
     recordFailedAttempt(rlKey)
+    recordFailedAttempt(vesselKey)
     return NextResponse.json({ error: 'Wrong PIN' }, { status: 401 })
   }
   clearAttempts(rlKey)

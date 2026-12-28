@@ -2,6 +2,7 @@ import { Resend } from 'resend'
 import { getTenantSecret } from '@/lib/tenant-secrets'
 import { renderEmailSignatureHtml, renderEmailSignatureText, type EmailSignature } from '@/lib/email-signature'
 import { sendViaSmtp, describeSmtpError, type SmtpCredentials } from '@/lib/zoho-smtp'
+import { emailOpenPixelHtml } from '@/lib/email-open-tracking'
 
 // Unlike WhatsApp/Instagram, actually sendable today — reuses the same Resend
 // API key already wired up for marketing campaigns (src/lib/resend-mailer.ts).
@@ -53,6 +54,8 @@ export interface SendEmailReplyOptions {
   /** Extra recipients (already validated — see readCcBcc in email-list.ts). */
   cc?: string[]
   bcc?: string[]
+  /** EmailInboxMessage id — adds the open pixel (src/lib/email-open-tracking.ts) to the sent HTML. */
+  trackingId?: string | null
 }
 
 /** "Samara Yachting <inquiry@samarayachting.com>" → { name: 'Samara Yachting', email: 'inquiry@samarayachting.com' } */
@@ -211,7 +214,7 @@ export async function sendEmailInboxReply(
   // Too big to attach everything → the largest files go out as download links instead.
   const { attached, linked } = await splitAttachmentsBySize(opts.attachmentUrls ?? [])
   const linkedFiles = linked.length ? linked.map(filenameFromUrl) : undefined
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${downloadLinksHtml(linked)}${sigHtml}`
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${opts.html || escapeHtml(body).replace(/\n/g, '<br>')}</div>${downloadLinksHtml(linked)}${sigHtml}${opts.trackingId ? emailOpenPixelHtml(opts.trackingId) : ''}`
   const bodyText = body + downloadLinksText(linked)
   const text = sigText ? `${bodyText}\n\n${sigText}` : bodyText
   const attachments = attached.map(path => ({ path, filename: filenameFromUrl(path) }))

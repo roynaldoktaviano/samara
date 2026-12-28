@@ -40,9 +40,11 @@ interface CommentRow {
 
 const PAGE_SIZE = 50
 
-/** The comment itself on Facebook: the post's link pointed at the comment, else the bare comment id. */
+/** The comment itself: on Facebook the post's link pointed at the comment, else the bare comment
+ *  id; Instagram has no link to one comment, so its post. */
 function commentLink(r: CommentRow): string | null {
   if (!r.commentId) return null
+  if (r.platform === 'INSTAGRAM') return r.postUrl
   const short = r.commentId.split('_').pop()
   if (r.postUrl) return `${r.postUrl}${r.postUrl.includes('?') ? '&' : '?'}comment_id=${short}`
   return `https://www.facebook.com/${r.commentId}`
@@ -105,7 +107,7 @@ export default function CommentsPage({ author, onClearAuthor, onOpenLead }: {
               </Button>
             </CardTitle>
             <CardDescription>
-              {total.toLocaleString()} comment(s){total !== all ? ` of ${all.toLocaleString()}` : ''}. Comments copied in from Freshchat don&apos;t say which post they&apos;re on. Ones Meta sends directly do.
+              {total.toLocaleString()} comment(s){total !== all ? ` of ${all.toLocaleString()}` : ''}. Comments on Instagram posts are pulled from Instagram every 10 minutes, with their post. Comments on ads and on Facebook only come in through Freshchat for now, which doesn&apos;t say which post they&apos;re on.
             </CardDescription>
           </div>
           <Select value={brand} onValueChange={setBrand}>
@@ -185,7 +187,7 @@ export default function CommentsPage({ author, onClearAuthor, onOpenLead }: {
                           {r.removedAt && <span>Removed on {r.platform === 'INSTAGRAM' ? 'Instagram' : 'Facebook'}</span>}
                           {link && (
                             <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-                              Open on Facebook <ExternalLink className="h-3 w-3" />
+                              Open on {r.platform === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
                         </div>
@@ -204,7 +206,7 @@ export default function CommentsPage({ author, onClearAuthor, onOpenLead }: {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-muted-foreground">Unknown, copied in from Freshchat</span>
+                          <span className="text-xs text-muted-foreground">{r.platform === 'INSTAGRAM' ? 'Unknown, likely an ad (copied in from Freshchat)' : 'Unknown, copied in from Freshchat'}</span>
                         )}
                       </TableCell>
                       <TableCell className="align-top text-xs text-muted-foreground whitespace-nowrap">{formatDate(r.commentedAt, 'datetime')}</TableCell>
