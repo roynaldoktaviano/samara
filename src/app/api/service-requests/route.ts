@@ -6,12 +6,12 @@ import { logActivity } from '@/lib/activity'
 import { roleMatches } from '@/lib/role-utils'
 import {
   SERVICE_REQUEST_CREATOR_ROLES, SERVICE_INVOICE_VIEW_ROLES,
-  notifyUsers, salesUserIdsForBooking, sessionActor,
+  notifyUsers, salesUserIdsForBooking, sessionActor, salesOwnBookingFilter,
 } from '@/lib/service-invoices'
 
 const STATUSES: ServiceRequestStatus[] = ['pending', 'converted', 'rejected', 'cancelled']
 
-// Cruise Director → their own requests. Sales / Finance / Admin → every request.
+// Cruise Director → their own requests. Sales → requests on their own bookings. Finance / Admin → every request.
 export async function GET(request: NextRequest) {
   const auth = await requireRole([...SERVICE_REQUEST_CREATOR_ROLES, ...SERVICE_INVOICE_VIEW_ROLES])
   if (!auth.ok) return auth.response
@@ -23,8 +23,10 @@ export async function GET(request: NextRequest) {
   const status = sp.get('status')
   const bookingId = sp.get('bookingId')
 
+  const ownBookings = ownOnly ? null : salesOwnBookingFilter(auth.session)
   const where: Prisma.ServiceRequestWhereInput = {
     ...(ownOnly && { requestedById: actor.id }),
+    ...(ownBookings && { booking: ownBookings }),
     ...(bookingId && { bookingId }),
     ...(status && STATUSES.includes(status as ServiceRequestStatus) && { status: status as ServiceRequestStatus }),
   }

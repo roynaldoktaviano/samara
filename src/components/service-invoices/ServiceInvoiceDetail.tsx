@@ -2,14 +2,16 @@
 
 // One Additional Services invoice in one wide pop-up: the real invoice (preview) on the left,
 // what it's about + the actions its status allows on the right. Same hand-off as a charter
-// invoice — Sales: edit draft / request / withdraw / submit proof; Finance: pick the bank
-// account and/or a payment link (e.g. Flywire) right next to the preview and Generate in one
-// click (or return it to Sales), then confirm or reject the proof. Both can revise/cancel.
+// invoice — Sales: edit draft / request / withdraw / submit proof; Finance: check the Bill To
+// (Sales set it, Finance can change it), pick the bank account and/or a payment link (e.g.
+// Flywire) right next to the preview and Generate in one click (or return it to Sales). Once
+// issued Finance can still change those and Regenerate (same number). Then confirm or reject
+// the proof. Both can revise (new number, for item changes) / cancel.
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import {
-  Building2, CheckCircle2, ExternalLink, FileDown, FilePlus, Link2, Loader2, Pencil, RotateCcw, Send, Undo2, Upload, XCircle,
+  Building2, CheckCircle2, ExternalLink, FileDown, FilePlus, Link2, Loader2, Pencil, RefreshCw, RotateCcw, Send, Undo2, Upload, XCircle,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -110,8 +112,9 @@ export function ServiceInvoiceDetail({
   const [payMethod, setPayMethod] = useState('Bank Transfer')
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10))
 
-  // Finance's payment choice — shown in the preview straight away, saved with Generate.
+  // Finance's choices — shown in the preview straight away, saved with Generate / Regenerate.
   const [banks, setBanks] = useState<Bank[] | null>(null)
+  const [billTo, setBillTo] = useState<'AGENT' | 'CUSTOMER'>('CUSTOMER')
   const [bankId, setBankId] = useState('')
   const [useLink, setUseLink] = useState(false)
   const [link, setLink] = useState('')
@@ -129,6 +132,7 @@ export function ServiceInvoiceDetail({
     setInv(d)
     setLoading(false)
     if (keepPayment) return
+    setBillTo(d.billToType === 'AGENT' && d.booking.agent ? 'AGENT' : 'CUSTOMER')
     setBankId(d.bankId ?? d.suggestedBankId ?? '')
     setUseLink(!!d.paymentLink)
     setLink(d.paymentLink ?? '')
@@ -172,11 +176,14 @@ export function ServiceInvoiceDetail({
     }
   }
 
-  const payMode = !!inv && isFinance && inv.status === 'requested'
+  // Finance sets Bill To / bank / link while requested (Generate) or issued (Regenerate).
+  const payMode = !!inv && isFinance && (inv.status === 'requested' || inv.status === 'issued')
+  const regenMode = payMode && inv?.status === 'issued'
   const effectiveLink = useLink ? normalizeLink(link) : ''
   const linkInvalid = useLink && !!link.trim() && !looksLikeUrl(link)
   const missingDest = !bankId && !effectiveLink
   const bank = banks?.find(b => b.id === bankId) ?? null
+  const payDirty = !!inv && (billTo !== inv.billToType || bankId !== (inv.bankId ?? '') || effectiveLink !== (inv.paymentLink ?? ''))
   const noAccountForCurrency = !!bank && !!inv && ((inv.currency === 'IDR' && !bank.idrAccount) || (inv.currency === 'USD' && !bank.usdAccount))
 
   const onRequest = async () => {
@@ -196,7 +203,14 @@ export function ServiceInvoiceDetail({
     if (!inv) return
     if (missingDest) { toast.error('Choose a bank account or add a payment link'); return }
     if (linkInvalid) { toast.error('The payment link does not look like a web address'); return }
-    if (await act('generate', { bankId: bankId || null, paymentLink: effectiveLink || null }, `${inv.invoiceNumber} generated — Sales can send it now`)) load()
+    const regen = inv.status === 'issued'
+    if (regen && !await confirm({
+      title: `Regenerate ${inv.invoiceNumber}?`,
+      description: 'Same invoice number with the new Bill To / payment details. Sales is notified to send the new PDF — the old one should no longer be used.',
+      confirmLabel: 'Regenerate',
+    })) return
+    if (await act(regen ? 'regenerate' : 'generate', { billToType: billTo, bankId: bankId || null, paymentLink: effectiveLink || null },
+      regen ? `${inv.invoiceNumber} regenerated — Sales will send the new PDF` : `${inv.invoiceNumber} generated — Sales can send it now`)) load()
   }
   const onRevise = async () => {
     const toFinance = isFinance && !isSales
@@ -234,11 +248,12 @@ export function ServiceInvoiceDetail({
   // The preview is the real invoice page; in Finance's pay mode it also shows the unsaved choice.
   const previewSrc = inv
     ? `/print/service-invoice/${inv.id}?embed=1&v=${encodeURIComponent(inv.updatedAt)}${payMode
-      ? `&bankId=${encodeURIComponent(bankId)}&paymentLink=${encodeURIComponent(useLink && looksLikeUrl(previewLink) ? normalizeLink(previewLink) : '')}`
+      ? `&billToType=${billTo}&bankId=${encodeURIComponent(bankId)}&paymentLink=${encodeURIComponent(useLink && looksLikeUrl(previewLink) ? normalizeLink(previewLink) : '')}`
       : ''}`
     : ''
   const previewLoading = loadedSrc !== previewSrc
   const commitLink = () => setPreviewLink(link)
+  const shownBillTo = payMode ? billTo : inv?.billToType
 
   return (
     <>
@@ -315,9 +330,9 @@ export function ServiceInvoiceDetail({
                       </div>
                       <div className="min-w-0">
                         <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Bill To</p>
-                        <p className="text-xs font-semibold truncate">{inv.billToType === 'AGENT' && inv.booking.agent ? inv.booking.agent.name : inv.booking.customer.name}</p>
+                        <p className="text-xs font-semibold truncate">{shownBillTo === 'AGENT' && inv.booking.agent ? inv.booking.agent.name : inv.booking.customer.name}</p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {inv.billToType === 'AGENT' ? `Agent · guest ${inv.booking.customer.name}` : `Guest${inv.booking.agent ? ` · via ${inv.booking.agent.name}` : ''}`}
+                          {shownBillTo === 'AGENT' && inv.booking.agent ? `Agent · guest ${inv.booking.customer.name}` : `Guest${inv.booking.agent ? ` · via ${inv.booking.agent.name}` : ''}`}
                         </p>
                         <p className="text-xs text-muted-foreground truncate">Sales: {inv.booking.salesperson ?? '—'}</p>
                       </div>
@@ -342,7 +357,21 @@ export function ServiceInvoiceDetail({
                   {/* Finance: where the guest/agent pays — saved with Generate */}
                   {payMode ? (
                     <div className="space-y-4 rounded-lg border border-primary/30 bg-primary/5 p-3">
-                      <p className="text-xs font-semibold">Payment details on the invoice</p>
+                      <div>
+                        <p className="text-xs font-semibold">{regenMode ? 'Change & regenerate' : 'Invoice settings'}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {regenMode ? 'Change the Bill To or payment details, then Regenerate — same invoice number.' : 'Saved when you generate the invoice.'}
+                        </p>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Bill To</Label>
+                        <NativeSelect value={billTo} onChange={e => setBillTo(e.target.value as 'AGENT' | 'CUSTOMER')} disabled={!!busy || !inv.booking.agent}>
+                          {inv.booking.agent && <option value="AGENT">Agent — {inv.booking.agent.name}</option>}
+                          <option value="CUSTOMER">Guest — {inv.booking.customer.name}</option>
+                        </NativeSelect>
+                        {!inv.booking.agent && <p className="text-[11px] text-muted-foreground">Direct booking — no agent to bill.</p>}
+                        {billTo !== inv.billToType && <p className="text-[11px] text-warning">Sales set {inv.billToType === 'AGENT' ? 'the agent' : 'the guest'}.</p>}
+                      </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" /> Bank Account</Label>
                         <NativeSelect value={bankId} onChange={e => setBankId(e.target.value)} disabled={!!busy || !banks}>
@@ -460,7 +489,13 @@ export function ServiceInvoiceDetail({
                 {/* ── Actions ── */}
                 {!proofMode && (
                   <div className="border-t p-4 space-y-2">
-                    {payMode ? (
+                    {regenMode && (
+                      <Button className="w-full" onClick={onGenerate} disabled={!!busy || !payDirty || missingDest || linkInvalid}>
+                        {busy === 'regenerate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                        {payDirty ? 'Regenerate Invoice' : 'Regenerate Invoice (no changes)'}
+                      </Button>
+                    )}
+                    {payMode && !regenMode ? (
                       <>
                         <Button className="w-full" onClick={onGenerate} disabled={!!busy || missingDest || linkInvalid}>
                           {busy === 'generate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus className="h-4 w-4" />} Generate Invoice

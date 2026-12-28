@@ -7,7 +7,7 @@ import { roleMatches } from '@/lib/role-utils'
 import {
   SERVICE_INVOICE_SALES_ROLES, SERVICE_INVOICE_FINANCE_ROLES, SERVICE_INVOICE_VIEW_ROLES, SERVICE_CURRENCIES,
   SNAPSHOT_BOOKING_SELECT, parseItems, computeTotals, buildTripSnapshot, nextServiceInvoiceNumber,
-  notifyUsers, financeUserIds, salesUserIdsForBooking, sessionActor, canActAsServiceSales, defaultBankIdForYacht,
+  notifyUsers, financeUserIds, salesUserIdsForBooking, sessionActor, canActAsServiceSales, defaultBankIdForYacht, canSeeBooking,
 } from '@/lib/service-invoices'
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -27,7 +27,7 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
       booking: {
         select: {
           id: true, bookingCode: true, tripType: true, startDate: true, endDate: true, destination: true,
-          salesperson: true, guestCount: true, status: true, agentId: true,
+          salesperson: true, salespersonId: true, guestCount: true, status: true, agentId: true,
           customer: { select: { name: true, email: true, phone: true, nationality: true, address: true, gender: true } },
           agent: { select: { name: true, email: true, address: true } },
           agentContact: { select: { name: true, email: true, whatsapp: true } },
@@ -41,7 +41,8 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
       },
     },
   })
-  if (!invoice) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  // Sales: only their own bookings (404, not 403 — don't confirm someone else's invoice exists).
+  if (!invoice || !canSeeBooking(auth.session, invoice.booking.salespersonId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const revisedFrom = invoice.revisedFromId
     ? await db.serviceInvoice.findUnique({ where: { id: invoice.revisedFromId }, select: { invoiceNumber: true } })
@@ -96,7 +97,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
       booking: { select: { id: true, bookingCode: true, agentId: true, salespersonId: true, status: true, ...SNAPSHOT_BOOKING_SELECT } },
     },
   })
-  if (!inv) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!inv || !canSeeBooking(auth.session, inv.booking.salespersonId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const salesOnly = () => isSales ? null : NextResponse.json({ error: 'Only Sales or the Owner can do this' }, { status: 403 })
   const financeOnly = () => isFinance ? null : NextResponse.json({ error: 'Only Finance can do this' }, { status: 403 })
@@ -175,12 +176,19 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
   }
 
   // ── Finance: generate (freeze trip details, ready for Sales to send) ────
-  if (action === 'generate') {
+  // ── Finance: generate (requested → issued), or regenerate an issued one with a different
+  //    Bill To / bank / payment link — same number, Sales gets told to resend the PDF. The
+  //    Bill To (set by Sales), bank and link all come with the click, like a charter invoice.
+  if (action === 'generate' || action === 'regenerate') {
     const deny = financeOnly(); if (deny) return deny
-    if (inv.status !== 'requested') return bad('Only a requested invoice can be generated')
+    const regen = action === 'regenerate'
+    if (!regen && inv.status !== 'requested') return bad('Only a requested invoice can be generated')
+    if (regen && inv.status !== 'issued') return bad('Only an issued, unpaid invoice can be regenerated — after proof is submitted, reject it first')
     if (!inv.items.length) return bad('Add at least one item first')
     if (!(inv.total > 0)) return bad('Total must be more than 0')
-    // Bank / payment link come with the Generate click (one step, like a charter invoice).
+    const billToType = body.billToType !== undefined
+      ? (body.billToType === 'AGENT' && inv.booking.agentId ? 'AGENT' : 'CUSTOMER')
+      : inv.billToType
     const bankId = body.bankId !== undefined ? (typeof body.bankId === 'string' && body.bankId ? body.bankId : null) : inv.bankId
     const paymentLink = body.paymentLink !== undefined ? normalizeLink(body.paymentLink) : inv.paymentLink
     if (!bankId && !paymentLink) return bad('Select a bank account or add a payment link before generating the invoice')
@@ -188,10 +196,24 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
     if (inv.booking.status === 'cancelled') return bad('Booking is cancelled')
     await db.serviceInvoice.update({
       where: { id },
-      data: { status: 'issued', issuedAt: new Date(), tripSnapshot: buildTripSnapshot(inv.booking), rejectReason: null, bankId, paymentLink },
+      data: regen
+        ? { billToType, bankId, paymentLink, tripSnapshot: buildTripSnapshot(inv.booking) }
+        : { status: 'issued', issuedAt: new Date(), tripSnapshot: buildTripSnapshot(inv.booking), rejectReason: null, billToType, bankId, paymentLink },
     })
-    log('GENERATE', `Generate invoice ${ref} — ${inv.currency} ${inv.total}${paymentLink ? ' · with payment link' : ''}`)
-    salesUserIdsForBooking(db, inv.booking.salespersonId).then(ids => notifyUsers(db, [inv.createdById, ...ids], {
+    const changes = regen ? [
+      billToType !== inv.billToType && `Bill To ${inv.billToType} → ${billToType}`,
+      bankId !== inv.bankId && 'bank account',
+      paymentLink !== inv.paymentLink && 'payment link',
+    ].filter(Boolean).join(', ') : ''
+    log(regen ? 'REGENERATE' : 'GENERATE', regen
+      ? `Regenerate invoice ${ref}${changes ? ` — changed ${changes}` : ''}`
+      : `Generate invoice ${ref} — ${inv.currency} ${inv.total} · bill to ${billToType}${paymentLink ? ' · with payment link' : ''}`)
+    salesUserIdsForBooking(db, inv.booking.salespersonId).then(ids => notifyUsers(db, [inv.createdById, ...ids], regen ? {
+      type: 'SERVICE_INVOICE_UPDATED',
+      title: 'Service invoice updated',
+      body: `${ref} regenerated by ${actor.name}${changes ? ` (${changes})` : ''} — send the new PDF to the guest/agent`,
+      bookingId: inv.bookingId,
+    } : {
       type: 'SERVICE_INVOICE_READY',
       title: 'Service invoice ready',
       body: `${ref} generated by ${actor.name} — download and send it to the guest/agent`,

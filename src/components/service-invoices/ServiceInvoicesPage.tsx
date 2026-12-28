@@ -1,13 +1,12 @@
 'use client'
 
-// Operations › Service Invoices — every Additional Services invoice (SRV-…) plus the requests
-// Cruise Directors send from the yacht. Also rendered for one booking (bookingId) inside the
-// booking detail, via BookingServiceInvoicesDialog below.
+// Additional Services invoices (SRV-…) + the requests Cruise Directors send from the yacht.
+// Rendered for one booking inside the booking detail (BookingServiceInvoicesDialog below), and
+// for the requests tab of Sales' Invoices page (SalesInvoicesPage).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { Inbox, Loader2, Plus, Receipt, Search, XCircle } from 'lucide-react'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -80,11 +79,20 @@ function useRole() {
   }
 }
 
-/** Invoices + requests for all bookings, or for one booking when bookingId is given. */
-export function ServiceInvoiceList({ bookingId, compact = false }: { bookingId?: string; compact?: boolean }) {
+/**
+ * Invoices + requests for all bookings, or for one booking when bookingId is given.
+ * only="requests" → just the Cruise Director requests, no inner tabs (Sales' Invoices page
+ * has its own tab for them). onChanged fires after anything here changes.
+ */
+export function ServiceInvoiceList({ bookingId, compact = false, only, onChanged }: {
+  bookingId?: string
+  compact?: boolean
+  only?: 'requests'
+  onChanged?: () => void
+}) {
   const { isSales } = useRole()
   const prompt = usePrompt()
-  const [tab, setTab] = useState<'invoices' | 'requests'>('invoices')
+  const [tab, setTab] = useState<'invoices' | 'requests'>(only ?? 'invoices')
   const [invoices, setInvoices] = useState<InvoiceRow[]>([])
   const [requests, setRequests] = useState<RequestRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -105,7 +113,7 @@ export function ServiceInvoiceList({ bookingId, compact = false }: { bookingId?:
 
   const apply = ([inv, req]: [InvoiceRow[], RequestRow[]]) => { setInvoices(inv); setRequests(req); setLoading(false) }
   const fail = () => { toast.error('Failed to load service invoices'); setLoading(false) }
-  const load = () => { fetchAll().then(apply, fail) }
+  const load = () => { fetchAll().then(apply, fail); onChanged?.() }
 
   useEffect(() => {
     let alive = true
@@ -147,7 +155,7 @@ export function ServiceInvoiceList({ bookingId, compact = false }: { bookingId?:
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {!only && <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-lg bg-muted p-1">
           <button className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${tab === 'invoices' ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'}`} onClick={() => setTab('invoices')}>
             Invoices{toConfirm > 0 && <span className="ml-1.5 rounded-full bg-warning/20 px-1.5 text-warning">{toConfirm}</span>}
@@ -175,7 +183,7 @@ export function ServiceInvoiceList({ bookingId, compact = false }: { bookingId?:
             </Button>
           )}
         </div>
-      </div>
+      </div>}
 
       {loading ? (
         <div className="flex items-center justify-center py-12 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -306,22 +314,6 @@ export function ServiceInvoiceList({ bookingId, compact = false }: { bookingId?:
           onOpenInvoice={id => setDetailId(id)}
         />
       )}
-    </div>
-  )
-}
-
-export default function ServiceInvoicesPage() {
-  return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Receipt className="h-5 w-5 text-primary" /> Service Invoices</CardTitle>
-          <CardDescription>Additional services (massage, alcohol, diving course…) billed separately from the charter invoice. Sales request the invoice, Finance generates it and confirms payment.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ServiceInvoiceList />
-        </CardContent>
-      </Card>
     </div>
   )
 }

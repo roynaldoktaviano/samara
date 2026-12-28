@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { requireRole } from '@/lib/auth-guard'
 import { getDb } from '@/lib/get-db'
-import { SERVICE_INVOICE_VIEW_ROLES } from '@/lib/service-invoices'
+import { SERVICE_INVOICE_VIEW_ROLES, salesOwnBookingFilter, canSeeBooking } from '@/lib/service-invoices'
 
 // Booking picker + prefill data for the service invoice editor:
 //   ?id=<bookingId>  → that one booking (with guests)
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
 
   const select = {
     id: true, bookingCode: true, tripType: true, startDate: true, endDate: true, status: true,
-    guestCount: true, salesperson: true, agentId: true, yachtId: true,
+    guestCount: true, salesperson: true, salespersonId: true, agentId: true, yachtId: true,
     customer: { select: { name: true } },
     agent: { select: { name: true } },
     yacht: { select: { name: true } },
@@ -27,13 +27,15 @@ export async function GET(request: NextRequest) {
 
   if (id) {
     const b = await db.booking.findUnique({ where: { id }, select })
-    if (!b) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    if (!b || !canSeeBooking(auth.session, b.salespersonId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json(b)
   }
 
   const where: Prisma.BookingWhereInput = {
     status: { notIn: ['cancelled'] },
     isComplimentary: false,
+    // Sales pick only from their own bookings.
+    ...salesOwnBookingFilter(auth.session),
     ...(q && {
       OR: [
         { bookingCode: { contains: q, mode: 'insensitive' } },

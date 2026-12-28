@@ -3,7 +3,7 @@ import { requireRole } from '@/lib/auth-guard'
 import { getDb } from '@/lib/get-db'
 import { logActivity } from '@/lib/activity'
 import {
-  SERVICE_REQUEST_CREATOR_ROLES, SERVICE_INVOICE_SALES_ROLES, notifyUsers, sessionActor, canActAsServiceSales,
+  SERVICE_REQUEST_CREATOR_ROLES, SERVICE_INVOICE_SALES_ROLES, notifyUsers, sessionActor, canActAsServiceSales, canSeeBooking,
 } from '@/lib/service-invoices'
 
 // action: 'cancel' (the Cruise Director who raised it) | 'reject' (Sales, with a reason).
@@ -16,7 +16,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { id } = await params
   const body = await request.json().catch(() => ({})) as { action?: string; reason?: string }
 
-  const req = await db.serviceRequest.findUnique({ where: { id }, include: { booking: { select: { bookingCode: true } } } })
+  const req = await db.serviceRequest.findUnique({ where: { id }, include: { booking: { select: { bookingCode: true, salespersonId: true } } } })
   if (!req) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   if (req.status !== 'pending') return NextResponse.json({ error: 'This request was already handled' }, { status: 400 })
 
@@ -25,6 +25,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     await db.serviceRequest.update({ where: { id }, data: { status: 'cancelled', handledAt: new Date() } })
   } else if (body.action === 'reject') {
     if (!canActAsServiceSales(auth.session.user)) return NextResponse.json({ error: 'Only Sales or the Owner can reject' }, { status: 403 })
+    if (!canSeeBooking(auth.session, req.booking.salespersonId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     const reason = body.reason?.trim()
     if (!reason) return NextResponse.json({ error: 'A reason is required' }, { status: 400 })
     await db.serviceRequest.update({

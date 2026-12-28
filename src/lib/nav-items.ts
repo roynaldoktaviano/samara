@@ -79,7 +79,7 @@ export const navigationItems: NavItem[] = [
   { id: 'chat-notification-health', label: 'Notification Health', icon: BellRing, roles: ['ADMIN'], group: 'chat' },
   { id: 'bookings',      label: 'Bookings',        icon: Calendar,   roles: ['ADMIN', 'SALES'],                         group: 'operations' },
   // Additional Services invoices (SRV-…), billed separately from the charter invoice. Sales create, Finance confirms.
-  { id: 'service-invoices', label: 'Service Invoices', icon: Receipt, roles: ['ADMIN', 'SALES'],                       group: 'operations' },
+  { id: 'service-invoices', label: 'Invoices',         icon: Receipt, roles: ['ADMIN', 'SALES'],                       group: 'operations' },
   // Keep roles in sync with OPEN_TRIP_EDITOR_ROLES (src/lib/open-trip-access.ts) — the API gate.
   { id: 'open-trips',    label: 'Open Trips',      icon: Ship,       roles: ['ADMIN', 'SALES', 'MARKETING'],            group: 'operations' },
   // Leads + Guests + Subscribers + Lead Magnet in one menu (Roy, 18 Dec 2026) — the old views ('leads',

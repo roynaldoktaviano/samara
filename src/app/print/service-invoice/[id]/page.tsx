@@ -59,12 +59,13 @@ export default function ServiceInvoicePrintPage() {
   const printed = useRef(false)
 
   useEffect(() => {
-    // Finance's Generate preview (?embed=1) shows the bank / payment link they're picking
-    // before it's saved: ?bankId=<id or empty> and ?paymentLink=<url or empty> override.
+    // Finance's Generate preview (?embed=1) shows the Bill To / bank / payment link they're
+    // picking before it's saved: ?billToType, ?bankId=<id or empty>, ?paymentLink=<url or empty>.
     const sp = new URLSearchParams(window.location.search)
     const embed = sp.get('embed') === '1'
     const bankOverride = embed ? sp.get('bankId') : null
     const linkOverride = embed ? sp.get('paymentLink') : null
+    const billToOverride = embed ? sp.get('billToType') : null
     Promise.all([
       fetch(`/api/service-invoices/${id}`).then(async r => r.ok ? r.json() : Promise.reject((await r.json().catch(() => null))?.error ?? 'Invoice not found')),
       fetch('/api/admin/settings/company').then(r => r.ok ? r.json() : null).catch(() => null),
@@ -73,6 +74,7 @@ export default function ServiceInvoicePrintPage() {
       .then(([i, c, banks]: [Invoice, Company | null, (NonNullable<Invoice['bank']> & { id: string })[]]) => {
         if (bankOverride !== null) i.bank = bankOverride ? (banks.find(b => b.id === bankOverride) ?? null) : null
         if (linkOverride !== null) i.paymentLink = linkOverride.trim() || null
+        if (billToOverride) i.billToType = billToOverride === 'AGENT' && i.booking.agent ? 'AGENT' : 'CUSTOMER'
         setInv(i); setCompany(c)
       })
       .catch(e => setError(typeof e === 'string' ? e : 'Failed to load invoice'))

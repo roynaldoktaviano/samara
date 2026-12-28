@@ -37,7 +37,7 @@ import UsersPage from '@/components/users/Users'
 import RolesPermissionsPage from '@/components/roles/RolesPermissions'
 import Payments from '@/components/payments/Payments'
 import TripSheet from '@/components/payments/TripSheet'
-import ServiceInvoicesPage from '@/components/service-invoices/ServiceInvoicesPage'
+import SalesInvoicesPage from '@/components/service-invoices/SalesInvoicesPage'
 import MyServiceRequests from '@/components/service-invoices/MyServiceRequests'
 import PurchaseOrderPayments from '@/components/finance/PurchaseOrderPayments'
 import POReimbursements from '@/components/finance/POReimbursements'
@@ -1241,7 +1241,7 @@ export default function Home() {
       case 'my-business-trips': return <MyBusinessTripsPage />
       case 'my-purchase-requests': return <MyPurchaseRequestsPage />
       case 'my-service-requests': return <MyServiceRequests />
-      case 'service-invoices': return <ServiceInvoicesPage />
+      case 'service-invoices': return <SalesInvoicesPage onOpenBooking={id => { setDeepLink({ view: 'bookings', id }); setCurrentView('bookings') }} />
       case 'my-recruitment': return <MyRecruitmentRequestsPage />
       case 'my-overtime':    return <MyOvertimePage />
       case 'my-loans':       return <MyLoansPage />

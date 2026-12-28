@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activity'
 import {
   SERVICE_INVOICE_SALES_ROLES, SERVICE_INVOICE_VIEW_ROLES, SERVICE_CURRENCIES,
   parseItems, computeTotals, nextServiceInvoiceNumber, notifyUsers, financeUserIds, sessionActor, canActAsServiceSales,
+  salesOwnBookingFilter, canSeeBooking,
 } from '@/lib/service-invoices'
 
 const STATUSES: ServiceInvoiceStatus[] = ['draft', 'requested', 'issued', 'pending_confirmation', 'paid', 'cancelled']
@@ -22,7 +23,10 @@ export async function GET(request: NextRequest) {
   const status = sp.get('status')
   const q = sp.get('q')?.trim()
 
+  // Sales: only invoices on their own bookings.
+  const own = salesOwnBookingFilter(auth.session)
   const where: Prisma.ServiceInvoiceWhereInput = {
+    ...(own && { booking: own }),
     ...(bookingId && { bookingId }),
     ...(status && STATUSES.includes(status as ServiceInvoiceStatus) && { status: status as ServiceInvoiceStatus }),
     ...(q && {
@@ -77,9 +81,10 @@ export async function POST(request: NextRequest) {
 
   const booking = await db.booking.findUnique({
     where: { id: body.bookingId },
-    select: { id: true, bookingCode: true, status: true, guestCount: true, agentId: true },
+    select: { id: true, bookingCode: true, status: true, guestCount: true, agentId: true, salespersonId: true },
   })
   if (!booking) return NextResponse.json({ error: 'Booking not found' }, { status: 404 })
+  if (!canSeeBooking(auth.session, booking.salespersonId)) return NextResponse.json({ error: 'You can only bill extras on your own bookings' }, { status: 403 })
   if (booking.status === 'cancelled') return NextResponse.json({ error: 'Booking is cancelled' }, { status: 400 })
 
   const billToType = body.billToType === 'AGENT' && booking.agentId ? 'AGENT' : 'CUSTOMER'

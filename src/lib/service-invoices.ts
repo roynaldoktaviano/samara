@@ -6,6 +6,7 @@ import { nextVal } from '@/lib/counter'
 import { sendPushToUsers } from '@/lib/push'
 import type { AppRole } from '@/lib/auth-guard'
 import { packageLabel, type TripSnapshot } from '@/lib/service-invoice-shared'
+import { isOwnerAccount, roleMatches } from '@/lib/role-utils'
 
 export { SERVICE_CURRENCIES, computeTotals, packageLabel, canActAsServiceSales, type TripSnapshot } from '@/lib/service-invoice-shared'
 
@@ -139,6 +140,25 @@ export async function salesUserIdsForBooking(db: PrismaClient, salespersonId: st
   if (salespersonId) return [salespersonId]
   const users = await db.user.findMany({ where: { role: { in: ['SALES', 'SALES_MARKETING'] } }, select: { id: true } })
   return users.map(u => u.id)
+}
+
+type ScopeSession = { user?: { id?: string; role?: string; accountRole?: string } } | null
+
+/**
+ * SALES accounts only see and work on Additional Services for their OWN bookings
+ * (Booking.salespersonId — the same rule as charter invoices in /api/payments). Owner, Admin
+ * and Finance see everything. Returns the booking filter, or null when there's no limit.
+ */
+export function salesOwnBookingFilter(session: ScopeSession): Prisma.BookingWhereInput | null {
+  const user = session?.user
+  if (!user || !roleMatches(user.role ?? '', ['SALES']) || isOwnerAccount(user)) return null
+  return { salespersonId: user.id ?? '__none__' }
+}
+
+/** Same rule for one booking already loaded (its salespersonId). */
+export function canSeeBooking(session: ScopeSession, salespersonId: string | null | undefined) {
+  const f = salesOwnBookingFilter(session)
+  return !f || (!!salespersonId && salespersonId === session?.user?.id)
 }
 
 export function sessionActor(session: { user?: { id?: string; name?: string | null; email?: string | null; role?: string } } | null) {
