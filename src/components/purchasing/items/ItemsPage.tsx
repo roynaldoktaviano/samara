@@ -759,6 +759,7 @@ export default function ItemsPage() {
             <div className="p-6 space-y-4">
               {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
               <ItemFormFields
+                costEditable
                 form={form}
                 setForm={setForm}
                 isEditing={!!modal.editing}
