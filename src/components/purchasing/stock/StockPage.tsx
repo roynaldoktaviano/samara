@@ -95,38 +95,24 @@ function StockQty({ item, qty, className = '' }: { item: UnitInfo; qty: number; 
   )
 }
 
-// Qty cell, or a faint dash for 0 / not applicable.
-function QtyCell({ item, qty, className = '' }: { item: StockRow['item']; qty: number | null | undefined; className?: string }) {
-  if (!qty) return <span className="text-muted-foreground/40">—</span>
-  return <StockQty item={item} qty={qty} className={className} />
-}
-
-// Ending never goes below 0 (a shortage is in Ordered instead) — 0 still shows, not a dash.
-function EndingCell({ item, qty, min }: { item: StockRow['item']; qty: number; min: number }) {
-  if (Math.abs(qty) < 1e-9) return <span className={min > 0 ? 'text-destructive font-semibold' : 'text-muted-foreground'}>0 <span className="text-xs font-normal text-muted-foreground">{stockQty(item, 0).unit}</span></span>
-  return <StockQty item={item} qty={qty} className={qty < 0 || qty < min ? 'font-semibold text-destructive' : 'font-medium'} />
-}
-
-// The row's figures in the table's column order (base units, warehouses only):
-//   PR       = full qty of every ship PR still open here — stays the same while it's filled
-//              batch by batch (user: "kayak merge cell")
+// The row's figures (base units, warehouses only). The table shows them condensed; the full
+// PR / Reserve / Ending / Ordered / P.O / Pending / GR sheet is in the row's detail panel.
+//   PR       = full qty of every ship PR still open here
 //   Reserve  = held on the shelf now (pending transfers + approved Reserves); a backorder isn't
 //   Ending   = Current − Reserve, never below 0
-//   Ordered  = (still owed, not reserved) + Min − Ending — e.g. Min 3, Current 2, PR 4, Reserve 2
-//              → Ending 0, Ordered 2 + 3 − 0 = 5
-//   PO / Pending / GR = where the order is: on a PO / sent to Purchasing, no PO yet / arrived on
-//              a PO still open. Ordered − PO − Pending is what's still to order (Order button).
+//   PO / Pending / GR = on a PO / sent to Purchasing, no PO yet / arrived on a PO still open
+//   toOrder  = what still has to be bought (server's To Be Order)
 function figuresOf(r: StockRow) {
   const rp = r.replenish
   const reserve = rp?.reserve ?? 0
-  const ending = Math.max(0, r.qty - reserve)
-  const unreserved = Math.max(0, (rp?.reserved ?? 0) - reserve) // owed but not held: backorders + unreserved requests
   return {
-    pr: rp?.requested ?? 0, reserve, ending,
-    ordered: Math.max(0, unreserved + r.item.minStock - ending),
+    pr: rp?.requested ?? 0, reserve, ending: Math.max(0, r.qty - reserve),
     toOrder: rp?.toBeOrder ?? 0, po: rp?.po ?? 0, pending: rp?.pending ?? 0, gr: rp?.received ?? 0,
   }
 }
+const needsOrder = (r: StockRow) => (r.replenish?.toBeOrder ?? 0) > 0
+/** Nothing left to buy, but a PR / PO is still bringing some in. */
+const isOnTheWay = (r: StockRow) => !needsOrder(r) && ((r.replenish?.po ?? 0) > 0 || (r.replenish?.pending ?? 0) > 0)
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Draft', PENDING_APPROVAL: 'Pending approval', ON_PROCESS: 'On process',
@@ -154,26 +140,80 @@ function MinCell({ item, isLow }: { item: StockRow['item']; isLow: boolean }) {
   return <span className={isLow ? 'text-destructive font-semibold' : 'text-muted-foreground'}>{qtyText(item, item.minStock)}</span>
 }
 
-function StockTable({ rows, locationId, locationName, onOpenLots, onRestock }: {
+// "1 / 4 pcs" — what's free to use against Min. Stock. Red = has to be bought, orange = low but
+// already on a PR / PO. The line underneath only shows when ships have a claim on the stock.
+function StockLevel({ row }: { row: StockRow }) {
+  const { item } = row
+  const f = figuresOf(row)
+  const d = stockQty(item, f.ending)
+  const tone = !isLowRow(row) && !needsOrder(row) ? '' : row.replenish && !needsOrder(row) ? 'text-warning' : 'text-destructive'
+  return (
+    <span className="tabular-nums whitespace-nowrap" title={d.baseQty ? `${formatNumber(d.baseQty, { decimals: 3 })} ${d.baseUnit}` : undefined}>
+      <span className={`font-semibold ${tone}`}>{formatNumber(d.qty, { decimals: 3 })}</span>
+      <span className="text-xs text-muted-foreground">
+        {item.minStock > 0 && <> / {formatNumber(stockQty(item, item.minStock).qty, { decimals: 3 })}</>} {d.unit}
+      </span>
+      {(f.pr > 0 || f.reserve > 0) && (
+        <span className="block text-[11px] text-muted-foreground" title={sourcesTitle(item, row.replenish?.sources, RESERVED_KINDS)}>
+          {[`On hand ${formatNumber(stockQty(item, row.qty).qty, { decimals: 3 })}`,
+            f.pr > 0 && `PR ${formatNumber(stockQty(item, f.pr).qty, { decimals: 3 })}`,
+            f.reserve > 0 && `Reserved ${formatNumber(stockQty(item, f.reserve).qty, { decimals: 3 })}`].filter(Boolean).join(' · ')}
+        </span>
+      )}
+    </span>
+  )
+}
+
+// Where the ordered qty is right now — only the stages that have something.
+function OnTheWay({ row }: { row: StockRow }) {
+  const { item, replenish } = row
+  const f = figuresOf(row)
+  return (
+    <span className="inline-flex flex-wrap gap-x-3 text-xs tabular-nums">
+      {f.pending > 0 && <span className="text-warning" title={sourcesTitle(item, replenish?.sources, ['PR'])}>{qtyText(item, f.pending)} at Purchasing</span>}
+      {f.po > 0 && <span className="text-info" title={sourcesTitle(item, replenish?.sources, ['PO'])}>{qtyText(item, f.po)} on PO</span>}
+      {f.gr > 0 && <span className="text-success" title="Already arrived on a PO that is still open">{qtyText(item, f.gr)} received</span>}
+    </span>
+  )
+}
+
+type StockView = 'order' | 'way' | 'low' | 'all'
+
+function StockTable({ rows, searching, locationId, locationName, onOpenLots, onRestock }: {
   rows: StockRow[]; locationId: string; locationName: string
+  /** The page-level search is on — `rows` is already narrowed by it. */
+  searching: boolean
   onOpenLots: (item: StockRow['item'], locationId: string, locationName: string) => void
   /** Opens the Create Purchase Request modal; resolves true once the PR was created. */
   onRestock: (rows: StockRow[], locationId: string, locationName: string) => Promise<boolean>
 }) {
   const [cardPage, setCardPage] = useState(1)
   const [q, setQ] = useState('')
+  const [pickedView, setPickedView] = useState<StockView | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  // To Be Order / Pending / PO + ordering are warehouse-only (where Min. Stock is kept).
+  // Ordering is warehouse-only (where Min. Stock is kept).
   const isWarehouse = rows.some(r => r.replenish)
 
-  const shown = q.trim()
-    ? rows.filter(r => { const t = q.trim().toLowerCase(); return r.item.name.toLowerCase().includes(t) || r.item.sku.toLowerCase().includes(t) || placementLabel(r.placement).toLowerCase().includes(t) })
+  const inView = (r: StockRow, v: StockView) => v === 'order' ? needsOrder(r) : v === 'way' ? isOnTheWay(r) : v === 'low' ? isLowRow(r) : true
+  const term = q.trim().toLowerCase()
+  const matched = term
+    ? rows.filter(r => r.item.name.toLowerCase().includes(term) || r.item.sku.toLowerCase().includes(term) || placementLabel(r.placement).toLowerCase().includes(term))
     : rows
+  const countOf = (v: StockView) => matched.filter(r => inView(r, v)).length
+  // Until a tab is picked: a warehouse opens on what has to be bought; a search looks in everything.
+  const view: StockView = pickedView ?? (isWarehouse && !term && !searching && rows.some(needsOrder) ? 'order' : 'all')
+  const tabs: { key: StockView; label: string }[] = isWarehouse
+    ? [{ key: 'order', label: 'To order' }, { key: 'way', label: 'On the way' }, { key: 'all', label: 'All' }]
+    : rows.some(isLowRow) ? [{ key: 'low', label: 'Low stock' }, { key: 'all', label: 'All' }] : []
+
+  const shown = matched.filter(r => inView(r, view))
   const totalPages = Math.max(1, Math.ceil(shown.length / ITEM_CARD_PAGE_SIZE))
   const currentPage = Math.min(cardPage, totalPages)
   const pageRows = shown.slice((currentPage - 1) * ITEM_CARD_PAGE_SIZE, currentPage * ITEM_CARD_PAGE_SIZE)
 
   const selectedRows = rows.filter(r => selected.has(r.item.id))
+  // Nothing ticked = everything listed here that has to be bought.
+  const orderRows = selectedRows.length > 0 ? selectedRows : shown.filter(needsOrder)
   const allShownSelected = shown.length > 0 && shown.every(r => selected.has(r.item.id))
   const toggle = (id: string) => setSelected(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const toggleAllShown = () => setSelected(prev => {
@@ -181,133 +221,115 @@ function StockTable({ rows, locationId, locationName, onOpenLots, onRestock }: {
     if (allShownSelected) shown.forEach(r => n.delete(r.item.id)); else shown.forEach(r => n.add(r.item.id))
     return n
   })
-  const selectToBeOrder = () => setSelected(new Set(rows.filter(r => (r.replenish?.toBeOrder ?? 0) > 0).map(r => r.item.id)))
-  const toBeOrderCount = rows.filter(r => (r.replenish?.toBeOrder ?? 0) > 0).length
+  const pickView = (v: StockView) => { setPickedView(v); setCardPage(1); setSelected(new Set()) }
   const restock = async (list: StockRow[]) => {
     if (await onRestock(list, locationId, locationName)) setSelected(new Set())
   }
-  const orderButton = (row: StockRow, size: 'sm' | 'xs' = 'sm') => (row.replenish?.toBeOrder ?? 0) > 0 && (
-    <button
-      onClick={e => { e.stopPropagation(); restock([row]) }}
-      className={`inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 font-medium whitespace-nowrap transition-colors ${size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-6 px-2 text-[11px]'}`}
-    >
-      <ShoppingCart className="h-3 w-3" /> Order
-    </button>
-  )
+  // Same qty and unit the modal starts with (whole bottles for ml items).
+  const orderButton = (row: StockRow) => {
+    if (!needsOrder(row)) return null
+    const line = defaultRestockLine(row)
+    return (
+      <button
+        onClick={e => { e.stopPropagation(); restock([row]) }}
+        onKeyDown={e => e.stopPropagation()}
+        className="inline-flex items-center gap-1 h-7 px-2.5 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90 font-medium whitespace-nowrap tabular-nums transition-colors"
+      >
+        <ShoppingCart className="h-3 w-3" /> Order {formatNumber(Number(line.qty), { decimals: 2 })} {line.unit}
+      </button>
+    )
+  }
 
   return (
     <>
-      {/* Toolbar: search this location + bulk Create Purchase Request */}
+      {/* Toolbar: view tabs, search this location, Create Purchase Request */}
       {/* Sticky under the 48px app header (main is the scroll container); the thead sticks right below it at 48 + 53px. */}
       <div className="sticky top-12 z-[5] flex items-center gap-2 flex-wrap px-4 desktop:px-5 py-2.5 border-b bg-background">
+        {tabs.length > 0 && (
+          <div className="flex h-8 rounded-md border overflow-hidden shrink-0">
+            {tabs.map(t => {
+              const on = view === t.key
+              const n = countOf(t.key)
+              return (
+                <button key={t.key} aria-pressed={on} onClick={() => pickView(t.key)}
+                  className={`px-3 text-xs font-medium whitespace-nowrap transition-colors ${on ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'}`}>
+                  {t.label} <span className={`tabular-nums ${n > 0 && (t.key === 'order' || t.key === 'low') ? 'text-destructive font-semibold' : 'font-normal text-muted-foreground'}`}>{n}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div className="relative flex-1 min-w-[180px] max-w-xs">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
           <input
             className="w-full pl-8 pr-7 h-8 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring/50 focus:border-ring"
             placeholder="Search item, SKU, room or rack…" value={q} onChange={e => { setQ(e.target.value); setCardPage(1) }}
           />
-          {q && <button onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
+          {q && <button onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
         </div>
-        {isWarehouse && (
+        {isWarehouse && orderRows.length > 0 && (
           <div className="flex items-center gap-2 ml-auto">
-            {toBeOrderCount > 0 && (
-              <button onClick={selectToBeOrder} className="h-8 px-3 text-xs border rounded-md text-muted-foreground hover:bg-muted transition-colors whitespace-nowrap">
-                Select all low stock ({toBeOrderCount})
-              </button>
-            )}
             {selected.size > 0 && (
               <button onClick={() => setSelected(new Set())} className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground">Clear</button>
             )}
             <button
-              onClick={() => restock(selectedRows)} disabled={selectedRows.length === 0}
-              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              onClick={() => restock(orderRows)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors whitespace-nowrap"
             >
-              <ShoppingCart className="h-3.5 w-3.5" /> Create Purchase Request{selectedRows.length > 0 && ` (${selectedRows.length})`}
+              <ShoppingCart className="h-3.5 w-3.5" /> {selectedRows.length > 0 ? 'Order selected' : 'Order all'} ({orderRows.length})
             </button>
           </div>
         )}
       </div>
 
-      {shown.length === 0 && <p className="text-sm text-muted-foreground text-center py-8">No items match “{q}”.</p>}
+      {shown.length === 0 && (
+        <p className="text-sm text-muted-foreground text-center py-8">
+          {term ? `No items match “${q}”.` : view === 'order' ? 'Nothing to order.' : view === 'way' ? 'Nothing on the way.' : 'No items.'}
+          {view !== 'all' && matched.length > 0 && <button onClick={() => pickView('all')} className="ml-1.5 text-foreground underline underline-offset-2">Show in all items</button>}
+        </p>
+      )}
 
       {shown.length > 0 && <div className="hidden desktop:block overflow-x-clip">
         <table className="w-full text-sm">
           <thead className="sticky top-[101px] z-[4] bg-background text-xs text-muted-foreground [&>tr]:bg-muted/50 shadow-[0_1px_0_var(--border)]">
             <tr>
               {isWarehouse && (
-                <th className="pl-5 pr-1 py-2.5 w-8">
+                <th className="pl-5 pr-1 py-2 w-8">
                   <input type="checkbox" className="h-4 w-4 accent-primary cursor-pointer align-middle" checked={allShownSelected} onChange={toggleAllShown} aria-label="Select all" />
                 </th>
               )}
-              <th className="text-left px-4 py-2.5 font-medium">Name</th>
-              <th className="text-left px-3 py-2.5 font-medium" title="Room / rack where the item is kept at this location — click the row to set it">Room &amp; Loc</th>
-              <th className="text-right px-3 py-2.5 font-medium whitespace-nowrap">Min Stock</th>
-              <th className="text-right px-3 py-2.5 font-medium" title="On hand at this location">Current</th>
+              <th className="text-left px-4 py-2 font-medium">Item</th>
+              <th className="text-left px-3 py-2 font-medium" title="Room / rack where the item is kept at this location — click the row to set it">Room &amp; Loc</th>
+              <th className="text-right px-4 py-2 font-medium whitespace-nowrap" title={isWarehouse ? 'Free stock (on hand − reserved for ships) / Min. Stock' : 'On hand / Min. Stock'}>Stock / Min</th>
               {isWarehouse && <>
-                <th className="text-right px-3 py-2.5 font-medium" title="Total of all open ship PRs from this warehouse (full requested qty — stays the same until the PR is fully sent)">PR</th>
-                <th className="text-right px-3 py-2.5 font-medium" title="Total Reserve on those PRs — held on the shelf now (pending transfers + approved Reserves)">Reserve</th>
-                <th className="text-right px-3 py-2.5 font-medium whitespace-nowrap" title="Current − Reserve (never below 0)">Ending Stock</th>
-                <th className="text-right px-3 py-2.5 font-medium" title="(PR still owed − Reserve) + Min − Ending: what covers the PRs and refills Min. Stock. Red = part of it is not on a PR / PO yet (Order)">Ordered</th>
-                <th className="text-right px-3 py-2.5 font-medium" title="On an open PO to this warehouse, not received yet">P.O</th>
-                <th className="text-right px-3 py-2.5 font-medium" title="On a PR sent to Purchasing, not on a PO yet">Pending</th>
-                <th className="text-right px-3 py-2.5 font-medium" title="Goods Receipt — already arrived on a PO that is still open (the rest of it is in P.O)">GR</th>
+                <th className="text-left px-4 py-2 font-medium whitespace-nowrap" title="Already ordered: waiting at Purchasing, on a PO, or partly received">On the way</th>
+                <th className="text-right px-5 py-2 font-medium whitespace-nowrap" title="Still has to be bought to cover ship PRs and refill Min. Stock">To order</th>
               </>}
-              {isWarehouse && <th className="px-4 py-2.5" />}
             </tr>
           </thead>
           <tbody className="divide-y">
             {shown.map(row => {
-              const { item, qty, replenish, placement } = row
-              const isLow = isLowRow(row)
+              const { item, placement } = row
               const isSel = selected.has(item.id)
-              const f = figuresOf(row)
               return (
                 <tr key={item.id}
-                  className={`hover:bg-primary/5 cursor-pointer transition-colors ${isSel ? 'bg-primary/5' : isLow ? 'bg-destructive/5' : ''}`}
+                  className={`h-10 hover:bg-primary/5 cursor-pointer transition-colors ${isSel ? 'bg-primary/5' : ''}`}
                   onClick={() => onOpenLots(item, locationId, locationName)}>
                   {isWarehouse && (
-                    <td className="pl-5 pr-1 py-3" onClick={e => e.stopPropagation()}>
+                    <td className="pl-5 pr-1 py-1" onClick={e => e.stopPropagation()}>
                       <input type="checkbox" className="h-4 w-4 accent-primary cursor-pointer align-middle" checked={isSel} onChange={() => toggle(item.id)} aria-label={`Select ${item.name}`} />
                     </td>
                   )}
-                  <td className="px-4 py-3">
-                    <p className="font-medium">{item.name}</p>
-                    <p className="text-xs text-muted-foreground"><span className="font-mono">{item.sku}</span> · {item.category}</p>
+                  <td className="px-4 py-1">
+                    <span className="font-medium mr-2">{item.name}</span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap"><span className="font-mono">{item.sku}</span> · {item.category}</span>
                   </td>
-                  <td className="px-3 py-3 text-xs whitespace-nowrap">
-                    {placement ? (
-                      <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3 text-muted-foreground shrink-0" />{placementLabel(placement)}</span>
-                    ) : <span className="text-muted-foreground/40">—</span>}
-                  </td>
-                  <td className="px-3 py-3 text-right text-xs tabular-nums"><MinCell item={item} isLow={isLow} /></td>
-                  <td className="px-3 py-3 text-right font-semibold tabular-nums">
-                    <StockQty item={item} qty={qty} />
-                  </td>
+                  <td className="px-3 py-1 text-xs text-muted-foreground whitespace-nowrap">{placementLabel(placement)}</td>
+                  <td className="px-4 py-1 text-right leading-tight"><StockLevel row={row} /></td>
                   {isWarehouse && <>
-                    <td className="px-3 py-3 text-right tabular-nums" title={sourcesTitle(item, replenish?.sources, RESERVED_KINDS)}>
-                      <QtyCell item={item} qty={f.pr} className="font-medium text-orange-600 dark:text-orange-300" />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums" title={sourcesTitle(item, replenish?.sources, ['TR'])}>
-                      <QtyCell item={item} qty={f.reserve} className="font-medium" />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      <EndingCell item={item} qty={f.ending} min={item.minStock} />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      <QtyCell item={item} qty={f.ordered} className={f.toOrder > 0 ? 'font-semibold text-destructive' : 'font-semibold'} />
-                      {f.toOrder > 0 && f.toOrder < f.ordered - 1e-9 && <span className="block text-[10px] text-destructive">{qtyText(item, f.toOrder)} to order</span>}
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums" title={sourcesTitle(item, replenish?.sources, ['PO'])}>
-                      <QtyCell item={item} qty={f.po} className="font-medium text-info" />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums" title={sourcesTitle(item, replenish?.sources, ['PR'])}>
-                      <QtyCell item={item} qty={f.pending} className="font-medium text-warning" />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      <QtyCell item={item} qty={f.gr} className="font-medium text-success" />
-                    </td>
+                    <td className="px-4 py-1"><OnTheWay row={row} /></td>
+                    <td className="px-5 py-1 text-right">{orderButton(row)}</td>
                   </>}
-                  {isWarehouse && <td className="px-4 py-3 text-right">{orderButton(row)}</td>}
                 </tr>
               )
             })}
@@ -317,51 +339,24 @@ function StockTable({ rows, locationId, locationName, onOpenLots, onRestock }: {
 
       <div className="desktop:hidden divide-y">
         {pageRows.map(row => {
-          const { item, qty, replenish, placement } = row
-          const isLow = isLowRow(row)
+          const { item, placement } = row
           const isSel = selected.has(item.id)
           return (
             <div key={item.id} role="button" tabIndex={0}
               onClick={() => onOpenLots(item, locationId, locationName)}
               onKeyDown={e => { if (e.key === 'Enter') onOpenLots(item, locationId, locationName) }}
-              className={`flex gap-3 px-4 py-3 cursor-pointer hover:bg-muted/30 active:bg-muted/50 transition-colors ${isSel ? 'bg-primary/5' : isLow ? 'bg-destructive/5' : ''}`}>
+              className={`flex gap-3 px-4 py-2.5 cursor-pointer hover:bg-muted/30 active:bg-muted/50 transition-colors ${isSel ? 'bg-primary/5' : ''}`}>
               {isWarehouse && (
                 <input type="checkbox" className="h-4 w-4 mt-0.5 shrink-0 accent-primary cursor-pointer" checked={isSel}
-                  onClick={e => e.stopPropagation()} onChange={() => toggle(item.id)} aria-label={`Select ${item.name}`} />
+                  onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} onChange={() => toggle(item.id)} aria-label={`Select ${item.name}`} />
               )}
               <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-sm truncate min-w-0">{item.name}</span>
-                  <StockQty item={item} qty={qty} className="text-sm font-semibold tabular-nums shrink-0 text-right" />
+                <p className="font-medium text-sm">{item.name}</p>
+                <p className="text-xs text-muted-foreground truncate"><span className="font-mono">{item.sku}</span>{placement && ` · ${placementLabel(placement)}`}</p>
+                <div className="flex items-center justify-between gap-3 mt-1 text-sm">
+                  <div className="min-w-0"><StockLevel row={row} /><div><OnTheWay row={row} /></div></div>
+                  <div className="shrink-0">{orderButton(row)}</div>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mt-0.5">
-                  <span className="truncate min-w-0 font-mono">{item.sku}</span>
-                  {item.minStock > 0 && <span className="tabular-nums shrink-0">Min <MinCell item={item} isLow={isLow} /></span>}
-                </div>
-                {placement && (
-                  <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
-                    <MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{placementLabel(placement)}</span>
-                  </div>
-                )}
-                {replenish && (() => {
-                  const f = figuresOf(row)
-                  return <>
-                    <div className="flex items-center gap-3 flex-wrap text-xs text-muted-foreground mt-1">
-                      {f.pr > 0 && <span>PR <QtyCell item={item} qty={f.pr} className="font-medium text-orange-600 dark:text-orange-300" /></span>}
-                      {f.reserve > 0 && <span>Reserve <QtyCell item={item} qty={f.reserve} className="font-medium text-foreground" /></span>}
-                      <span>Ending <EndingCell item={item} qty={f.ending} min={item.minStock} /></span>
-                      {f.ordered > 0 && <span>Ordered <QtyCell item={item} qty={f.ordered} className={f.toOrder > 0 ? 'font-semibold text-destructive' : 'font-semibold text-foreground'} /></span>}
-                    </div>
-                    {(f.toOrder > 0 || f.pending > 0 || f.po > 0 || f.gr > 0) && (
-                      <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
-                        {f.po > 0 && <span>P.O <QtyCell item={item} qty={f.po} className="font-medium text-info" /></span>}
-                        {f.pending > 0 && <span>Pending <QtyCell item={item} qty={f.pending} className="font-medium text-warning" /></span>}
-                        {f.gr > 0 && <span>GR <QtyCell item={item} qty={f.gr} className="font-medium text-success" /></span>}
-                        <span className="ml-auto">{orderButton(row, 'xs')}</span>
-                      </div>
-                    )}
-                  </>
-                })()}
               </div>
             </div>
           )
@@ -371,9 +366,9 @@ function StockTable({ rows, locationId, locationName, onOpenLots, onRestock }: {
         <div className="desktop:hidden flex items-center justify-between px-4 py-2.5 border-t bg-muted/10">
           <span className="text-xs text-muted-foreground">{currentPage} / {totalPages}</span>
           <div className="flex items-center gap-1">
-            <button onClick={() => setCardPage(p => Math.max(1, p - 1))} disabled={currentPage <= 1}
+            <button onClick={() => setCardPage(Math.max(1, currentPage - 1))} disabled={currentPage <= 1}
               className="h-7 px-2.5 text-xs border rounded-md hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Prev</button>
-            <button onClick={() => setCardPage(p => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages}
+            <button onClick={() => setCardPage(Math.min(totalPages, currentPage + 1))} disabled={currentPage >= totalPages}
               className="h-7 px-2.5 text-xs border rounded-md hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Next</button>
           </div>
         </div>
@@ -648,10 +643,18 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
             <p className="text-xs text-muted-foreground">Active Locations</p>
             <p className="text-2xl font-bold mt-1">{data.locations.length}</p>
           </div>
-          <div className={`rounded-lg border p-4 ${data.summary.lowStock > 0 ? 'bg-destructive/10 border-destructive/30' : 'bg-card'}`}>
-            <p className={`text-xs ${data.summary.lowStock > 0 ? 'text-destructive' : 'text-muted-foreground'}`}>Low Stock</p>
-            <p className={`text-2xl font-bold mt-1 ${data.summary.lowStock > 0 ? 'text-destructive' : ''}`}>{data.summary.lowStock}</p>
-          </div>
+          {(() => {
+            // Same count as the warehouses' To order tabs; crew see no warehouse, so theirs stays Low Stock.
+            const stock = data.locations.flatMap(l => l.rows).filter((r): r is StockRow => r.kind === 'stock')
+            const hasWarehouse = stock.some(r => r.replenish)
+            const n = hasWarehouse ? stock.filter(needsOrder).length : data.summary.lowStock
+            return (
+              <div className={`rounded-lg border p-4 ${n > 0 ? 'bg-destructive/10 border-destructive/30' : 'bg-card'}`}>
+                <p className={`text-xs ${n > 0 ? 'text-destructive' : 'text-muted-foreground'}`}>{hasWarehouse ? 'To Order' : 'Low Stock'}</p>
+                <p className={`text-2xl font-bold mt-1 ${n > 0 ? 'text-destructive' : ''}`}>{n}</p>
+              </div>
+            )
+          })()}
         </div>
       )}
 
@@ -711,7 +714,7 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
           if (filteredRows.length === 0) return <p className="text-sm text-muted-foreground text-center py-10">No items match.</p>
           return (
             <>
-              {stockRows.length > 0 && <StockTable rows={stockRows} locationId={loc.location.id} locationName={fullLocName(loc)} onOpenLots={openLots} onRestock={openRestock} />}
+              {stockRows.length > 0 && <StockTable key={loc.location.id} rows={stockRows} searching={!!search.trim()} locationId={loc.location.id} locationName={fullLocName(loc)} onOpenLots={openLots} onRestock={openRestock} />}
               {stockRows.length > 0 && nonStockRows.length > 0 && (
                 <div className="px-5 py-2 bg-muted/30 border-y flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   <FileText className="h-3.5 w-3.5" /> Non-Stock Items
@@ -722,10 +725,21 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
           )
         }
 
+        const lowCount = (rows: Row[]) => rows.filter(r => r.kind === 'stock' && isLowRow(r)).length
+        // Warehouses say how many items to buy (same number as the To order tab); yachts, how many are low.
+        const stockBadge = (rows: Row[]) => {
+          const isWh = rows.some(r => r.kind === 'stock' && r.replenish)
+          const n = isWh ? rows.filter(r => r.kind === 'stock' && needsOrder(r)).length : lowCount(rows)
+          return n > 0 && (
+            <span className="flex items-center gap-1 text-xs text-destructive font-medium whitespace-nowrap">
+              <AlertTriangle className="h-3.5 w-3.5" /> {n} {isWh ? 'to order' : 'low stock'}
+            </span>
+          )
+        }
+
         if (filterLoc !== 'all') {
           const loc = visibleLocations[0]
           if (!loc) return null
-          const lowStockCount = loc.rows.filter((r): r is StockRow => r.kind === 'stock' && isLowRow(r)).length
           const Icon = loc.location.type === 'VESSEL' ? Ship : Warehouse
           return (
             <div className="rounded-xl border overflow-clip">
@@ -737,23 +751,13 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
                     <p className="text-xs text-muted-foreground">{loc.rows.length} item{loc.rows.length !== 1 ? 's' : ''}</p>
                   </div>
                 </div>
-                {lowStockCount > 0 && (
-                  <span className="flex items-center gap-1 text-xs text-destructive font-medium">
-                    <AlertTriangle className="h-3.5 w-3.5" /> {lowStockCount} low stock
-                  </span>
-                )}
+                {stockBadge(loc.rows)}
               </div>
               {locationBody(loc)}
             </div>
           )
         }
 
-        const lowCount = (rows: Row[]) => rows.filter((r): r is StockRow => r.kind === 'stock' && isLowRow(r)).length
-        const lowBadge = (n: number) => n > 0 && (
-          <span className="flex items-center gap-1 text-xs text-destructive font-medium whitespace-nowrap">
-            <AlertTriangle className="h-3.5 w-3.5" /> {n} low stock
-          </span>
-        )
         const groups = groupLocations(visibleLocations)
           .map(g => ({ ...g, members: g.members.filter(m => filtered(m.rows).length > 0 || !(search || itemKind !== 'all')) }))
           .filter(g => g.members.length > 0)
@@ -761,7 +765,6 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
         const groupCard = (g: LocationGroup) => {
           const isOpen = openLoc === g.id
           const total = g.members.reduce((n, m) => n + m.rows.length, 0)
-          const low = g.members.reduce((n, m) => n + lowCount(m.rows), 0)
           const Icon = g.isVessel ? Ship : Warehouse
           // A lone top-level location needs no sub-headers; a yacht shows each of its places.
           const flat = g.members.length === 1 && g.members[0].location.id === g.id
@@ -789,7 +792,7 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
                   </div>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  {lowBadge(low)}
+                  {stockBadge(g.members.flatMap(m => m.rows))}
                   <span className="text-muted-foreground text-sm">{isOpen ? '▲' : '▼'}</span>
                 </div>
               </button>
@@ -814,9 +817,6 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
                             )
                           })}
                         </div>
-                        {lowCount(active.rows) > 0 && (
-                          <div className="flex justify-end px-5 py-2 border-b">{lowBadge(lowCount(active.rows))}</div>
-                        )}
                         {locationBody(active)}
                       </>
                     )
