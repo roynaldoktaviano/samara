@@ -13,6 +13,12 @@ export const AGENT_TYPE_DESCRIPTION: Record<AgentTypeValue, string> = {
   COMMISSION_BASED: 'Refers guests and earns a % commission per booking',
 }
 
+// The agreement each type signs (PDFs in src/templates/agent-agreement)
+export const AGENT_TYPE_AGREEMENT: Record<AgentTypeValue, string> = {
+  RESELLER: 'Tour Package Wholesale Agreement',
+  COMMISSION_BASED: 'Agent Agreement',
+}
+
 export function isAgentType(v: unknown): v is AgentTypeValue {
   return typeof v === 'string' && (AGENT_TYPES as readonly string[]).includes(v)
 }

@@ -149,7 +149,7 @@ For assistance or inquiries, please contact Samara Yachting.`
 const TNC_V2 = TNC_FULL.split('15. Changes and Price Adjustments')[0].trim()
 const TNC_V1 = TNC_FULL.split('10. General Inclusions and Exclusions')[0].trim()
 
-// Real C&P copy sourced from src/app/print/agent-agreement/[id]/page.tsx (the annex printed
+// Real C&P copy sourced from the former agent-agreement print page, since replaced by the V4.1 PDFs (the annex printed
 // alongside the Agent Agreement) — content only, not wired back to that print page. The source
 // file literally bakes the version into the title ("2026 - v1.0") with no structured history —
 // this is the exact case Document Version Control is meant to replace.

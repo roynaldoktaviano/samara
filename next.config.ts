@@ -25,6 +25,7 @@ const nextConfig: NextConfig = {
   // same way, so it stays external too — and its data folder is traced in explicitly below.
   serverExternalPackages: ['geoip-lite', 'pdfkit'],
   outputFileTracingIncludes: {
+    '/api/agents/[id]/agreement': ['./src/templates/agent-agreement/**/*'],
     '/api/hr/payroll/periods/[id]/email-payslips': ['./node_modules/pdfkit/js/data/**/*', './public/brand/samara-yachting-logo-dark.png'],
   },
   images: {

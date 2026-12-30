@@ -1,5 +1,5 @@
 // Renders a document version's plain-text content into the SAME visual chrome as the real
-// print pages (src/app/print/invoice/[id]/page.tsx, src/app/print/agent-agreement/[id]/page.tsx):
+// print page (src/app/print/invoice/[id]/page.tsx):
 // navy cover page, navy header/footer bands, Times New Roman body, numbered clauses, rate
 // tables. Output is a standalone HTML document meant to be dropped into an <iframe srcDoc>.
 //

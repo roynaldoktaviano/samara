@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { NATIONALITIES } from '@/lib/nationalities'
-import { AGENT_TYPES, AGENT_TYPE_LABEL, AGENT_TYPE_DESCRIPTION, type AgentTypeValue } from '@/lib/agent-type'
+import { AGENT_TYPES, AGENT_TYPE_LABEL, AGENT_TYPE_DESCRIPTION, AGENT_TYPE_AGREEMENT, type AgentTypeValue } from '@/lib/agent-type'
 import { roleMatches } from '@/lib/role-utils'
 import { parseDuplicateNote } from '@/lib/agent-duplicate'
 import { formatDate } from '@/lib/format'
@@ -2657,6 +2657,7 @@ export default function Agents() {
                 {contractConfirmModal && (() => {
                   const a = contractConfirmModal.agent
                   const rows: { label: string; value: string | null; missing: boolean }[] = [
+                    { label: 'Agreement', value: `${AGENT_TYPE_AGREEMENT[a.agentType]} (${AGENT_TYPE_LABEL[a.agentType]})`, missing: false },
                     { label: 'Name',     value: a.name,     missing: !a.name?.trim() },
                     { label: 'Address',  value: a.address,  missing: !a.address?.trim() },
                     { label: 'Country',  value: a.country,  missing: !a.country?.trim() },
@@ -2692,6 +2693,9 @@ export default function Agents() {
                     </div>
                   )
                 })()}
+                <p className="text-xs text-muted-foreground mt-2">
+                  The agreement states fixed rates: Private Charter 20%, Signature Voyage 20%, Shared Trip 15%. The commission above is not printed on it.
+                </p>
                 {contractConfirmModal?.missing.length ? (
                   <p className="text-xs text-destructive mt-2 font-medium">
                     ⚠ Some required fields are missing. Please fill them in before generating.
@@ -2705,7 +2709,7 @@ export default function Agents() {
             {!contractConfirmModal?.missing[0] && !contractConfirmModal?.missing.length && (
               <AlertDialogAction
                 onClick={() => {
-                  window.open(`/print/agent-agreement/${contractConfirmModal!.agent.id}`, '_blank')
+                  window.open(`/api/agents/${contractConfirmModal!.agent.id}/agreement`, '_blank')
                   setContractConfirmModal(null)
                 }}
               >
