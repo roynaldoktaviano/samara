@@ -204,6 +204,7 @@ export default function Agents() {
   const [voidingId,             setVoidingId]             = useState<string | null>(null)
   // contract confirm modal
   const [contractConfirmModal,  setContractConfirmModal]  = useState<{ agent: AgentRecord; missing: string[] } | null>(null)
+  const [contractSignDate, setContractSignDate] = useState('')
 
   // filters & pagination
   const [scope,             setScope]             = useState<'mine' | 'all'>('mine')
@@ -665,6 +666,7 @@ export default function Agents() {
     if (!a.email?.trim())   missing.push('Email')
     const hasCommission = (a.commission ?? 0) > 0 || (a.commissionOpenTrip ?? 0) > 0 || (a.commissionPrivateCharter ?? 0) > 0 || (a.commissionB2B ?? 0) > 0
     if (!hasCommission)     missing.push('Commission')
+    setContractSignDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' }))
     // always show confirmation modal (with or without missing fields)
     setContractConfirmModal({ agent: a, missing })
   }
@@ -2696,6 +2698,10 @@ export default function Agents() {
                 <p className="text-xs text-muted-foreground mt-2">
                   The agreement states fixed rates: Private Charter 20%, Signature Voyage 20%, Shared Trip 15%. The commission above is not printed on it.
                 </p>
+                <div className="mt-3 flex items-center gap-3">
+                  <Label htmlFor="contract-sign-date" className="text-xs shrink-0">Signing date</Label>
+                  <Input id="contract-sign-date" type="date" className="h-8 w-44" value={contractSignDate} onChange={e => setContractSignDate(e.target.value)} />
+                </div>
                 {contractConfirmModal?.missing.length ? (
                   <p className="text-xs text-destructive mt-2 font-medium">
                     ⚠ Some required fields are missing. Please fill them in before generating.
@@ -2709,7 +2715,7 @@ export default function Agents() {
             {!contractConfirmModal?.missing[0] && !contractConfirmModal?.missing.length && (
               <AlertDialogAction
                 onClick={() => {
-                  window.open(`/api/agents/${contractConfirmModal!.agent.id}/agreement`, '_blank')
+                  window.open(`/api/agents/${contractConfirmModal!.agent.id}/agreement?date=${contractSignDate}`, '_blank')
                   setContractConfirmModal(null)
                 }}
               >
