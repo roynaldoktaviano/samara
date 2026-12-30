@@ -25,13 +25,24 @@ export interface AgreementAgent {
   country: string | null
 }
 
-function countLines(text: string, font: PDFFont, size: number, width: number) {
-  let lines = 1
+// Word-wraps using per-character widths (at size 1) measured once. Shaping whole strings with the
+// font for every word and size is so slow that a long address blocked the server for minutes.
+function wrapText(text: string, widthOf: (s: string) => number, maxWidth: number) {
+  const lines: string[] = []
   let line = ''
-  for (const word of text.split(' ')) {
-    const next = line ? `${line} ${word}` : word
-    if (line && font.widthOfTextAtSize(next, size) > width) { lines++; line = word } else line = next
+  for (let word of text.split(' ')) {
+    if (line && widthOf(`${line} ${word}`) <= maxWidth) { line += ` ${word}`; continue }
+    if (line) lines.push(line)
+    // A single word wider than the box (e.g. a URL) is cut across lines
+    while (word.length > 1 && widthOf(word) > maxWidth) {
+      let end = word.length - 1
+      while (end > 1 && widthOf(word.slice(0, end)) > maxWidth) end--
+      lines.push(word.slice(0, end))
+      word = word.slice(end)
+    }
+    line = word
   }
+  lines.push(line)
   return lines
 }
 
@@ -46,6 +57,16 @@ export async function buildAgentAgreementPdf(agent: AgreementAgent) {
   const font = await doc.embedFont(fontBytes, { subset: true })
   const supported = new Set(font.getCharacterSet())
   const form = doc.getForm()
+  const charWidths = new Map<string, number>()
+  const widthOf = (s: string) => {
+    let total = 0
+    for (const c of s) {
+      let w = charWidths.get(c)
+      if (w === undefined) { w = font.widthOfTextAtSize(c, 1); charWidths.set(c, w) }
+      total += w
+    }
+    return total
+  }
 
   const fill = (fieldName: string, value: string | null) => {
     const text = (value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim()
@@ -55,13 +76,20 @@ export async function buildAgentAgreementPdf(agent: AgreementAgent) {
     const box = field.acroField.getWidgets()[0].getRectangle()
     const width = box.width - 6
     let size = 9
-    while (size > 7 && font.widthOfTextAtSize(text, size) > width) size -= 0.5
-    if (font.widthOfTextAtSize(text, size) > width) {
+    while (size > 7 && widthOf(text) * size > width) size -= 0.5
+    let lines = [text]
+    if (widthOf(text) * size > width) {
       // Long address: wrap, shrinking until every line fits the box
       field.enableMultiline()
-      while (size > 3.5 && countLines(text, font, size, width) * font.heightAtSize(size) * 1.2 > box.height - 2) size -= 0.25
+      const lineHeight = font.heightAtSize(1) * 1.2
+      lines = wrapText(text, widthOf, width / size)
+      while (size > 3.5 && lines.length * lineHeight * size > box.height - 2) {
+        size -= 0.25
+        lines = wrapText(text, widthOf, width / size)
+      }
     }
-    field.setText(text)
+    // Explicit line breaks, so pdf-lib doesn't have to search for them itself (also very slow)
+    field.setText(lines.join('\n'))
     field.setFontSize(size)
     field.updateAppearances(font)
     field.enableReadOnly()
