@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Warehouse, Ship, AlertTriangle, Search, X, Layers, FileText, ShoppingCart, Trash2, Loader2, MapPin } from 'lucide-react'
+import { Warehouse, Ship, Search, X, Layers, FileText, ShoppingCart, Trash2, Loader2, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
 import { roleMatches } from '@/lib/role-utils'
@@ -42,7 +42,7 @@ interface NonStockRow {
 }
 type Row = StockRow | NonStockRow
 interface LocationStock { location: { id: string; name: string; type: string; groupId?: string; groupName?: string }; rows: Row[] }
-// A top-level location card: a warehouse, or a yacht with its sub-locations (Bar, Galley…) inside.
+// A top-level location tab: a warehouse, or a yacht with its sub-locations (Bar, Galley…) inside.
 interface LocationGroup { id: string; name: string; isVessel: boolean; members: LocationStock[] }
 const groupIdOf = (l: LocationStock) => l.location.groupId ?? l.location.id
 /** "Otium › Bar" for a sub-location, plain name for a top-level one. */
@@ -179,39 +179,36 @@ function OnTheWay({ row }: { row: StockRow }) {
 
 type StockView = 'order' | 'way' | 'low' | 'all'
 
-function StockTable({ rows, searching, locationId, locationName, onOpenLots, onRestock }: {
+function StockTable({ rows, allRows, searching, locationId, locationName, onOpenLots, onRestock }: {
   rows: StockRow[]; locationId: string; locationName: string
-  /** The page-level search is on — `rows` is already narrowed by it. */
+  /** Everything at this location — ticked items stay ticked while the search hides them. */
+  allRows: StockRow[]
+  /** The page search is on — `rows` is already narrowed by it. */
   searching: boolean
   onOpenLots: (item: StockRow['item'], locationId: string, locationName: string) => void
   /** Opens the Create Purchase Request modal; resolves true once the PR was created. */
   onRestock: (rows: StockRow[], locationId: string, locationName: string) => Promise<boolean>
 }) {
   const [cardPage, setCardPage] = useState(1)
-  const [q, setQ] = useState('')
   const [pickedView, setPickedView] = useState<StockView | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // Ordering is warehouse-only (where Min. Stock is kept).
-  const isWarehouse = rows.some(r => r.replenish)
+  const isWarehouse = allRows.some(r => r.replenish)
 
   const inView = (r: StockRow, v: StockView) => v === 'order' ? needsOrder(r) : v === 'way' ? isOnTheWay(r) : v === 'low' ? isLowRow(r) : true
-  const term = q.trim().toLowerCase()
-  const matched = term
-    ? rows.filter(r => r.item.name.toLowerCase().includes(term) || r.item.sku.toLowerCase().includes(term) || placementLabel(r.placement).toLowerCase().includes(term))
-    : rows
-  const countOf = (v: StockView) => matched.filter(r => inView(r, v)).length
+  const countOf = (v: StockView) => rows.filter(r => inView(r, v)).length
   // Until a tab is picked: a warehouse opens on what has to be bought; a search looks in everything.
-  const view: StockView = pickedView ?? (isWarehouse && !term && !searching && rows.some(needsOrder) ? 'order' : 'all')
+  const view: StockView = pickedView ?? (isWarehouse && !searching && rows.some(needsOrder) ? 'order' : 'all')
   const tabs: { key: StockView; label: string }[] = isWarehouse
     ? [{ key: 'order', label: 'To order' }, { key: 'way', label: 'On the way' }, { key: 'all', label: 'All' }]
-    : rows.some(isLowRow) ? [{ key: 'low', label: 'Low stock' }, { key: 'all', label: 'All' }] : []
+    : allRows.some(isLowRow) ? [{ key: 'low', label: 'Low stock' }, { key: 'all', label: 'All' }] : []
 
-  const shown = matched.filter(r => inView(r, view))
+  const shown = rows.filter(r => inView(r, view))
   const totalPages = Math.max(1, Math.ceil(shown.length / ITEM_CARD_PAGE_SIZE))
   const currentPage = Math.min(cardPage, totalPages)
   const pageRows = shown.slice((currentPage - 1) * ITEM_CARD_PAGE_SIZE, currentPage * ITEM_CARD_PAGE_SIZE)
 
-  const selectedRows = rows.filter(r => selected.has(r.item.id))
+  const selectedRows = allRows.filter(r => selected.has(r.item.id))
   // Nothing ticked = everything listed here that has to be bought.
   const orderRows = selectedRows.length > 0 ? selectedRows : shown.filter(needsOrder)
   const allShownSelected = shown.length > 0 && shown.every(r => selected.has(r.item.id))
@@ -242,9 +239,9 @@ function StockTable({ rows, searching, locationId, locationName, onOpenLots, onR
 
   return (
     <>
-      {/* Toolbar: view tabs, search this location, Create Purchase Request */}
+      {/* Toolbar: view tabs + Create Purchase Request */}
       {/* Sticky under the 48px app header (main is the scroll container); the thead sticks right below it at 48 + 53px. */}
-      <div className="sticky top-12 z-[5] flex items-center gap-2 flex-wrap px-4 desktop:px-5 py-2.5 border-b bg-background">
+      {(tabs.length > 0 || isWarehouse) && <div className="sticky top-12 z-[5] flex items-center gap-2 flex-wrap px-4 desktop:px-5 py-2.5 border-b bg-background">
         {tabs.length > 0 && (
           <div className="flex h-8 rounded-md border overflow-hidden shrink-0">
             {tabs.map(t => {
@@ -259,14 +256,6 @@ function StockTable({ rows, searching, locationId, locationName, onOpenLots, onR
             })}
           </div>
         )}
-        <div className="relative flex-1 min-w-[180px] max-w-xs">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-          <input
-            className="w-full pl-8 pr-7 h-8 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring/50 focus:border-ring"
-            placeholder="Search item, SKU, room or rack…" value={q} onChange={e => { setQ(e.target.value); setCardPage(1) }}
-          />
-          {q && <button onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
-        </div>
         {isWarehouse && orderRows.length > 0 && (
           <div className="flex items-center gap-2 ml-auto">
             {selected.size > 0 && (
@@ -280,12 +269,12 @@ function StockTable({ rows, searching, locationId, locationName, onOpenLots, onR
             </button>
           </div>
         )}
-      </div>
+      </div>}
 
       {shown.length === 0 && (
         <p className="text-sm text-muted-foreground text-center py-8">
-          {term ? `No items match “${q}”.` : view === 'order' ? 'Nothing to order.' : view === 'way' ? 'Nothing on the way.' : 'No items.'}
-          {view !== 'all' && matched.length > 0 && <button onClick={() => pickView('all')} className="ml-1.5 text-foreground underline underline-offset-2">Show in all items</button>}
+          {rows.length === 0 ? 'No items match.' : view === 'order' ? 'Nothing to order.' : view === 'way' ? 'Nothing on the way.' : 'No items.'}
+          {view !== 'all' && rows.length > 0 && <button onClick={() => pickView('all')} className="ml-1.5 text-foreground underline underline-offset-2">Show in all items</button>}
         </p>
       )}
 
@@ -480,10 +469,10 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
   const [data, setData] = useState<StockData | null>(null)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [openLoc, setOpenLoc] = useState<string | null>(null)
-  // Selected sub-location tab (General / Bar / Galley…) per yacht card.
+  // Location tab (warehouse or yacht); null = the first one.
+  const [activeLoc, setActiveLoc] = useState<string | null>(null)
+  // Selected sub-location tab (General / Bar / Galley…) per yacht.
   const [subTab, setSubTab] = useState<Record<string, string>>({})
-  const [filterLoc, setFilterLoc] = useState<string>('all')
   const [itemKind, setItemKind] = useState<ItemKindFilter>('all')
 
   // Lot register panel — stock (catalog) items only; a non-stock row is already
@@ -660,9 +649,9 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
 
       {/* Filters */}
       <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-          <input className="w-full pl-9 pr-3 h-9 text-sm border rounded-md focus:outline-none focus:ring-1 focus:ring-ring/50 focus:border-ring" placeholder="Search name, SKU, or PO no…" value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="w-full pl-9 pr-3 h-9 text-sm border rounded-md focus:outline-none focus:ring-1 focus:ring-ring/50 focus:border-ring" placeholder="Search item, SKU, rack or PO no…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
         <div className="flex rounded-md border overflow-hidden h-9">
           {(['all', 'stock', 'non-stock'] as const).map(k => (
@@ -672,28 +661,6 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
             </button>
           ))}
         </div>
-        {data && data.locations.length > 1 && (() => {
-          const groups = groupLocations(data.locations)
-          const section = (vessel: boolean, label: string) => {
-            const opts = groups.filter(g => g.isVessel === vessel).flatMap(g => g.members)
-            return opts.length > 0 && (
-              <optgroup label={label}>
-                {opts.map(l => <option key={l.location.id} value={l.location.id}>{fullLocName(l)}</option>)}
-              </optgroup>
-            )
-          }
-          return (
-            <select
-              className="h-9 border rounded-md px-3 text-sm bg-background focus:ring-1 focus:ring-ring/50 focus:border-ring outline-none"
-              value={filterLoc}
-              onChange={e => setFilterLoc(e.target.value)}
-            >
-              <option value="all">All Locations</option>
-              {section(false, 'Warehouses')}
-              {section(true, 'Yachts')}
-            </select>
-          )
-        })()}
       </div>
 
       {!data || data.locations.length === 0 ? (
@@ -703,147 +670,80 @@ export default function StockPage({ onOpenPo, onOpenRequest, onOpenTransfer }: {
           <p className="text-xs mt-1">Items will appear here after goods are received from a supplier.</p>
         </div>
       ) : (() => {
-        const visibleLocations = filterLoc === 'all'
-          ? data.locations
-          : data.locations.filter(l => l.location.id === filterLoc)
-
+        const searching = !!search.trim()
+        const narrowed = searching || itemKind !== 'all'
         const locationBody = (loc: LocationStock) => {
+          const allStock = loc.rows.filter((r): r is StockRow => r.kind === 'stock')
           const filteredRows = filtered(loc.rows)
           const stockRows = filteredRows.filter((r): r is StockRow => r.kind === 'stock')
           const nonStockRows = filteredRows.filter((r): r is NonStockRow => r.kind === 'non-stock')
-          if (filteredRows.length === 0) return <p className="text-sm text-muted-foreground text-center py-10">No items match.</p>
+          // Stays mounted on an empty search so ticked items aren't lost.
+          const showStock = allStock.length > 0 && itemKind !== 'non-stock' && (stockRows.length > 0 || nonStockRows.length === 0)
+          if (!showStock && nonStockRows.length === 0) return <p className="text-sm text-muted-foreground text-center py-10">{narrowed ? 'No items match.' : 'No items here.'}</p>
           return (
             <>
-              {stockRows.length > 0 && <StockTable key={loc.location.id} rows={stockRows} searching={!!search.trim()} locationId={loc.location.id} locationName={fullLocName(loc)} onOpenLots={openLots} onRestock={openRestock} />}
-              {stockRows.length > 0 && nonStockRows.length > 0 && (
+              {showStock && <StockTable key={loc.location.id} rows={stockRows} allRows={allStock} searching={searching} locationId={loc.location.id} locationName={fullLocName(loc)} onOpenLots={openLots} onRestock={openRestock} />}
+              {showStock && nonStockRows.length > 0 && (
                 <div className="px-5 py-2 bg-muted/30 border-y flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   <FileText className="h-3.5 w-3.5" /> Non-Stock Items
                 </div>
               )}
-              {nonStockRows.length > 0 && <NonStockTable rows={nonStockRows} onOpenPo={onOpenPo} />}
+              {nonStockRows.length > 0 && <NonStockTable key={`ns-${loc.location.id}`} rows={nonStockRows} onOpenPo={onOpenPo} />}
             </>
           )
         }
 
-        const lowCount = (rows: Row[]) => rows.filter(r => r.kind === 'stock' && isLowRow(r)).length
-        // Warehouses say how many items to buy (same number as the To order tab); yachts, how many are low.
-        const stockBadge = (rows: Row[]) => {
-          const isWh = rows.some(r => r.kind === 'stock' && r.replenish)
-          const n = isWh ? rows.filter(r => r.kind === 'stock' && needsOrder(r)).length : lowCount(rows)
-          return n > 0 && (
-            <span className="flex items-center gap-1 text-xs text-destructive font-medium whitespace-nowrap">
-              <AlertTriangle className="h-3.5 w-3.5" /> {n} {isWh ? 'to order' : 'low stock'}
-            </span>
-          )
+        // Number on a tab: matches while searching, else what needs attention — items to buy at a
+        // warehouse (same as its To order tab), low items on a yacht.
+        const tabCount = (rows: Row[]) => {
+          if (narrowed) {
+            const n = filtered(rows).length
+            return <span className="rounded-full bg-muted px-1.5 text-xs font-normal tabular-nums text-muted-foreground" title={`${n} matching`}>{n}</span>
+          }
+          const stock = rows.filter((r): r is StockRow => r.kind === 'stock')
+          const isWh = stock.some(r => r.replenish)
+          const n = stock.filter(isWh ? needsOrder : isLowRow).length
+          return n > 0 && <span className="rounded-full bg-destructive/10 px-1.5 text-xs font-medium tabular-nums text-destructive" title={`${n} ${isWh ? 'to order' : 'low stock'}`}>{n}</span>
         }
 
-        if (filterLoc !== 'all') {
-          const loc = visibleLocations[0]
-          if (!loc) return null
-          const Icon = loc.location.type === 'VESSEL' ? Ship : Warehouse
-          return (
-            <div className="rounded-xl border overflow-clip">
-              <div className="flex items-center justify-between px-5 py-4 bg-muted/20 border-b">
-                <div className="flex items-center gap-3">
-                  <Icon className="h-4 w-4 text-muted-foreground" />
-                  <div>
-                    <p className="font-semibold text-sm">{fullLocName(loc)}</p>
-                    <p className="text-xs text-muted-foreground">{loc.rows.length} item{loc.rows.length !== 1 ? 's' : ''}</p>
-                  </div>
-                </div>
-                {stockBadge(loc.rows)}
-              </div>
-              {locationBody(loc)}
-            </div>
-          )
-        }
-
-        const groups = groupLocations(visibleLocations)
-          .map(g => ({ ...g, members: g.members.filter(m => filtered(m.rows).length > 0 || !(search || itemKind !== 'all')) }))
-          .filter(g => g.members.length > 0)
-
-        const groupCard = (g: LocationGroup) => {
-          const isOpen = openLoc === g.id
-          const total = g.members.reduce((n, m) => n + m.rows.length, 0)
-          const Icon = g.isVessel ? Ship : Warehouse
-          // A lone top-level location needs no sub-headers; a yacht shows each of its places.
-          const flat = g.members.length === 1 && g.members[0].location.id === g.id
-          const subName = (m: LocationStock) => m.location.id === g.id ? 'General' : m.location.name
-          return (
-            <div key={g.id} className="rounded-xl border bg-card overflow-clip">
-              <button
-                className="w-full flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-muted/30 transition-colors text-left"
-                onClick={() => setOpenLoc(isOpen ? null : g.id)}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-9 w-9 shrink-0 rounded-lg bg-muted flex items-center justify-center">
-                    <Icon className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-semibold text-sm">{g.name}</p>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
-                      <span>{total} item{total !== 1 ? 's' : ''}</span>
-                      {!flat && g.members.map(m => (
-                        <span key={m.location.id} className="rounded-full border px-2 py-px bg-background">
-                          {subName(m)} · {m.rows.length}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {stockBadge(g.members.flatMap(m => m.rows))}
-                  <span className="text-muted-foreground text-sm">{isOpen ? '▲' : '▼'}</span>
-                </div>
-              </button>
-              {isOpen && (
-                <div className="border-t">
-                  {flat ? locationBody(g.members[0]) : (() => {
-                    const active = g.members.find(m => m.location.id === subTab[g.id]) ?? g.members[0]
-                    return (
-                      <>
-                        <div role="tablist" className="flex gap-1 px-4 pt-2 border-b bg-muted/30 overflow-x-auto">
-                          {g.members.map(m => {
-                            const on = m.location.id === active.location.id
-                            const n = lowCount(m.rows)
-                            return (
-                              <button key={m.location.id} role="tab" aria-selected={on}
-                                onClick={() => setSubTab(t => ({ ...t, [g.id]: m.location.id }))}
-                                className={`-mb-px flex items-center gap-1.5 whitespace-nowrap px-3 py-2 text-sm border-b-2 transition-colors ${on ? 'border-primary text-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
-                                {subName(m)}
-                                <span className={`rounded-full px-1.5 text-xs ${on ? 'bg-primary/10 text-primary' : 'bg-muted'}`}>{m.rows.length}</span>
-                                {n > 0 && <AlertTriangle className="h-3.5 w-3.5 text-destructive" aria-label={`${n} low stock`} />}
-                              </button>
-                            )
-                          })}
-                        </div>
-                        {locationBody(active)}
-                      </>
-                    )
-                  })()}
-                </div>
-              )}
-            </div>
-          )
-        }
-
-        const section = (vessel: boolean, title: string) => {
-          const list = groups.filter(g => g.isVessel === vessel)
-          return list.length > 0 && (
-            <section className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1">
-                {vessel ? <Ship className="h-3.5 w-3.5" /> : <Warehouse className="h-3.5 w-3.5" />} {title}
-                <span className="font-normal">({list.length})</span>
-              </h3>
-              <div className="space-y-2">{list.map(groupCard)}</div>
-            </section>
-          )
-        }
+        const all = groupLocations(data.locations)
+        const groups = [...all.filter(g => !g.isVessel), ...all.filter(g => g.isVessel)]
+        const group = groups.find(g => g.id === activeLoc) ?? groups[0]
+        // A lone top-level location needs no second row; a yacht shows each of its places.
+        const flat = group.members.length === 1 && group.members[0].location.id === group.id
+        const active = group.members.find(m => m.location.id === subTab[group.id]) ?? group.members[0]
 
         return (
-          <div className="space-y-6">
-            {section(false, 'Warehouses')}
-            {section(true, 'Yachts')}
+          <div className="rounded-xl border bg-card overflow-clip">
+            <div role="tablist" aria-label="Location" className="flex overflow-x-auto border-b px-2">
+              {groups.map((g, i) => {
+                const on = g.id === group.id
+                const Icon = g.isVessel ? Ship : Warehouse
+                return (
+                  <button key={g.id} role="tab" aria-selected={on} onClick={() => setActiveLoc(g.id)}
+                    className={`relative flex shrink-0 items-center gap-2 whitespace-nowrap px-3.5 h-11 text-sm border-b-2 transition-colors ${on ? 'border-primary text-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+                    {/* Divider between the warehouses and the yachts */}
+                    {i > 0 && g.isVessel && !groups[i - 1].isVessel && <span aria-hidden className="absolute left-0 top-3 h-5 w-px bg-border" />}
+                    <Icon className="h-4 w-4" /> {g.name} {tabCount(g.members.flatMap(m => m.rows))}
+                  </button>
+                )
+              })}
+            </div>
+            {!flat && (
+              <div role="tablist" aria-label={`${group.name} area`} className="flex gap-1 overflow-x-auto border-b bg-muted/30 px-4 py-2">
+                {group.members.map(m => {
+                  const on = m.location.id === active.location.id
+                  return (
+                    <button key={m.location.id} role="tab" aria-selected={on}
+                      onClick={() => setSubTab(t => ({ ...t, [group.id]: m.location.id }))}
+                      className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 h-7 text-xs transition-colors ${on ? 'bg-background text-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+                      {m.location.id === group.id ? 'General' : m.location.name} {tabCount(m.rows)}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {locationBody(active)}
           </div>
         )
       })()}
